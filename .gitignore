@@ -1,0 +1,10 @@
+# Local installation settings and live lookup results may contain credentials.
+feederboard.json
+marketed_carriers.json
+
+# Python bytecode.
+__pycache__/
+*.py[cod]
+
+# The complete logo source is downloaded locally from its upstream repository.
+feederboard/assets/airline-logos/

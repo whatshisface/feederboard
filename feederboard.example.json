@@ -1,0 +1,15 @@
+{
+  "latitude": 38.85644,
+  "longitude": -77.18697,
+  "host": "10.0.1.230",
+  "port": 30003,
+  "closest_count": 5,
+  "dwell_seconds": 10,
+  "stale_seconds": 120,
+  "flightaware_api_key": "",
+  "marketing_cache_file": "marketed_carriers.json",
+  "overview_interval_seconds": 60,
+  "overview_duration_seconds": 20,
+  "overview_radius_miles": 200,
+  "overview_vertical_radius_miles": 100
+}

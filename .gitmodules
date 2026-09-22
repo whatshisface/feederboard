@@ -1,0 +1,3 @@
+[submodule "feederboard/assets/airline-logos"]
+	path = feederboard/assets/airline-logos
+	url = https://github.com/Jxck-S/airline-logos.git
