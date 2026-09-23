@@ -167,14 +167,19 @@ class Matrix:
             for column in range(max(0, x), min(self.width, x + width)):
                 self.pixels[row][column] = color
 
+    def blend(self, x: int, y: int, color: RGB, coverage: float) -> None:
+        """Blend a color onto one LED using fractional pixel coverage."""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return
+        coverage = max(0.0, min(1.0, coverage))
+        shaded = tuple(round(channel * coverage) for channel in color)
+        current = self.pixels[y][x]
+        self.pixels[y][x] = tuple(max(old, new) for old, new in zip(current, shaded))
+
     def line(self, x0: float, y0: float, x1: float, y1: float, color: RGB) -> None:
         """Draw an antialiased one-pixel line using Xiaolin Wu's algorithm."""
         def blend(x: int, y: int, coverage: float) -> None:
-            if not (0 <= x < self.width and 0 <= y < self.height):
-                return
-            shaded = tuple(round(channel * max(0.0, min(1.0, coverage))) for channel in color)
-            current = self.pixels[y][x]
-            self.pixels[y][x] = tuple(max(old, new) for old, new in zip(current, shaded))
+            self.blend(x, y, color, coverage)
 
         steep = abs(y1 - y0) > abs(x1 - x0)
         if steep:
@@ -251,18 +256,78 @@ def draw_bearing_arrow(
     matrix: Matrix, center_x: int, center_y: int, bearing: float | None,
     color: RGB, radius: int = 8,
 ) -> None:
-    """Draw a standalone true-north-referenced arrow toward the aircraft."""
+    """Draw an antialiased true-north-referenced arrow toward the aircraft."""
     if bearing is None:
         return
     radians = math.radians(bearing)
     direction_x, direction_y = math.sin(radians), -math.cos(radians)
-    for step in range(radius - 1):
-        matrix.rect(round(center_x + direction_x * step), round(center_y + direction_y * step), 1, 1, color)
-    tip_x, tip_y = center_x + direction_x * (radius - 1), center_y + direction_y * (radius - 1)
-    for angle_offset in (2.45, -2.45):
-        wing_x, wing_y = math.sin(radians + angle_offset), -math.cos(radians + angle_offset)
-        for step in range(max(4, radius // 2 + 1)):
-            matrix.rect(round(tip_x + wing_x * step), round(tip_y + wing_y * step), 1, 1, color)
+    perpendicular_x, perpendicular_y = -direction_y, direction_x
+    tip = (
+        center_x + direction_x * (radius - 1),
+        center_y + direction_y * (radius - 1),
+    )
+    head_length = max(4.0, radius * 0.45)
+    head_half_width = max(3.0, radius * 0.32)
+    head_base = (
+        tip[0] - direction_x * head_length,
+        tip[1] - direction_y * head_length,
+    )
+    left = (
+        head_base[0] + perpendicular_x * head_half_width,
+        head_base[1] + perpendicular_y * head_half_width,
+    )
+    right = (
+        head_base[0] - perpendicular_x * head_half_width,
+        head_base[1] - perpendicular_y * head_half_width,
+    )
+    shaft_start = (float(center_x), float(center_y))
+    shaft_end = (
+        head_base[0] + direction_x,
+        head_base[1] + direction_y,
+    )
+    shaft_radius = 1.15
+
+    def distance_to_shaft_squared(x: float, y: float) -> float:
+        segment_x = shaft_end[0] - shaft_start[0]
+        segment_y = shaft_end[1] - shaft_start[1]
+        length_squared = segment_x * segment_x + segment_y * segment_y
+        if length_squared == 0:
+            return (x - shaft_start[0]) ** 2 + (y - shaft_start[1]) ** 2
+        position = max(0.0, min(1.0, (
+            (x - shaft_start[0]) * segment_x + (y - shaft_start[1]) * segment_y
+        ) / length_squared))
+        closest_x = shaft_start[0] + position * segment_x
+        closest_y = shaft_start[1] + position * segment_y
+        return (x - closest_x) ** 2 + (y - closest_y) ** 2
+
+    def inside_head(x: float, y: float) -> bool:
+        def edge(
+            start: tuple[float, float], end: tuple[float, float],
+        ) -> float:
+            return (x - end[0]) * (start[1] - end[1]) - (start[0] - end[0]) * (y - end[1])
+
+        sides = (edge(tip, left), edge(left, right), edge(right, tip))
+        return not (any(side < 0 for side in sides) and any(side > 0 for side in sides))
+
+    samples_per_axis = 4
+    points = (shaft_start, shaft_end, tip, left, right)
+    min_x = math.floor(min(point[0] for point in points) - shaft_radius - 1)
+    max_x = math.ceil(max(point[0] for point in points) + shaft_radius + 1)
+    min_y = math.floor(min(point[1] for point in points) - shaft_radius - 1)
+    max_y = math.ceil(max(point[1] for point in points) + shaft_radius + 1)
+    sample_count = samples_per_axis * samples_per_axis
+    for y in range(min_y, max_y + 1):
+        for x in range(min_x, max_x + 1):
+            covered = 0
+            for sample_y in range(samples_per_axis):
+                for sample_x in range(samples_per_axis):
+                    test_x = x + (sample_x + 0.5) / samples_per_axis - 0.5
+                    test_y = y + (sample_y + 0.5) / samples_per_axis - 0.5
+                    if (inside_head(test_x, test_y)
+                            or distance_to_shaft_squared(test_x, test_y) <= shaft_radius ** 2):
+                        covered += 1
+            if covered:
+                matrix.blend(x, y, color, covered / sample_count)
 
 def draw_matrix(frame: DisplayFrame) -> Matrix:
     matrix = Matrix()
