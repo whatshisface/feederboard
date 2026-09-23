@@ -1,6 +1,6 @@
 import unittest
 
-from feederboard.display import AIRLINES, BLACK, MAP_OUTLINE, Matrix, WHITE, airline_for_callsign, build_frame, draw_matrix, draw_overview, flight_number, intense_map_color, marketing_icao, operator_logo, state_boundary_polylines
+from feederboard.display import AIRLINES, BLACK, MAP_OUTLINE, Matrix, WHITE, airline_for_callsign, build_frame, draw_bearing_arrow, draw_matrix, draw_overview, flight_number, intense_map_color, marketing_icao, operator_logo, state_boundary_polylines
 from feederboard.models import Aircraft, utcnow
 
 
@@ -39,6 +39,29 @@ class DisplayTests(unittest.TestCase):
         aircraft = Aircraft("ABC123", utcnow(), callsign="ZZZ123")
         matrix = draw_matrix(build_frame(aircraft, 12.5, 90))
         self.assertNotEqual(matrix.pixels[21][21], (0, 0, 0))
+
+    def test_bearing_arrow_antialiases_diagonal_edges(self):
+        matrix = Matrix()
+        color = (200, 120, 40)
+        draw_bearing_arrow(matrix, 20, 20, 45, color, radius=14)
+        arrow_pixels = [
+            pixel for row in matrix.pixels for pixel in row if pixel != BLACK
+        ]
+        self.assertIn(color, arrow_pixels)
+        self.assertTrue(any(pixel != color for pixel in arrow_pixels))
+        self.assertTrue(all(
+            0 <= pixel[channel] <= color[channel]
+            for pixel in arrow_pixels for channel in range(3)
+        ))
+
+    def test_bearing_arrow_has_a_filled_head_and_thicker_shaft(self):
+        matrix = Matrix()
+        draw_bearing_arrow(matrix, 20, 20, 0, WHITE, radius=14)
+        self.assertEqual(matrix.pixels[20][20], WHITE)
+        self.assertEqual(matrix.pixels[19][20], WHITE)
+        self.assertGreaterEqual(sum(
+            pixel != BLACK for pixel in matrix.pixels[9]
+        ), 5)
 
     def test_overview_draws_aircraft_dot_inside_radius(self):
         aircraft = Aircraft("ABC123", utcnow(), latitude=38.8512, longitude=-77.0402)

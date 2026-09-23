@@ -1,7 +1,11 @@
 import unittest
+from unittest.mock import Mock, call, patch
 
 from feederboard.display import BLACK
-from feederboard.panel_color_test import SWATCHES, build_color_test_pattern
+from feederboard.panel_color_test import (
+    FULL_SCREEN_COLORS, SCENE_DURATION_SECONDS, SWATCHES,
+    build_color_test_pattern, color_test_scenes, run_color_test,
+)
 
 
 class PanelColorTestPatternTests(unittest.TestCase):
@@ -16,6 +20,45 @@ class PanelColorTestPatternTests(unittest.TestCase):
         self.assertTrue(any(pixel != BLACK for pixel in pattern.pixels[28][0:42]))
         self.assertTrue(any(pixel != BLACK for pixel in pattern.pixels[28][42:84]))
         self.assertTrue(any(pixel != BLACK for pixel in pattern.pixels[28][84:128]))
+
+    def test_adds_full_screen_full_intensity_color_scenes(self):
+        scenes = color_test_scenes()
+
+        self.assertEqual(
+            [name for name, _ in scenes],
+            ["LABELED RGB", "FULL RED", "FULL BLUE", "FULL GREEN", "FULL WHITE"],
+        )
+        self.assertEqual(
+            FULL_SCREEN_COLORS,
+            (
+                ("FULL RED", (255, 0, 0)),
+                ("FULL BLUE", (0, 0, 255)),
+                ("FULL GREEN", (0, 255, 0)),
+                ("FULL WHITE", (255, 255, 255)),
+            ),
+        )
+        for (_, pattern), (_, expected_color) in zip(scenes[1:], FULL_SCREEN_COLORS):
+            self.assertTrue(all(
+                pixel == expected_color for row in pattern.pixels for pixel in row
+            ))
+
+    def test_displays_every_scene_for_five_seconds(self):
+        display = Mock()
+        scenes = color_test_scenes()
+
+        with (
+            patch("feederboard.panel_color_test.color_test_scenes", return_value=scenes),
+            patch("feederboard.panel_color_test.time.sleep") as sleep,
+            patch("builtins.print"),
+        ):
+            run_color_test(display)
+
+        self.assertEqual(SCENE_DURATION_SECONDS, 5)
+        self.assertEqual(
+            display.render_matrix.call_args_list,
+            [call(pattern) for _, pattern in scenes],
+        )
+        self.assertEqual(sleep.call_args_list, [call(5)] * len(scenes))
 
 
 if __name__ == "__main__":
