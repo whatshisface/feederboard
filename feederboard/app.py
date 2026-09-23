@@ -6,12 +6,14 @@ import socket
 import threading
 import time
 from contextlib import closing
+from dataclasses import dataclass
 
 from .config import load_config
-from .display import TerminalDisplay, airline_for_callsign, build_frame
+from .display import PanelDisplay, TerminalDisplay, airline_for_callsign, build_frame
 from .marketing import MarketingCarrierResolver
 from .sbs import parse_message
-from .tracker import AircraftTracker, bearing_deg
+from .models import Aircraft
+from .tracker import AircraftTracker, bearing_deg, distance_nm
 from .display import marketing_icao
 
 
@@ -33,16 +35,68 @@ def receive_forever(tracker: AircraftTracker, host: str, port: int, stop: thread
             stop.wait(3)
 
 
+@dataclass
+class FlightRotation:
+    """Keep a selected flight pinned while refreshing its available data."""
+
+    index: int = 0
+    current: Aircraft | None = None
+    deadline: float = 0.0
+
+    def choose(
+        self, tracker: AircraftTracker, latitude: float, longitude: float,
+        count: int, dwell_seconds: float, now: float,
+    ) -> tuple[Aircraft, float] | None:
+        if self.current is not None and now < self.deadline:
+            updated = tracker.aircraft(self.current.hex_id)
+            if updated is not None and updated.latitude is not None and updated.longitude is not None:
+                self.current = updated
+            assert self.current.latitude is not None and self.current.longitude is not None
+            return self.current, distance_nm(
+                latitude, longitude, self.current.latitude, self.current.longitude,
+            )
+
+        nearby = tracker.closest(latitude, longitude, count)
+        if not nearby:
+            self.current = None
+            self.deadline = now + dwell_seconds
+            return None
+
+        chosen = nearby[self.index % len(nearby)]
+        self.index += 1
+        self.current = chosen[0]
+        self.deadline = now + dwell_seconds
+        return chosen
+
+    def is_dwelling(self, now: float) -> bool:
+        return self.current is not None and now < self.deadline
+
+
+def build_overview_aircraft(
+    tracker: AircraftTracker, marketing: MarketingCarrierResolver,
+) -> list[tuple[Aircraft, tuple[int, int, int]]]:
+    """Color map aircraft from cache, falling back to the operating carrier."""
+    overview = []
+    for aircraft in tracker.all_aircraft():
+        operating_icao = (aircraft.callsign or "").strip().upper()[:3]
+        # This method only reads memory/SQLite cache and never calls an API.
+        metadata = marketing.cached_or_fallback(aircraft.callsign, operating_icao)
+        overview.append((aircraft, airline_for_callsign(metadata.marketing_icao).primary))
+    return overview
+
+
 def build_parser(config: dict | None = None, config_path: str = "feederboard.json") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Show nearest aircraft from a BaseStation receiver.")
+    parser.add_argument("--display", choices=("terminal", "panel"), default="terminal", help="Output mode (default: terminal)")
     parser.add_argument("--latitude", default=38.8512, type=float, help="Display latitude (default: 38.8512)")
     parser.add_argument("--longitude", default=-77.0402, type=float, help="Display longitude (default: -77.0402)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=30003, type=int)
     parser.add_argument("--closest-count", default=5, type=int)
     parser.add_argument("--dwell-seconds", default=10, type=float)
+    parser.add_argument("--flightradar-api-key", default=os.getenv("FR24_API_TOKEN"), help="FlightRadar24 API token; defaults to FR24_API_TOKEN")
     parser.add_argument("--flightaware-api-key", default=os.getenv("FLIGHTAWARE_API_KEY"), help="AeroAPI key; defaults to FLIGHTAWARE_API_KEY")
-    parser.add_argument("--marketing-cache-file", default="marketed_carriers.json", help="One-year AeroAPI result cache")
+    parser.add_argument("--cache-database-file", default="feederboard-cache.sqlite3", help="SQLite flight and airport cache")
     parser.add_argument("--overview-interval-seconds", default=60, type=float, help="Seconds between overview-map starts")
     parser.add_argument("--overview-duration-seconds", default=20, type=float, help="Seconds to show each overview map")
     parser.add_argument("--overview-radius-miles", default=200, type=float, help="Overview-map radius in statute miles")
@@ -53,7 +107,10 @@ def build_parser(config: dict | None = None, config_path: str = "feederboard.jso
     if config:
         # An empty key is a placeholder, not an instruction to discard a key
         # supplied via FLIGHTAWARE_API_KEY.
-        config = {key: value for key, value in config.items() if key != "flightaware_api_key" or value}
+        config = {
+            key: value for key, value in config.items()
+            if key not in {"flightradar_api_key", "flightaware_api_key"} or value
+        }
         parser.set_defaults(**config)
     return parser
 
@@ -69,31 +126,32 @@ def main() -> None:
         raise SystemExit("timing, range, count, and stale values must be positive")
     if not -90 <= args.latitude <= 90 or not -180 <= args.longitude <= 180:
         raise SystemExit("latitude must be within -90..90 and longitude within -180..180")
+    if args.display not in ("terminal", "panel"):
+        raise SystemExit("display must be terminal or panel")
+    try:
+        display = PanelDisplay() if args.display == "panel" else TerminalDisplay()
+    except (RuntimeError, OSError) as error:
+        raise SystemExit(f"Unable to initialize display: {error}") from error
     tracker, stop = AircraftTracker(args.stale_seconds), threading.Event()
-    marketing = MarketingCarrierResolver(args.flightaware_api_key, args.marketing_cache_file)
+    marketing = MarketingCarrierResolver(
+        args.flightradar_api_key, args.flightaware_api_key,
+        args.cache_database_file,
+    )
     receiver = threading.Thread(target=receive_forever, args=(tracker, args.host, args.port, stop), daemon=True)
     receiver.start()
-    display, index = TerminalDisplay(), 0
-    current_hex: str | None = None
+    rotation = FlightRotation()
     generation = tracker.generation()
-    next_rotation = 0.0
     next_overview = time.monotonic() + args.overview_interval_seconds
     overview_until = 0.0
     last_render_key: object | None = None
     try:
         while True:
             now = time.monotonic()
-            if now >= next_overview:
+            if now >= next_overview and not rotation.is_dwelling(now):
                 overview_until = now + args.overview_duration_seconds
                 next_overview = now + args.overview_interval_seconds
             if now < overview_until:
-                overview_aircraft = []
-                for aircraft in tracker.all_aircraft():
-                    fallback = marketing_icao((aircraft.callsign or "")[:3])
-                    # Overview must render immediately; detailed lookups occur
-                    # during normal flight panels and are then reused here.
-                    metadata = marketing.cached_or_fallback(aircraft.callsign, fallback)
-                    overview_aircraft.append((aircraft, airline_for_callsign(metadata.marketing_icao).primary))
+                overview_aircraft = build_overview_aircraft(tracker, marketing)
                 overview_key = (
                     "overview", args.overview_radius_miles, args.overview_vertical_radius_miles,
                     tuple(sorted((aircraft.hex_id, aircraft.latitude, aircraft.longitude, color)
@@ -107,15 +165,12 @@ def main() -> None:
                     last_render_key = overview_key
                 generation = tracker.wait_for_change(generation, max(0, overview_until - time.monotonic()))
                 continue
-            nearby = tracker.closest(args.latitude, args.longitude, args.closest_count)
-            if nearby:
-                now = time.monotonic()
-                chosen = next((item for item in nearby if item[0].hex_id == current_hex), None)
-                if now >= next_rotation or chosen is None:
-                    chosen = nearby[index % len(nearby)]
-                    current_hex = chosen[0].hex_id
-                    index += 1
-                    next_rotation = now + args.dwell_seconds
+            now = time.monotonic()
+            chosen = rotation.choose(
+                tracker, args.latitude, args.longitude, args.closest_count,
+                args.dwell_seconds, now,
+            )
+            if chosen:
                 aircraft, distance = chosen
                 bearing = bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude)
                 fallback = marketing_icao((aircraft.callsign or "")[:3])
@@ -137,14 +192,16 @@ def main() -> None:
                     return
             else:
                 if last_render_key != ("waiting",):
-                    print("Waiting for aircraft positions...", flush=True)
+                    display.render_waiting()
                     last_render_key = ("waiting",)
-                next_rotation = time.monotonic() + args.dwell_seconds
             # A data update redraws the current aircraft immediately; timeout
             # advances the rotating nearest-aircraft selection.
-            deadline = min(next_rotation, next_overview)
+            overview_deadline = next_overview if next_overview > now else rotation.deadline
+            deadline = min(rotation.deadline, overview_deadline)
             generation = tracker.wait_for_change(generation, max(0, deadline - time.monotonic()))
     except KeyboardInterrupt:
         pass
     finally:
         stop.set()
+        display.close()
+        marketing.close()

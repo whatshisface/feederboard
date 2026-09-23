@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 CONFIG_KEYS = frozenset({
-    "latitude", "longitude", "host", "port", "closest_count", "dwell_seconds",
-    "stale_seconds", "flightaware_api_key", "marketing_cache_file", "overview_interval_seconds",
+    "display", "latitude", "longitude", "host", "port", "closest_count", "dwell_seconds",
+    "stale_seconds", "flightradar_api_key", "flightaware_api_key", "cache_database_file", "overview_interval_seconds",
     "overview_duration_seconds", "overview_radius_miles", "overview_vertical_radius_miles",
 })
 

@@ -1,6 +1,9 @@
 # Local installation settings and live lookup results may contain credentials.
 feederboard.json
 marketed_carriers.json
+airport_codes.json
+feederboard-cache.sqlite3
+feederboard-cache.sqlite3-*
 
 # Python bytecode.
 __pycache__/
