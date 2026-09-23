@@ -73,6 +73,12 @@ class AircraftTracker:
             ]
         return sorted(ranked, key=lambda item: item[1])[:count]
 
+    def aircraft(self, hex_id: str) -> Aircraft | None:
+        """Return the latest non-stale data for one aircraft."""
+        with self._lock:
+            self._remove_stale_locked()
+            return self._aircraft.get(hex_id)
+
     def all_aircraft(self) -> list[Aircraft]:
         """Return current non-stale aircraft, including those without position."""
         with self._lock:
