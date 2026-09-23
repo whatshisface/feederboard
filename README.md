@@ -125,17 +125,18 @@ Hardware libraries are imported only in panel mode. `--once` exits after the
 first available aircraft frame and clears the panel; omit it for continuous
 physical display.
 
-To identify a panel with nonstandard color-pin ordering, display three labeled
-single-channel swatches:
+To inspect color-pin ordering and full-panel color uniformity, run the panel
+test sequence:
 
 ```sh
 .venv/bin/python -m feederboard.panel_color_test
 ```
 
-Record the physical color shown in the `RED`, `BLUE`, and `GREEN` sections.
-The labels describe the framebuffer channel being energized, so a `RED`
-section that physically appears blue means the red and blue channels are
-swapped. Press Enter or Ctrl+C to clear the panels.
+It shows the labeled `RED`, `BLUE`, and `GREEN` channel swatches, followed by
+full-screen, full-intensity red, blue, green, and white. Each scene remains on
+the panels for five seconds. The labels describe the framebuffer channel being
+energized, so a `RED` section that physically appears blue means the red and
+blue channels are swapped. The panels clear after the sequence or on Ctrl+C.
 
 ## Airline-logo assets
 

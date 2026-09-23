@@ -1,5 +1,7 @@
-"""Show labeled RGB channel swatches on the physical LED panels."""
+"""Cycle through RGB diagnostics on the physical LED panels."""
 from __future__ import annotations
+
+import time
 
 from .display import BLACK, WHITE, Matrix, PanelDisplay, RGB
 
@@ -8,6 +10,13 @@ SWATCHES: tuple[tuple[str, RGB, int, int], ...] = (
     ("RED", (255, 0, 0), 0, 42),
     ("BLUE", (0, 0, 255), 42, 84),
     ("GREEN", (0, 255, 0), 84, 128),
+)
+SCENE_DURATION_SECONDS = 5
+FULL_SCREEN_COLORS: tuple[tuple[str, RGB], ...] = (
+    ("FULL RED", (255, 0, 0)),
+    ("FULL BLUE", (0, 0, 255)),
+    ("FULL GREEN", (0, 255, 0)),
+    ("FULL WHITE", (255, 255, 255)),
 )
 
 
@@ -23,6 +32,34 @@ def build_color_test_pattern() -> Matrix:
     return pattern
 
 
+def build_solid_pattern(color: RGB) -> Matrix:
+    """Fill both panels with one full-intensity color."""
+    pattern = Matrix()
+    pattern.rect(0, 0, pattern.width, pattern.height, color)
+    return pattern
+
+
+def color_test_scenes() -> tuple[tuple[str, Matrix], ...]:
+    """Build the labeled channel scene followed by four solid-color scenes."""
+    return (
+        ("LABELED RGB", build_color_test_pattern()),
+        *((name, build_solid_pattern(color)) for name, color in FULL_SCREEN_COLORS),
+    )
+
+
+def run_color_test(display: PanelDisplay) -> None:
+    """Show every diagnostic scene for the configured duration."""
+    scenes = color_test_scenes()
+    for index, (name, pattern) in enumerate(scenes, start=1):
+        print(
+            f"Scene {index}/{len(scenes)}: {name} "
+            f"({SCENE_DURATION_SECONDS} seconds)",
+            flush=True,
+        )
+        display.render_matrix(pattern)
+        time.sleep(SCENE_DURATION_SECONDS)
+
+
 def main() -> None:
     try:
         display = PanelDisplay()
@@ -30,11 +67,7 @@ def main() -> None:
         raise SystemExit(f"Unable to initialize panel: {error}") from error
 
     try:
-        display.render_matrix(build_color_test_pattern())
-        input(
-            "Note the physical color shown in each labeled section, then "
-            "press Enter to clear the panels. "
-        )
+        run_color_test(display)
     except KeyboardInterrupt:
         pass
     finally:
