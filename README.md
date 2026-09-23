@@ -2,7 +2,8 @@
 
 `feederboard` listens to a BaseStation/SBS-1 receiver, ranks aircraft by their
 great-circle distance from a configured location, and simulates the rotating
-128×64 RGB LED display in a terminal. It uses only Python's standard library.
+128×64 RGB LED display in a terminal or on two daisy-chained 64×64 LED panels.
+Terminal mode uses only Python's standard library.
 The simulator maintains a native 128×64 RGB canvas and renders each LED as two
 ANSI true-color terminal cells (256 columns by 64 rows), compensating for the
 roughly 2:1 height-to-width ratio of typical monospace terminal cells so pixels
@@ -24,8 +25,8 @@ python3 -m feederboard --latitude 40.7128 --longitude -74.0060
 ## Configuration file
 
 Copy [`feederboard.example.json`](feederboard.example.json) to
-`feederboard.json` for installed defaults, including an empty
-`flightaware_api_key` field. Edit it for persistent changes; use `--config
+`feederboard.json` for installed defaults, including empty API-key fields.
+Edit it for persistent changes; use `--config
 path/to/file.json` to select a different file. Command-line options take
 precedence over file values.
 
@@ -42,23 +43,38 @@ without a current latitude and longitude are retained but cannot be ranked or
 shown. Records not updated for 120 seconds expire by default; change that with
 `--stale-seconds`.
 
-## Marketed regional-carrier logos
+## Flight metadata and marketed-carrier logos
 
-Set `FLIGHTAWARE_API_KEY` (or pass `--flightaware-api-key`) to resolve each
-regional flight's marketed major carrier through FlightAware AeroAPI. Results
-are saved in `marketed_carriers.json` for one year (change the path with
-`marketing_cache_file`). Without a key or a successful lookup, the app uses
-its local, unambiguous parent-carrier mapping and leaves multi-partner operators
-unchanged.
+Set `flightradar_api_key` in `feederboard.json`, `FR24_API_TOKEN` in the
+environment, or pass `--flightradar-api-key`. The primary lookup uses
+Flightradar24's Flight Summary Light endpoint, filtered by the current callsign
+over the previous 24 hours. Its `painted_as` carrier, route, and aircraft type
+are saved for one year in the `flight_metadata` table of
+`feederboard-cache.sqlite3` (change the path with `cache_database_file`). See the
+[Flight Summary documentation](https://fr24api.flightradar24.com/docs/endpoints/flight-summary).
 
-The same single AeroAPI response also supplies origin, destination, and ICAO
-aircraft type metadata; these values are retained with the cached carrier data
-for future display layouts without creating additional API requests.
+Flight Summary Light supplies four-letter ICAO airport codes. The app converts
+each new airport through Flightradar24's Airports Light endpoint and saves the
+IATA result permanently in the database's `airport_codes` table. Cached
+airports never expire, so each ICAO code requires at most one successful
+Airports Light request. When the SQLite database is first created, valid
+entries in the former `marketed_carriers.json` and `airport_codes.json` caches
+are imported automatically. See the
+[Airports API documentation](https://fr24api.flightradar24.com/docs/endpoints/airports).
+
+FlightAware AeroAPI remains available as a fallback through
+`flightaware_api_key`, `FLIGHTAWARE_API_KEY`, or `--flightaware-api-key`. It is
+only called when the FlightRadar24 lookup fails or returns no matching summary.
+Without either key or a successful lookup, the app uses its local unambiguous
+parent-carrier mapping and leaves multi-partner operators unchanged. Map view
+never initiates API calls; it only reuses metadata already in the cache.
 
 ## Timed traffic overview
 
 Every 60 seconds by default, the display switches to a 20-second north-up map
-of all currently tracked aircraft. Dots are colored by advertised carrier. The
+of all currently tracked aircraft. Dots are colored by advertised carrier, and
+simplified Natural Earth coastline and US state outlines are drawn beneath
+them. The
 full display spans a default ±200 statute miles horizontally and ±100 miles
 vertically. Configure these values with
 `overview_interval_seconds`, `overview_duration_seconds`, and
@@ -73,12 +89,53 @@ python3 -m unittest discover -s tests -v
 
 ## Display adapter
 
-`TerminalDisplay` intentionally receives a `DisplayFrame` instead of reading
-the receiver directly. Replacing it with an LED-matrix adapter later only
-requires implementing `render(frame)`, with `frame.lines` ready for a compact
-128×64 layout. The terminal renderer translates common three-letter ICAO
-callsign prefixes (such as `AAL`, `DAL`, `UAL`, and `SWA`) into actual operator
-logo assets; unrecognised or unavailable operators use a neutral color mark.
+Both `TerminalDisplay` and `PanelDisplay` use the same native 128×64 renderer
+for aircraft details, logos, bearing arrows, and overview maps. Panel mode
+also shows a waiting screen when no aircraft positions are available and
+clears the panels on normal exit or Ctrl+C.
+
+### Raspberry Pi panel mode
+
+On the Raspberry Pi 5, install the optional hardware dependencies into a virtual
+environment (or use the environment already running your working panel test):
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-panel.txt
+.venv/bin/python -m feederboard --display panel
+```
+
+The hardware configuration matches `/home/adamp/src/sign/test.py`: two 64×64
+panels daisy-chained horizontally on the Adafruit Triple LED Matrix Bonnet,
+128×64 geometry, five address lines, normal orientation, and `RGB888Packed`
+colors. The physical panels swap red and blue, so panel mode uses PioMatter's
+`Active3BGR` pinout variant to correct them; terminal RGB output is unchanged.
+Keep the same wiring and hardware access permissions as
+the working test. This uses the framebuffer API documented in
+[Adafruit's panel initialization guide](https://learn.adafruit.com/adafruit-triple-led-matrix-bonnet-for-raspberry-pi-with-hub75/initialization-config).
+
+To persist the mode, add `"display": "panel"` to `feederboard.json`.
+Terminal remains the default, and the CLI overrides the config:
+
+```sh
+python3 -m feederboard --display terminal
+```
+
+Hardware libraries are imported only in panel mode. `--once` exits after the
+first available aircraft frame and clears the panel; omit it for continuous
+physical display.
+
+To identify a panel with nonstandard color-pin ordering, display three labeled
+single-channel swatches:
+
+```sh
+.venv/bin/python -m feederboard.panel_color_test
+```
+
+Record the physical color shown in the `RED`, `BLUE`, and `GREEN` sections.
+The labels describe the framebuffer channel being energized, so a `RED`
+section that physically appears blue means the red and blue channels are
+swapped. Press Enter or Ctrl+C to clear the panels.
 
 ## Airline-logo assets
 
