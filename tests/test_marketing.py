@@ -52,6 +52,41 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual(resolver.resolve("SKW123", "SKW").marketing_icao, "SKW")
         resolver.close()
 
+    def test_disabled_providers_never_make_api_requests(self):
+        resolver = MarketingCarrierResolver(
+            "fr24-token", "flightaware-key", cache_database_path=":memory:",
+            legacy_metadata_path=None, legacy_airport_path=None,
+            flightradar_enabled=False, flightaware_enabled=False,
+        )
+        with patch("feederboard.marketing.urlopen") as open_url:
+            metadata = resolver.resolve("AAL100", "AAL")
+        resolver.close()
+
+        self.assertEqual(metadata, FlightMetadata("AAL"))
+        open_url.assert_not_called()
+
+    def test_disabling_flightradar_also_disables_airports_light(self):
+        flightaware_payload = {"flights": [{
+            "ident_icao": "AAL100", "origin_icao": "KDCA",
+            "destination_icao": "KLGA", "aircraft_type": "B38M",
+        }]}
+        resolver = MarketingCarrierResolver(
+            "fr24-token", "flightaware-key", cache_database_path=":memory:",
+            legacy_metadata_path=None, legacy_airport_path=None,
+            flightradar_enabled=False,
+        )
+        with patch(
+            "feederboard.marketing.urlopen",
+            return_value=StringIO(json.dumps(flightaware_payload)),
+        ) as open_url:
+            metadata = resolver.resolve("AAL100", "AAL")
+        resolver.close()
+
+        self.assertEqual(metadata.origin, "KDCA")
+        self.assertEqual(metadata.destination, "KLGA")
+        self.assertEqual(open_url.call_count, 1)
+        self.assertIn("aeroapi.flightaware.com", open_url.call_args.args[0].full_url)
+
     def test_extracts_flight_summary_light_metadata(self):
         payload = {"data": [{
             "callsign": "RPA4583", "operating_as": "RPA", "painted_as": "AAL",

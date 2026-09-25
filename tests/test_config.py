@@ -17,6 +17,8 @@ class ConfigTests(unittest.TestCase):
                 "list_api_lookups": True,
                 "overview_zoom_levels": [1, 2, 4],
                 "flightradar_api_key": "token",
+                "flightradar_enabled": False,
+                "flightaware_enabled": True,
                 "cache_database_file": "custom.sqlite3", "unknown": True,
             }))
             self.assertEqual(load_config(str(path)), {
@@ -26,5 +28,7 @@ class ConfigTests(unittest.TestCase):
                 "list_api_lookups": True,
                 "overview_zoom_levels": [1, 2, 4],
                 "flightradar_api_key": "token",
+                "flightradar_enabled": False,
+                "flightaware_enabled": True,
                 "cache_database_file": "custom.sqlite3",
             })

@@ -360,6 +360,14 @@ def build_parser(config: dict | None = None, config_path: str = "feederboard.jso
     parser.add_argument("--dwell-seconds", default=10, type=float)
     parser.add_argument("--flightradar-api-key", default=os.getenv("FR24_API_TOKEN"), help="FlightRadar24 API token; defaults to FR24_API_TOKEN")
     parser.add_argument("--flightaware-api-key", default=os.getenv("FLIGHTAWARE_API_KEY"), help="AeroAPI key; defaults to FLIGHTAWARE_API_KEY")
+    parser.add_argument(
+        "--flightradar-enabled", action=argparse.BooleanOptionalAction,
+        default=True, help="Allow all Flightradar24 API requests",
+    )
+    parser.add_argument(
+        "--flightaware-enabled", action=argparse.BooleanOptionalAction,
+        default=True, help="Allow all FlightAware API requests",
+    )
     parser.add_argument("--cache-database-file", default="feederboard-cache.sqlite3", help="SQLite flight and airport cache")
     parser.add_argument("--overview-interval-seconds", default=60, type=float, help="Seconds between map/list cycle starts")
     parser.add_argument("--overview-duration-seconds", default=20, type=float, help="Seconds to show each overview map; 0 disables it")
@@ -421,11 +429,15 @@ def main() -> None:
     marketing = MarketingCarrierResolver(
         args.flightradar_api_key, args.flightaware_api_key,
         args.cache_database_file,
+        flightradar_enabled=args.flightradar_enabled,
+        flightaware_enabled=args.flightaware_enabled,
     )
     metadata_loader = MetadataLoader(lambda: MarketingCarrierResolver(
         args.flightradar_api_key, args.flightaware_api_key,
         args.cache_database_file,
         legacy_metadata_path=None, legacy_airport_path=None,
+        flightradar_enabled=args.flightradar_enabled,
+        flightaware_enabled=args.flightaware_enabled,
     ))
     metadata_updates: dict[str, FlightMetadata] = {}
     receiver = threading.Thread(

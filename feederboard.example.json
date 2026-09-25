@@ -9,6 +9,8 @@
   "stale_seconds": 120,
   "flightradar_api_key": "",
   "flightaware_api_key": "",
+  "flightradar_enabled": true,
+  "flightaware_enabled": true,
   "cache_database_file": "feederboard-cache.sqlite3",
   "overview_interval_seconds": 60,
   "overview_duration_seconds": 20,

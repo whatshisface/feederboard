@@ -67,6 +67,12 @@ entries in the former `marketed_carriers.json` and `airport_codes.json` caches
 are imported automatically. See the
 [Airports API documentation](https://fr24api.flightradar24.com/docs/endpoints/airports).
 
+Set `flightradar_enabled` or `flightaware_enabled` to `false` to disable that
+provider globally while retaining its API key in the configuration. Disabling
+Flightradar24 also disables Airports Light requests. Existing SQLite cache data
+remains available when either provider is disabled. The equivalent command-line
+switches are `--no-flightradar-enabled` and `--no-flightaware-enabled`.
+
 FlightAware AeroAPI remains available as a fallback through
 `flightaware_api_key`, `FLIGHTAWARE_API_KEY`, or `--flightaware-api-key`. It is
 only called when the FlightRadar24 lookup fails or returns no matching summary.
