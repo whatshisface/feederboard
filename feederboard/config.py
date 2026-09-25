@@ -8,7 +8,8 @@ from typing import Any
 CONFIG_KEYS = frozenset({
     "display", "latitude", "longitude", "host", "port", "closest_count", "dwell_seconds",
     "stale_seconds", "flightradar_api_key", "flightaware_api_key", "cache_database_file", "overview_interval_seconds",
-    "overview_duration_seconds", "overview_radius_miles", "overview_vertical_radius_miles",
+    "overview_duration_seconds", "list_duration_seconds", "list_page_seconds",
+    "list_api_lookups", "overview_radius_miles", "overview_zoom_levels",
 })
 
 

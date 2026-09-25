@@ -1,7 +1,12 @@
 import unittest
+import time
 from unittest.mock import Mock
 
-from feederboard.app import FlightRotation, build_overview_aircraft
+from feederboard.app import (
+    EmptyFeedReconnect, FlightListSnapshot, FlightRotation, MetadataLoader,
+    OverviewZoomRotation, SupplementalSceneRotation, build_nearby_flights,
+    build_overview_aircraft, build_parser, cache_aircraft_metadata,
+)
 from feederboard.display import AIRLINES
 from feederboard.models import Aircraft, FlightMetadata, utcnow
 from feederboard.tracker import AircraftTracker
@@ -26,6 +31,98 @@ class FlightRotationTests(unittest.TestCase):
         after_dwell, _ = rotation.choose(tracker, 0, 0, 1, 10, now=10)
         self.assertEqual(after_dwell.hex_id, "CLOSER")
 
+    def test_peeks_at_next_flight_without_advancing_rotation(self):
+        tracker = AircraftTracker()
+        tracker.update(Aircraft(
+            "FIRST", utcnow(), callsign="AAL100",
+            latitude=0.01, longitude=0.01,
+        ))
+        tracker.update(Aircraft(
+            "SECOND", utcnow(), callsign="DAL200",
+            latitude=0.02, longitude=0.02,
+        ))
+        rotation = FlightRotation()
+
+        current, _ = rotation.choose(tracker, 0, 0, 2, 10, now=0)
+        next_aircraft = rotation.next_aircraft(tracker, 0, 0, 2)
+        after_dwell, _ = rotation.choose(tracker, 0, 0, 2, 10, now=10)
+
+        self.assertEqual(current.hex_id, "FIRST")
+        self.assertEqual(next_aircraft.hex_id, "SECOND")
+        self.assertEqual(after_dwell.hex_id, "SECOND")
+
+
+class EmptyFeedReconnectTests(unittest.TestCase):
+    def test_does_not_reconnect_before_first_aircraft_is_seen(self):
+        policy = EmptyFeedReconnect()
+
+        self.assertFalse(policy.update(False, now=0))
+        self.assertFalse(policy.update(False, now=600))
+        self.assertIsNone(policy.next_retry)
+
+    def test_reconnects_immediately_then_every_sixty_seconds_while_empty(self):
+        policy = EmptyFeedReconnect()
+
+        self.assertFalse(policy.update(True, now=10))
+        self.assertTrue(policy.update(False, now=20))
+        self.assertEqual(policy.next_retry, 80)
+        self.assertFalse(policy.update(False, now=79.9))
+        self.assertTrue(policy.update(False, now=80))
+        self.assertEqual(policy.next_retry, 140)
+
+    def test_aircraft_return_resets_empty_retry_schedule(self):
+        policy = EmptyFeedReconnect()
+        policy.update(True, now=0)
+        policy.update(False, now=10)
+
+        self.assertFalse(policy.update(True, now=20))
+        self.assertIsNone(policy.next_retry)
+        self.assertTrue(policy.update(False, now=21))
+        self.assertEqual(policy.next_retry, 81)
+
+    def test_limits_wait_to_the_next_retry(self):
+        policy = EmptyFeedReconnect()
+        policy.update(True, now=0)
+        policy.update(False, now=10)
+
+        self.assertEqual(policy.limit_deadline(100), 70)
+        self.assertEqual(policy.limit_deadline(50), 50)
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_list_api_lookup_boolean_config_and_cli_override(self):
+        self.assertFalse(build_parser().parse_args([]).list_api_lookups)
+        self.assertTrue(
+            build_parser({"list_api_lookups": True}).parse_args([]).list_api_lookups
+        )
+        self.assertFalse(
+            build_parser({"list_api_lookups": True}).parse_args(
+                ["--no-list-api-lookups"]
+            ).list_api_lookups
+        )
+
+    def test_map_zoom_levels_default_and_cli_parsing(self):
+        self.assertEqual(
+            build_parser().parse_args([]).overview_zoom_levels,
+            (1.0, 2.0, 3.0),
+        )
+        self.assertEqual(
+            build_parser().parse_args(
+                ["--overview-zoom-levels", "1,2.5,4"]
+            ).overview_zoom_levels,
+            (1.0, 2.5, 4.0),
+        )
+
+
+class OverviewZoomTests(unittest.TestCase):
+    def test_cycles_zoom_levels_and_scales_radius(self):
+        zooms = OverviewZoomRotation((1, 2, 3))
+
+        self.assertEqual(zooms.next(240), (1, 240))
+        self.assertEqual(zooms.next(240), (2, 120))
+        self.assertEqual(zooms.next(240), (3, 80))
+        self.assertEqual(zooms.next(240), (1, 240))
+
 
 class OverviewAircraftTests(unittest.TestCase):
     def test_cache_miss_uses_operating_carrier_without_resolving_marketing(self):
@@ -40,7 +137,7 @@ class OverviewAircraftTests(unittest.TestCase):
 
         marketing.cached_or_fallback.assert_called_once_with("ENY1234", "ENY")
         marketing.resolve.assert_not_called()
-        self.assertEqual(overview[0][1], AIRLINES["ENY"].primary)
+        self.assertEqual(overview[0][1], AIRLINES["ENY"].accent)
 
     def test_cached_marketing_carrier_controls_map_color(self):
         tracker = AircraftTracker()
@@ -50,8 +147,191 @@ class OverviewAircraftTests(unittest.TestCase):
 
         overview = build_overview_aircraft(tracker, marketing)
 
-        self.assertEqual(overview[0][1], AIRLINES["AAL"].primary)
+        self.assertEqual(overview[0][1], AIRLINES["AAL"].accent)
         marketing.resolve.assert_not_called()
+
+
+class SupplementalSceneTests(unittest.TestCase):
+    def test_rotates_from_flight_to_map_to_list_and_back(self):
+        scenes = SupplementalSceneRotation(next_cycle=10)
+
+        self.assertIsNone(scenes.update(9, False, 60, 20, 15))
+        self.assertEqual(scenes.update(10, False, 60, 20, 15), "overview")
+        self.assertEqual(scenes.update(29, False, 60, 20, 15), "overview")
+        self.assertEqual(scenes.update(30, False, 60, 20, 15), "list")
+        self.assertEqual(scenes.update(44, False, 60, 20, 15), "list")
+        self.assertIsNone(scenes.update(45, False, 60, 20, 15))
+
+    def test_waits_for_current_flight_dwell_before_starting_map(self):
+        scenes = SupplementalSceneRotation(next_cycle=10)
+
+        self.assertIsNone(scenes.update(10, True, 60, 20, 15))
+        self.assertEqual(scenes.update(15, False, 60, 20, 15), "overview")
+
+    def test_zero_overview_duration_disables_map(self):
+        scenes = SupplementalSceneRotation(next_cycle=10)
+
+        self.assertEqual(scenes.update(10, False, 60, 0, 15), "list")
+        self.assertIsNone(scenes.update(25, False, 60, 0, 15))
+
+    def test_zero_list_duration_disables_list(self):
+        scenes = SupplementalSceneRotation(next_cycle=10)
+
+        self.assertEqual(scenes.update(10, False, 10, 20, 0), "overview")
+        self.assertIsNone(scenes.update(30, False, 10, 20, 0))
+        self.assertEqual(scenes.next_cycle, 40)
+
+    def test_zero_durations_disable_both_supplemental_scenes(self):
+        scenes = SupplementalSceneRotation(next_cycle=10)
+
+        self.assertIsNone(scenes.update(10, False, 60, 0, 0))
+        self.assertEqual(scenes.next_cycle, 70)
+        self.assertIsNone(scenes.update(69, False, 60, 0, 0))
+
+
+class NearbyFlightTests(unittest.TestCase):
+    def test_aircraft_cache_learns_transmitted_n_number_without_lookup(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="N152TA")
+        marketing = Mock()
+        marketing.with_aircraft_cache.return_value = FlightMetadata(
+            "", aircraft_type="C25A", registration="N152TA",
+        )
+
+        result = cache_aircraft_metadata(
+            aircraft, FlightMetadata("", aircraft_type="C25A"), marketing,
+        )
+
+        marketing.with_aircraft_cache.assert_called_once_with(
+            "ABC123", FlightMetadata("", aircraft_type="C25A"), "N152TA",
+        )
+        marketing.resolve.assert_not_called()
+        self.assertEqual(result.registration, "N152TA")
+
+    def test_uses_closest_order_and_cached_metadata_without_api_calls(self):
+        tracker = AircraftTracker()
+        tracker.update(Aircraft(
+            "FAR123", utcnow(), callsign="AAL200",
+            latitude=0.2, longitude=0.2,
+        ))
+        tracker.update(Aircraft(
+            "NEAR12", utcnow(), callsign="AAL100",
+            latitude=0.01, longitude=0.01,
+        ))
+        marketing = Mock()
+        marketing.cached_or_fallback.side_effect = lambda callsign, fallback: (
+            FlightMetadata(fallback, "DCA", "LGA", "B38M", "N12345")
+        )
+
+        flights = build_nearby_flights(tracker, marketing, 0, 0)
+
+        self.assertEqual([flight[0].hex_id for flight in flights], ["NEAR12", "FAR123"])
+        self.assertEqual(flights[0][2].registration, "N12345")
+        marketing.resolve.assert_not_called()
+
+    def test_uses_local_marketing_mapping_as_cache_fallback(self):
+        tracker = AircraftTracker()
+        tracker.update(Aircraft(
+            "ABC123", utcnow(), callsign="ENY1234",
+            latitude=0.01, longitude=0.01,
+        ))
+        marketing = Mock()
+        marketing.cached_or_fallback.side_effect = (
+            lambda callsign, fallback: FlightMetadata(fallback)
+        )
+
+        flights = build_nearby_flights(tracker, marketing, 0, 0)
+
+        marketing.cached_or_fallback.assert_called_once_with("ENY1234", "AAL")
+        self.assertEqual(flights[0][2].marketing_icao, "AAL")
+        marketing.resolve.assert_not_called()
+
+    def test_background_loader_resolves_without_blocking_submitter(self):
+        resolver = Mock()
+        resolved = FlightMetadata("AAL", "DCA", "LGA", "E75L", "N12345")
+        resolver.resolve.return_value = resolved
+        resolver.with_aircraft_cache.return_value = resolved
+        loader = MetadataLoader(lambda: resolver)
+        try:
+            loader.submit("RPA4583", "RPA", "A1B2C3")
+            deadline = time.monotonic() + 1
+            results = []
+            while not results and time.monotonic() < deadline:
+                results = loader.drain()
+                if not results:
+                    time.sleep(0.01)
+        finally:
+            loader.close()
+
+        self.assertEqual(results, [("RPA4583", resolved)])
+        resolver.resolve.assert_called_once_with("RPA4583", "RPA")
+        resolver.with_aircraft_cache.assert_called_once_with(
+            "A1B2C3", resolved, None,
+        )
+
+    def test_live_page_updates_values_without_changing_snapshot_order(self):
+        tracker = AircraftTracker()
+        first = Aircraft(
+            "FIRST1", utcnow(), callsign="AAL100", altitude_ft=1000,
+            latitude=0.01, longitude=0.01,
+        )
+        second = Aircraft(
+            "SECOND", utcnow(), callsign="DAL200", altitude_ft=2000,
+            latitude=0.02, longitude=0.02,
+        )
+        tracker.update(first)
+        tracker.update(second)
+        snapshot = FlightListSnapshot((
+            (first, 1, FlightMetadata("AAL")),
+            (second, 2, FlightMetadata("DAL")),
+        ), started_at=0, page_seconds=5)
+
+        tracker.update(Aircraft(
+            "FIRST1", utcnow(), altitude_ft=3000,
+            latitude=0.05, longitude=0.05,
+        ))
+        tracker.update(Aircraft(
+            "SECOND", utcnow(), altitude_ft=4000,
+            latitude=0.001, longitude=0.001,
+        ))
+        rows = snapshot.live_page(
+            0, tracker, 0, 0,
+            {"AAL100": FlightMetadata("AAL", "DCA", "LGA")},
+        )
+
+        self.assertEqual([row[0].hex_id for row in rows], ["FIRST1", "SECOND"])
+        self.assertEqual([row[0].altitude_ft for row in rows], [3000, 4000])
+        self.assertGreater(rows[0][1], rows[1][1])
+        self.assertEqual(rows[0][2].origin, "DCA")
+
+    def test_snapshot_keeps_order_and_pages_five_flights_at_a_time(self):
+        flights = tuple((
+            Aircraft(f"HEX{index:03d}", utcnow(), callsign=f"FLT{index}"),
+            float(index), FlightMetadata("AAL"),
+        ) for index in range(12))
+        snapshot = FlightListSnapshot(flights, started_at=100, page_seconds=4)
+
+        self.assertEqual([row[0].callsign for row in snapshot.page(100)], [
+            "FLT0", "FLT1", "FLT2", "FLT3", "FLT4",
+        ])
+        self.assertEqual(snapshot.next_page_at(100), 104)
+        self.assertEqual([row[0].callsign for row in snapshot.page(104)], [
+            "FLT5", "FLT6", "FLT7", "FLT8", "FLT9",
+        ])
+        self.assertEqual([row[0].callsign for row in snapshot.page(108)], [
+            "FLT10", "FLT11",
+        ])
+        self.assertIsNone(snapshot.next_page_at(108))
+        self.assertEqual(snapshot.page(120), snapshot.page(108))
+
+    def test_prefetches_current_and_next_list_pages(self):
+        flights = tuple((
+            Aircraft(f"HEX{index:03d}", utcnow(), callsign=f"FLT{index}"),
+            float(index), FlightMetadata("AAL"),
+        ) for index in range(12))
+        snapshot = FlightListSnapshot(flights, started_at=100, page_seconds=4)
+
+        self.assertEqual(list(snapshot.prefetch_indices(100)), list(range(10)))
+        self.assertEqual(list(snapshot.prefetch_indices(104)), list(range(5, 12)))
 
 
 if __name__ == "__main__":
