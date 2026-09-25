@@ -33,6 +33,7 @@ class DisplayFrame:
     origin: Optional[str] = None
     destination: Optional[str] = None
     aircraft_type: Optional[str] = None
+    registration: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class FlightMetadata:
     origin: Optional[str] = None
     destination: Optional[str] = None
     aircraft_type: Optional[str] = None
+    registration: Optional[str] = None
 
 
 def utcnow() -> datetime:

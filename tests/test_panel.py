@@ -4,8 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from feederboard.app import build_parser
-from feederboard.display import PanelDisplay, draw_matrix, draw_overview, build_frame
-from feederboard.models import Aircraft, utcnow
+from feederboard.display import (
+    PanelDisplay, build_frame, draw_flight_list, draw_matrix, draw_overview,
+)
+from feederboard.models import Aircraft, FlightMetadata, utcnow
 
 try:
     import numpy as np
@@ -50,11 +52,14 @@ class PanelTests(unittest.TestCase):
         display.render(frame)
         np.testing.assert_array_equal(buffer, draw_matrix(frame).pixels)
         points = [(aircraft, (12, 34, 56))]
-        display.render_overview(points, 38, -77, 200, 100)
-        np.testing.assert_array_equal(buffer, draw_overview(points, 38, -77, 200, 100).pixels)
+        display.render_overview(points, 38, -77, 200)
+        np.testing.assert_array_equal(buffer, draw_overview(points, 38, -77, 200).pixels)
+        flights = [(aircraft, 12, FlightMetadata("AAL", "DCA", "LGA"))]
+        display.render_flight_list(flights)
+        np.testing.assert_array_equal(buffer, draw_flight_list(flights).pixels)
         display.render_waiting()
         self.assertTrue(buffer.any())
         display.close()
         self.assertFalse(buffer.any())
         self.assertIs(display.framebuffer, buffer)
-        self.assertEqual(display.matrix.show.call_count, 4)
+        self.assertEqual(display.matrix.show.call_count, 5)

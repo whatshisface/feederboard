@@ -69,6 +69,7 @@ def metadata_from_response(
             _airport_code(flight, "origin"),
             _airport_code(flight, "destination"),
             str(flight["aircraft_type"]).upper() if flight.get("aircraft_type") else None,
+            str(flight["registration"]).upper() if flight.get("registration") else None,
         )
     return FlightMetadata(fallback)
 
@@ -86,6 +87,8 @@ def metadata_from_flightradar_response(
             str(flight.get("dest_icao_actual") or flight.get("dest_icao")).upper()
             if flight.get("dest_icao_actual") or flight.get("dest_icao") else None,
             str(flight["type"]).upper() if flight.get("type") else None,
+            str(flight.get("reg") or flight.get("registration")).upper()
+            if flight.get("reg") or flight.get("registration") else None,
         )
     return FlightMetadata(fallback)
 
@@ -110,6 +113,7 @@ class CacheDatabase:
                 origin TEXT,
                 destination TEXT,
                 aircraft_type TEXT,
+                registration TEXT,
                 expires_at REAL NOT NULL,
                 version INTEGER NOT NULL
             );
@@ -117,9 +121,24 @@ class CacheDatabase:
                 icao TEXT PRIMARY KEY,
                 iata TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS aircraft_metadata (
+                icao TEXT PRIMARY KEY,
+                aircraft_type TEXT,
+                registration TEXT,
+                updated_at REAL NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_flight_metadata_expires_at
                 ON flight_metadata (expires_at);
         """)
+        columns = {
+            row[1] for row in self._connection.execute(
+                "PRAGMA table_info(flight_metadata)"
+            )
+        }
+        if "registration" not in columns:
+            self._connection.execute(
+                "ALTER TABLE flight_metadata ADD COLUMN registration TEXT"
+            )
         if is_new:
             self._import_legacy(legacy_metadata_path, legacy_airport_path)
         self._connection.execute(
@@ -149,12 +168,13 @@ class CacheDatabase:
                 continue
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
-                   (callsign, carrier, origin, destination, aircraft_type, expires_at, version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (callsign, carrier, origin, destination, aircraft_type,
+                    registration, expires_at, version)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     str(callsign).strip().upper(), saved["carrier"], saved.get("origin"),
                     saved.get("destination"), saved.get("aircraft_type"),
-                    saved["expires_at"], CACHE_VERSION,
+                    saved.get("registration"), saved["expires_at"], CACHE_VERSION,
                 ),
             )
         for icao, iata in self._read_legacy(airport_path).items():
@@ -169,7 +189,7 @@ class CacheDatabase:
 
     def get_flight(self, callsign: str) -> FlightMetadata | None:
         row = self._connection.execute(
-            """SELECT carrier, origin, destination, aircraft_type
+            """SELECT carrier, origin, destination, aircraft_type, registration
                FROM flight_metadata
                WHERE callsign = ? AND version = ? AND expires_at > ?""",
             (callsign, CACHE_VERSION, time.time()),
@@ -181,11 +201,13 @@ class CacheDatabase:
     ) -> None:
         self._connection.execute(
             """INSERT OR REPLACE INTO flight_metadata
-               (callsign, carrier, origin, destination, aircraft_type, expires_at, version)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (callsign, carrier, origin, destination, aircraft_type,
+                registration, expires_at, version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 callsign, metadata.marketing_icao, metadata.origin,
-                metadata.destination, metadata.aircraft_type, expires_at, CACHE_VERSION,
+                metadata.destination, metadata.aircraft_type,
+                metadata.registration, expires_at, CACHE_VERSION,
             ),
         )
         self._connection.commit()
@@ -203,6 +225,28 @@ class CacheDatabase:
         )
         self._connection.commit()
 
+    def get_aircraft(self, icao: str) -> tuple[str | None, str | None] | None:
+        row = self._connection.execute(
+            "SELECT aircraft_type, registration FROM aircraft_metadata WHERE icao = ?",
+            (icao,),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def put_aircraft(
+        self, icao: str, aircraft_type: str | None, registration: str | None,
+    ) -> None:
+        self._connection.execute(
+            """INSERT INTO aircraft_metadata
+                   (icao, aircraft_type, registration, updated_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(icao) DO UPDATE SET
+                   aircraft_type = COALESCE(excluded.aircraft_type, aircraft_metadata.aircraft_type),
+                   registration = COALESCE(excluded.registration, aircraft_metadata.registration),
+                   updated_at = excluded.updated_at""",
+            (icao, aircraft_type, registration, time.time()),
+        )
+        self._connection.commit()
+
     def close(self) -> None:
         self._connection.close()
 
@@ -216,15 +260,24 @@ class AirportCodeResolver:
         self._api_key = api_key
         self._database = database
 
+    def cached(self, code: str | None) -> str | None:
+        """Translate from the permanent cache without making an API request."""
+        code = str(code or "").strip().upper()
+        if not code:
+            return None
+        if len(code) == 3:
+            return code
+        return self._database.get_airport(code) or code
+
     def resolve(self, code: str | None) -> str | None:
         code = str(code or "").strip().upper()
         if not code:
             return None
         if len(code) == 3:
             return code
-        cached = self._database.get_airport(code)
-        if cached:
-            return cached
+        cached_code = self._database.get_airport(code)
+        if cached_code:
+            return cached_code
         if not self._api_key:
             return code
 
@@ -274,6 +327,37 @@ class MarketingCarrierResolver:
         )
         self._airports = AirportCodeResolver(flightradar_api_key, self._database)
 
+    def with_aircraft_cache(
+        self, icao: str, metadata: FlightMetadata,
+        observed_registration: str | None = None,
+    ) -> FlightMetadata:
+        """Merge and retain already-seen aircraft data without any API call."""
+        icao = str(icao or "").strip().upper()
+        observed_registration = str(observed_registration or "").strip().upper() or None
+        cached = self._database.get_aircraft(icao) if icao else None
+        cached_type, cached_registration = cached or (None, None)
+        aircraft_type = metadata.aircraft_type or cached_type
+        registration = metadata.registration or observed_registration or cached_registration
+        if icao and (aircraft_type or registration):
+            if cached != (aircraft_type, registration):
+                self._database.put_aircraft(icao, aircraft_type, registration)
+        return FlightMetadata(
+            metadata.marketing_icao, metadata.origin, metadata.destination,
+            aircraft_type, registration,
+        )
+
+    def _normalize_airports(
+        self, metadata: FlightMetadata, allow_api: bool,
+    ) -> FlightMetadata:
+        convert = self._airports.resolve if allow_api else self._airports.cached
+        return FlightMetadata(
+            metadata.marketing_icao,
+            convert(metadata.origin),
+            convert(metadata.destination),
+            metadata.aircraft_type,
+            metadata.registration,
+        )
+
     def _cached_lookup(self, callsign: str) -> FlightMetadata | None:
         now = time.monotonic()
         saved = self._database.get_flight(callsign)
@@ -287,7 +371,11 @@ class MarketingCarrierResolver:
     def cached_or_fallback(self, callsign: str | None, fallback: str) -> FlightMetadata:
         """Return cache data only, without delaying a display mode with network I/O."""
         callsign = (callsign or "").strip().upper()
-        return self._cached_lookup(callsign) or FlightMetadata(fallback)
+        cached = self._cached_lookup(callsign)
+        return (
+            self._normalize_airports(cached, allow_api=False)
+            if cached else FlightMetadata(fallback)
+        )
 
     def _resolve_flightradar(self, callsign: str, fallback: str) -> FlightMetadata | None:
         if not self._flightradar_api_key:
@@ -320,6 +408,7 @@ class MarketingCarrierResolver:
                 self._airports.resolve(metadata.origin),
                 self._airports.resolve(metadata.destination),
                 metadata.aircraft_type,
+                metadata.registration,
             )
         except (OSError, ValueError, json.JSONDecodeError):
             return None
@@ -350,7 +439,12 @@ class MarketingCarrierResolver:
         now = time.monotonic()
         cached = self._cached_lookup(callsign)
         if cached:
-            return cached
+            normalized = self._normalize_airports(cached, allow_api=True)
+            if normalized != cached:
+                self._database.put_flight(
+                    callsign, normalized, time.time() + DISK_CACHE_SECONDS,
+                )
+            return normalized
         in_memory = self._cache.get(callsign)
         if in_memory and in_memory[0] > now:
             return FlightMetadata(fallback)
@@ -360,6 +454,8 @@ class MarketingCarrierResolver:
             self._resolve_flightradar(callsign, fallback)
             or self._resolve_flightaware(callsign, fallback)
         )
+        if result:
+            result = self._normalize_airports(result, allow_api=True)
         self._cache[callsign] = (now + self._cache_seconds, result)
         if result:
             self._database.put_flight(
