@@ -90,6 +90,18 @@ class EmptyFeedReconnectTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_provider_enable_flags_default_and_cli_override(self):
+        defaults = build_parser().parse_args([])
+        self.assertTrue(defaults.flightradar_enabled)
+        self.assertTrue(defaults.flightaware_enabled)
+
+        configured = build_parser({
+            "flightradar_enabled": False,
+            "flightaware_enabled": False,
+        }).parse_args(["--flightaware-enabled"])
+        self.assertFalse(configured.flightradar_enabled)
+        self.assertTrue(configured.flightaware_enabled)
+
     def test_list_api_lookup_boolean_config_and_cli_override(self):
         self.assertFalse(build_parser().parse_args([]).list_api_lookups)
         self.assertTrue(
