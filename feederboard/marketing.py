@@ -317,15 +317,17 @@ class MarketingCarrierResolver:
         cache_seconds: float = 300,
         legacy_metadata_path: str | None = "marketed_carriers.json",
         legacy_airport_path: str | None = "airport_codes.json",
+        flightradar_enabled: bool = True,
+        flightaware_enabled: bool = True,
     ) -> None:
-        self._flightradar_api_key = flightradar_api_key
-        self._flightaware_api_key = flightaware_api_key
+        self._flightradar_api_key = flightradar_api_key if flightradar_enabled else None
+        self._flightaware_api_key = flightaware_api_key if flightaware_enabled else None
         self._cache_seconds = cache_seconds
         self._cache: dict[str, tuple[float, FlightMetadata | None]] = {}
         self._database = CacheDatabase(
             cache_database_path, legacy_metadata_path, legacy_airport_path,
         )
-        self._airports = AirportCodeResolver(flightradar_api_key, self._database)
+        self._airports = AirportCodeResolver(self._flightradar_api_key, self._database)
 
     def with_aircraft_cache(
         self, icao: str, metadata: FlightMetadata,
