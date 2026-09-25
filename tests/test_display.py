@@ -1,7 +1,18 @@
+import math
 import unittest
 
-from feederboard.display import AIRLINES, BLACK, MAP_OUTLINE, Matrix, WHITE, airline_for_callsign, build_frame, draw_bearing_arrow, draw_matrix, draw_overview, flight_number, intense_map_color, marketing_icao, operator_logo, state_boundary_polylines
-from feederboard.models import Aircraft, utcnow
+from feederboard.display import (
+    AIRLINES, AIRPORT_RUNWAY, BLACK, MAP_OUTLINE,
+    MILITARY_SERVICES, Matrix, WHITE,
+    airline_for_callsign,
+    build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
+    draw_matrix, draw_overview, flight_list_color, flight_list_values, flight_number,
+    intense_map_color,
+    manufacturer_for_aircraft_type, manufacturer_logo, marketing_icao,
+    military_logo, military_service_for_flight, operator_logo,
+    state_boundary_polylines,
+)
+from feederboard.models import Aircraft, FlightMetadata, utcnow
 
 
 class DisplayTests(unittest.TestCase):
@@ -14,6 +25,21 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(flight_number("VIR21K", "ABC123"), "21K")
         self.assertEqual(flight_number("ZZZ123", "ABC123"), "ZZZ123")
         self.assertEqual(flight_number("N123AB", "ABC123"), "N123AB")
+
+    def test_single_flight_frame_keeps_cached_registration_as_identifier(self):
+        aircraft = Aircraft("ABC123", utcnow())
+
+        frame = build_frame(
+            aircraft, 12.5, aircraft_type="C25A", registration="N12345",
+        )
+        cached_registration = draw_matrix(frame)
+        transmitted_registration = draw_matrix(build_frame(
+            Aircraft("ABC123", utcnow(), callsign="N12345"),
+            12.5, aircraft_type="C25A",
+        ))
+
+        self.assertEqual(frame.registration, "N12345")
+        self.assertEqual(cached_registration.pixels, transmitted_registration.pixels)
 
     def test_uses_marketed_brand_for_single_parent_regionals(self):
         self.assertEqual(marketing_icao("ENY"), "AAL")
@@ -31,14 +57,176 @@ class DisplayTests(unittest.TestCase):
         # The flight number is rendered to the right of the left-side logo.
         self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[5][46:]))
         self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[22][46:100]))
-        self.assertNotEqual(matrix.pixels[22][113], (0, 0, 0))
+        self.assertNotEqual(matrix.pixels[16][113], (0, 0, 0))
         # The lower row is populated for heading and vertical rate.
         self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[55]))
 
-    def test_unknown_airline_uses_logo_panel_for_direction_arrow(self):
-        aircraft = Aircraft("ABC123", utcnow(), callsign="ZZZ123")
-        matrix = draw_matrix(build_frame(aircraft, 12.5, 90))
-        self.assertNotEqual(matrix.pixels[21][21], (0, 0, 0))
+    def test_unknown_airline_uses_manufacturer_logo_and_keeps_arrow_on_right(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="N414DH")
+        matrix = draw_matrix(build_frame(aircraft, 12.5, 90, aircraft_type="C25A"))
+        self.assertTrue(any(
+            pixel != BLACK for row in matrix.pixels[3:41] for pixel in row[2:40]
+        ))
+        self.assertNotEqual(matrix.pixels[16][113], BLACK)
+
+    def test_maps_common_aircraft_types_to_manufacturers(self):
+        expected = {
+            "B38M": "Boeing", "A321": "Airbus", "E75L": "Embraer",
+            "CL35": "Bombardier", "C25C": "Cessna", "PC12": "Pilatus",
+            "GLF6": "Gulfstream", "F900": "Dassault", "H25B": "Hawker",
+            "LJ35": "Learjet", "TBM9": "Daher",
+        }
+        for aircraft_type, name in expected.items():
+            with self.subTest(aircraft_type=aircraft_type):
+                manufacturer = manufacturer_for_aircraft_type(aircraft_type)
+                self.assertIsNotNone(manufacturer)
+                assert manufacturer is not None
+                self.assertEqual(manufacturer.name, name)
+
+    def test_loads_bundled_manufacturer_logo(self):
+        manufacturer = manufacturer_for_aircraft_type("A321")
+        self.assertIsNotNone(manufacturer_logo(manufacturer))
+
+    def test_boeing_uses_square_icao_operator_logo(self):
+        manufacturer = manufacturer_for_aircraft_type("B38M")
+        logo = manufacturer_logo(manufacturer)
+
+        self.assertIsNotNone(logo)
+        assert logo is not None
+        self.assertEqual(logo[:2], (90, 90))
+        self.assertEqual(logo, operator_logo("BOE"))
+
+    def test_airbus_uses_square_icao_logo(self):
+        manufacturer = manufacturer_for_aircraft_type("A321")
+        logo = manufacturer_logo(manufacturer)
+
+        self.assertIsNotNone(logo)
+        assert logo is not None
+        self.assertEqual(logo[:2], (54, 54))
+
+    def test_identifies_military_service_from_distinctive_identifiers(self):
+        expected = {
+            ("BANNR58", "RCH"): "U.S. Air Force",
+            ("PAT07", "PAT"): "U.S. Army",
+            ("CNV123", "CNV"): "U.S. Navy",
+            ("MARINE1", None): "U.S. Marine Corps",
+            ("C2009", None): "U.S. Coast Guard",
+            ("USSF1", None): "U.S. Space Force",
+        }
+        for identifiers, service_name in expected.items():
+            with self.subTest(identifiers=identifiers):
+                service = military_service_for_flight(*identifiers)
+                self.assertIsNotNone(service)
+                assert service is not None
+                self.assertEqual(service.name, service_name)
+        self.assertIsNone(military_service_for_flight("AAL100", "AAL"))
+
+    def test_loads_bundled_air_force_logo(self):
+        self.assertIsNotNone(military_logo(MILITARY_SERVICES["AIR_FORCE"]))
+
+    def test_military_service_mark_takes_precedence_over_manufacturer(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="PAT07")
+        matrix = draw_matrix(build_frame(
+            aircraft, 12.5, 90, marketing_carrier="PAT", aircraft_type="H60",
+        ))
+        army = MILITARY_SERVICES["ARMY"]
+        self.assertEqual(matrix.pixels[0][0], army.accent)
+        self.assertTrue(any(
+            pixel == army.primary
+            for row in matrix.pixels[3:41] for pixel in row[2:40]
+        ))
+        self.assertNotEqual(matrix.pixels[16][113], BLACK)
+
+    def test_centers_distance_below_arrow_on_aircraft_type_row(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="AAL100")
+        matrix = draw_matrix(build_frame(aircraft, 12.5, None, aircraft_type="B38M"))
+        distance_pixels = [
+            x for y in range(31, 38) for x in range(90, 128)
+            if matrix.pixels[y][x] != BLACK
+        ]
+        self.assertTrue(distance_pixels)
+        self.assertAlmostEqual((min(distance_pixels) + max(distance_pixels)) / 2, 113, delta=2)
+
+    def test_formats_flight_list_columns_and_identifier_preference(self):
+        aircraft = Aircraft(
+            "ABC123", utcnow(), callsign="AAL100", altitude_ft=12_500,
+        )
+        metadata = FlightMetadata("AAL", "DCA", "LGA", "B38M", "N12345")
+        self.assertEqual(
+            flight_list_values(aircraft, 8.6, metadata),
+            ("AAL100", "DCA-LGA", "9", "12.5"),
+        )
+        aircraft.callsign = None
+        self.assertEqual(flight_list_values(aircraft, 8.6, metadata)[0], "N12345")
+        self.assertEqual(
+            flight_list_values(aircraft, 8.6, FlightMetadata(""))[0],
+            "ABC123",
+        )
+
+    def test_translates_list_callsign_to_cached_marketing_icao(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="RPA4583")
+        metadata = FlightMetadata("AAL")
+
+        self.assertEqual(flight_list_values(aircraft, 9, metadata)[0], "AAL4583")
+        self.assertEqual(flight_list_color(aircraft, metadata), AIRLINES["AAL"].accent)
+
+    def test_does_not_rewrite_tactical_military_callsign(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="BANNR58")
+        self.assertEqual(
+            flight_list_values(aircraft, 9, FlightMetadata("RCH"))[0],
+            "BANNR58",
+        )
+
+    def test_draws_five_row_flight_list_with_column_header(self):
+        flights = [(
+            Aircraft(
+                f"ABC12{index}", utcnow(), callsign=f"TEST{index}",
+                altitude_ft=index * 1000,
+            ),
+            float(index),
+            FlightMetadata("", "DCA", "IAD"),
+        ) for index in range(6)]
+        matrix = draw_flight_list(flights)
+        self.assertTrue(any(
+            pixel != BLACK for row in matrix.pixels[1:8] for pixel in row
+        ))
+        header_route_left = min(
+            x for y in range(1, 8) for x in range(35, 87)
+            if matrix.pixels[y][x] != BLACK
+        )
+        first_route_left = min(
+            x for y in range(12, 19) for x in range(35, 87)
+            if matrix.pixels[y][x] != BLACK
+        )
+        self.assertEqual(header_route_left, first_route_left)
+        self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[52]))
+        self.assertFalse(any(
+            pixel != BLACK for row in matrix.pixels[60:] for pixel in row
+        ))
+
+    def test_colors_list_rows_by_cached_marketed_airline(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="RPA100")
+        aal_color = flight_list_color(aircraft, FlightMetadata("AAL"))
+        dal_color = flight_list_color(aircraft, FlightMetadata("DAL"))
+
+        self.assertEqual(aal_color, AIRLINES["AAL"].accent)
+        self.assertEqual(dal_color, AIRLINES["DAL"].accent)
+        self.assertNotEqual(aal_color, dal_color)
+
+    def test_centers_short_routes_between_ident_and_distance(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="AAL100", altitude_ft=1000)
+        matrix = draw_flight_list([(
+            aircraft, 9, FlightMetadata("AAL"),
+        )])
+        route_pixels = [
+            x for y in range(12, 19) for x in range(41, 87)
+            if matrix.pixels[y][x] != BLACK
+        ]
+
+        self.assertTrue(route_pixels)
+        self.assertAlmostEqual(
+            (min(route_pixels) + max(route_pixels)) / 2, 64, delta=1,
+        )
 
     def test_bearing_arrow_antialiases_diagonal_edges(self):
         matrix = Matrix()
@@ -65,21 +253,69 @@ class DisplayTests(unittest.TestCase):
 
     def test_overview_draws_aircraft_dot_inside_radius(self):
         aircraft = Aircraft("ABC123", utcnow(), latitude=38.85644, longitude=-77.18697)
-        color = AIRLINES["AAL"].primary
+        color = AIRLINES["AAL"].accent
         intense_color = intense_map_color(color)
-        matrix = draw_overview([(aircraft, color)], 38.85644, -77.18697, 200, 100)
+        matrix = draw_overview([(aircraft, color)], 38.85644, -77.18697, 200)
         self.assertEqual(matrix.pixels[32][64], intense_color)
         self.assertEqual(max(intense_color), 255)
         self.assertEqual(sum(pixel == intense_color for row in matrix.pixels for pixel in row), 1)
 
+    def test_overview_uses_equal_miles_per_pixel_on_both_axes(self):
+        latitude, longitude = 38.85644, -77.18697
+        miles_per_degree = 60 * 1.15078
+        longitude_scale = miles_per_degree * math.cos(math.radians(latitude))
+        north = Aircraft(
+            "NORTH1", utcnow(), latitude=latitude + 50 / miles_per_degree,
+            longitude=longitude,
+        )
+        east = Aircraft(
+            "EAST01", utcnow(), latitude=latitude,
+            longitude=longitude + 50 / longitude_scale,
+        )
+
+        matrix = draw_overview([
+            (north, (255, 0, 0)), (east, (0, 255, 0)),
+        ], latitude, longitude, 200)
+
+        self.assertEqual(matrix.pixels[16][64], (255, 0, 0))
+        self.assertEqual(matrix.pixels[32][80], (0, 255, 0))
+
     def test_overview_center_marker_is_four_pixels(self):
-        matrix = draw_overview([], 38.85644, -77.18697, 200, 100)
+        matrix = draw_overview([], 38.85644, -77.18697, 200)
         self.assertEqual(sum(pixel == WHITE for row in matrix.pixels for pixel in row), 4)
         self.assertEqual(matrix.pixels[31][63:65], [WHITE, WHITE])
         self.assertEqual(matrix.pixels[32][63:65], [WHITE, WHITE])
 
+    def test_overview_draws_major_airports_at_sixty_miles_or_less(self):
+        close_map = draw_overview([], 38.85644, -77.18697, 60)
+        wide_map = draw_overview([], 38.85644, -77.18697, 61)
+
+        def runway_pixels(matrix):
+            return [
+                pixel for row in matrix.pixels for pixel in row
+                if pixel not in {BLACK, WHITE} and max(pixel) > max(MAP_OUTLINE)
+            ]
+
+        self.assertTrue(runway_pixels(close_map))
+        self.assertFalse(runway_pixels(wide_map))
+
+    def test_airport_runways_are_not_antialiased(self):
+        matrix = Matrix()
+        latitude, longitude, radius = 38.85644, -77.18697, 60
+        miles_per_degree = 60 * 1.15078
+        draw_major_airports(
+            matrix, latitude, longitude, radius, radius / 2,
+            miles_per_degree,
+            miles_per_degree * math.cos(math.radians(latitude)),
+        )
+
+        runway_pixels = {
+            pixel for row in matrix.pixels for pixel in row if pixel != BLACK
+        }
+        self.assertEqual(runway_pixels, {AIRPORT_RUNWAY})
+
     def test_overview_draws_coastline_beneath_markers(self):
-        matrix = draw_overview([], 38.85644, -77.18697, 200, 100)
+        matrix = draw_overview([], 38.85644, -77.18697, 200)
         coast_pixels = [
             pixel for row in matrix.pixels for pixel in row
             if pixel not in {BLACK, WHITE}
@@ -91,7 +327,7 @@ class DisplayTests(unittest.TestCase):
 
     def test_overview_draws_us_state_boundaries_away_from_coast(self):
         self.assertTrue(state_boundary_polylines())
-        matrix = draw_overview([], 38.5, -98.0, 200, 100)
+        matrix = draw_overview([], 38.5, -98.0, 200)
         outline_pixels = [
             pixel for row in matrix.pixels for pixel in row
             if pixel not in {BLACK, WHITE}

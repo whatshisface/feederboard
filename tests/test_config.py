@@ -12,11 +12,19 @@ class ConfigTests(unittest.TestCase):
             path = Path(directory) / "config.json"
             path.write_text(json.dumps({
                 "host": "receiver", "dwell_seconds": 12,
+                "list_duration_seconds": 15,
+                "list_page_seconds": 4,
+                "list_api_lookups": True,
+                "overview_zoom_levels": [1, 2, 4],
                 "flightradar_api_key": "token",
                 "cache_database_file": "custom.sqlite3", "unknown": True,
             }))
             self.assertEqual(load_config(str(path)), {
                 "host": "receiver", "dwell_seconds": 12,
+                "list_duration_seconds": 15,
+                "list_page_seconds": 4,
+                "list_api_lookups": True,
+                "overview_zoom_levels": [1, 2, 4],
                 "flightradar_api_key": "token",
                 "cache_database_file": "custom.sqlite3",
             })

@@ -11,13 +11,16 @@ import sys
 import zlib
 from typing import Protocol
 
-from .models import Aircraft, DisplayFrame
+from .models import Aircraft, DisplayFrame, FlightMetadata
 
 RGB = tuple[int, int, int]
 BLACK: RGB = (0, 0, 0)
 WHITE: RGB = (245, 248, 250)
 DIM: RGB = (110, 132, 150)
 MAP_OUTLINE: RGB = (1, 3, 4)
+AIRPORT_RUNWAY: RGB = (55, 72, 80)
+AIRPORT_RUNWAY_SCALE = 1.6
+
 
 @dataclass(frozen=True)
 class AirlineBrand:
@@ -49,12 +52,14 @@ AIRLINES: dict[str, AirlineBrand] = {
     "CKS": AirlineBrand("Kalitta Air", "KALITTA", (193, 35, 43), (235, 235, 235)),
 }
 UNKNOWN_AIRLINE = AirlineBrand("Unknown operator", "FLIGHT", (90, 150, 205), (150, 190, 220))
-ASSET_DIRECTORY = Path(__file__).with_name("assets") / "airline-logos" / "flightaware_logos"
+LOGO_ROOT = Path(__file__).with_name("assets") / "airline-logos"
+ASSET_DIRECTORY = LOGO_ROOT / "flightaware_logos"
 COASTLINE_PATH = Path(__file__).with_name("assets") / "ne_50m_coastline.geojson"
 STATE_BOUNDARIES_PATH = (
     Path(__file__).with_name("assets")
     / "ne_50m_admin_1_states_provinces_lines.geojson"
 )
+MAJOR_AIRPORT_RUNWAYS_PATH = Path(__file__).with_name("assets") / "major_airport_runways.json"
 
 # SBS/BaseStation callsigns identify the operating airline. These operators
 # exclusively advertise under the following major-carrier regional brands.
@@ -68,6 +73,112 @@ MARKETING_CARRIERS = {
     "ASH": "UAL",  # Mesa Airlines -> United Express
 }
 
+
+@dataclass(frozen=True)
+class ManufacturerBrand:
+    name: str
+    wordmark: str
+    logo_path: Path | None = None
+
+
+@dataclass(frozen=True)
+class MilitaryService:
+    name: str
+    wordmark: str
+    primary: RGB
+    accent: RGB
+    logo_path: Path | None = None
+
+
+MANUFACTURERS = {
+    "AIRBUS": ManufacturerBrand("Airbus", "AIRBUS", LOGO_ROOT / "radarbox_logos" / "AIB.png"),
+    "ATR": ManufacturerBrand("ATR", "ATR"),
+    "BEECH": ManufacturerBrand("Beechcraft", "BEECH"),
+    "BELL": ManufacturerBrand("Bell", "BELL"),
+    "BOEING": ManufacturerBrand("Boeing", "BOEING", ASSET_DIRECTORY / "BOE.png"),
+    "BOMBARDIER": ManufacturerBrand("Bombardier", "BOMB", LOGO_ROOT / "radarbox_banners" / "BBA.png"),
+    "CESSNA": ManufacturerBrand("Cessna", "CESSNA"),
+    "CIRRUS": ManufacturerBrand("Cirrus", "CIRRUS"),
+    "DAHER": ManufacturerBrand("Daher", "DAHER"),
+    "DASSAULT": ManufacturerBrand("Dassault", "DASSLT"),
+    "DIAMOND": ManufacturerBrand("Diamond", "DIAMND"),
+    "EMBRAER": ManufacturerBrand("Embraer", "EMBR", LOGO_ROOT / "fr24_banners" / "EMB.png"),
+    "GULFSTREAM": ManufacturerBrand("Gulfstream", "GULF", LOGO_ROOT / "fr24_banners" / "GLF.png"),
+    "HAWKER": ManufacturerBrand("Hawker", "HAWKER"),
+    "LEARJET": ManufacturerBrand("Learjet", "LEAR"),
+    "LOCKHEED": ManufacturerBrand("Lockheed Martin", "LOCKHD"),
+    "PILATUS": ManufacturerBrand("Pilatus", "PILAT"),
+    "PIPER": ManufacturerBrand("Piper", "PIPER"),
+    "SIKORSKY": ManufacturerBrand("Sikorsky", "SIKORS"),
+}
+
+MILITARY_SERVICES = {
+    "AIR_FORCE": MilitaryService(
+        "U.S. Air Force", "USAF", (0, 85, 135), (150, 190, 220),
+        LOGO_ROOT / "radarbox_logos" / "RCH.png",
+    ),
+    "ARMY": MilitaryService("U.S. Army", "ARMY", (255, 204, 1), (245, 248, 250)),
+    "NAVY": MilitaryService("U.S. Navy", "NAVY", (246, 180, 14), (10, 55, 130)),
+    "MARINES": MilitaryService("U.S. Marine Corps", "USMC", (196, 18, 48), (255, 204, 0)),
+    "COAST_GUARD": MilitaryService("U.S. Coast Guard", "USCG", (0, 83, 138), (227, 24, 55)),
+    "SPACE_FORCE": MilitaryService("U.S. Space Force", "USSF", (150, 190, 220), (85, 160, 220)),
+}
+
+
+def military_service_for_flight(
+    callsign: str | None, carrier: str | None,
+) -> MilitaryService | None:
+    """Identify a U.S. military service only from distinctive flight identifiers."""
+    callsign = (callsign or "").strip().upper().replace(" ", "")
+    carrier = (carrier or "").strip().upper()
+    if carrier in {"PAT", "JPA", "USR"} or callsign.startswith(("PAT", "JPA", "USARMY")):
+        return MILITARY_SERVICES["ARMY"]
+    if carrier == "CNV" or callsign.startswith(("CNV", "NAVY")):
+        return MILITARY_SERVICES["NAVY"]
+    if callsign.startswith(("MARINE", "USMC")):
+        return MILITARY_SERVICES["MARINES"]
+    if (callsign.startswith(("USCG", "COASTGUARD"))
+            or len(callsign) == 5
+            and callsign.startswith("C")
+            and callsign[1:].isdigit()):
+        return MILITARY_SERVICES["COAST_GUARD"]
+    if callsign.startswith(("USSF", "SPACEFORCE")):
+        return MILITARY_SERVICES["SPACE_FORCE"]
+    if carrier in {"RCH", "SAM", "DOD"} or callsign.startswith(("RCH", "REACH", "SAM")):
+        return MILITARY_SERVICES["AIR_FORCE"]
+    return None
+
+
+def manufacturer_for_aircraft_type(aircraft_type: str | None) -> ManufacturerBrand | None:
+    """Map common ICAO aircraft type designators to their manufacturer."""
+    aircraft_type = (aircraft_type or "").strip().upper()
+    if not aircraft_type:
+        return None
+    rules = (
+        (("B190", "B350", "BE"), "BEECH"),
+        (("B06", "B212", "B407", "B429"), "BELL"),
+        (("C130", "C5M", "L101", "P3"), "LOCKHEED"),
+        (("H60", "S61", "S76", "S92"), "SIKORSKY"),
+        (("A1", "A2", "A3", "A4", "A5", "AS", "BCS", "EC"), "AIRBUS"),
+        (("B3", "B7", "BLCF", "C17", "KC13", "KC46"), "BOEING"),
+        (("E1", "E2", "E3", "E5", "E7", "EMB", "ERJ"), "EMBRAER"),
+        (("CRJ", "CL", "BD"), "BOMBARDIER"),
+        (("C1", "C25", "C3", "C4", "C5", "C6", "C7"), "CESSNA"),
+        (("PC",), "PILATUS"),
+        (("GLF",), "GULFSTREAM"),
+        (("F2", "F9", "FA"), "DASSAULT"),
+        (("H25",), "HAWKER"),
+        (("LJ",), "LEARJET"),
+        (("TBM",), "DAHER"),
+        (("PA",), "PIPER"),
+        (("SR",), "CIRRUS"),
+        (("DA",), "DIAMOND"),
+        (("AT",), "ATR"),
+    )
+    return next((MANUFACTURERS[name] for prefixes, name in rules
+                 if aircraft_type.startswith(prefixes)), None)
+
+
 def airline_for_callsign(callsign: str | None) -> AirlineBrand:
     """Resolve a callsign's three-letter ICAO prefix to a display brand."""
     return AIRLINES.get((callsign or "").strip().upper()[:3], UNKNOWN_AIRLINE)
@@ -79,11 +190,8 @@ def marketing_icao(operating_icao: str) -> str:
 
 
 @lru_cache(maxsize=None)
-def operator_logo(icao: str) -> tuple[int, int, tuple[RGB, ...]] | None:
-    """Load an ICAO-named FlightAware PNG from the complete vendored set."""
-    if len(icao) != 3 or not icao.isalpha():
-        return None
-    path = ASSET_DIRECTORY / f"{icao.upper()}.png"
+def _load_png_logo(path: Path) -> tuple[int, int, tuple[RGB, ...]] | None:
+    """Decode a palette or RGBA PNG without requiring Pillow at runtime."""
     try:
         data = path.read_bytes()
         if data[:8] != b"\x89PNG\r\n\x1a\n":
@@ -142,6 +250,27 @@ def operator_logo(icao: str) -> tuple[int, int, tuple[RGB, ...]] | None:
         return width, height, tuple(pixels)
     except (KeyError, OSError, struct.error, ValueError, zlib.error):
         return None
+
+
+def operator_logo(icao: str) -> tuple[int, int, tuple[RGB, ...]] | None:
+    """Load an ICAO-named FlightAware PNG from the complete vendored set."""
+    if len(icao) != 3 or not icao.isalpha():
+        return None
+    return _load_png_logo(ASSET_DIRECTORY / f"{icao.upper()}.png")
+
+
+def manufacturer_logo(
+    manufacturer: ManufacturerBrand | None,
+) -> tuple[int, int, tuple[RGB, ...]] | None:
+    """Load a bundled manufacturer logo when one is available."""
+    return _load_png_logo(manufacturer.logo_path) if manufacturer and manufacturer.logo_path else None
+
+
+def military_logo(
+    service: MilitaryService | None,
+) -> tuple[int, int, tuple[RGB, ...]] | None:
+    """Load a bundled service logo when one is available."""
+    return _load_png_logo(service.logo_path) if service and service.logo_path else None
 
 
 def flight_number(callsign: str | None, fallback: str) -> str:
@@ -220,6 +349,28 @@ class Matrix:
             plot(x, y + 1, fraction(intersect_y))
             intersect_y += gradient
 
+    def crisp_line(
+        self, x0: float, y0: float, x1: float, y1: float, color: RGB,
+    ) -> None:
+        """Draw a solid one-pixel line without antialiasing."""
+        x0, y0, x1, y1 = map(round, (x0, y0, x1, y1))
+        delta_x = abs(x1 - x0)
+        step_x = 1 if x0 < x1 else -1
+        delta_y = -abs(y1 - y0)
+        step_y = 1 if y0 < y1 else -1
+        error = delta_x + delta_y
+        while True:
+            self.rect(x0, y0, 1, 1, color)
+            if x0 == x1 and y0 == y1:
+                return
+            doubled_error = 2 * error
+            if doubled_error >= delta_y:
+                error += delta_y
+                x0 += step_x
+            if doubled_error <= delta_x:
+                error += delta_x
+                y0 += step_y
+
     def text(self, x: int, y: int, value: str, color: RGB, scale: int = 1) -> None:
         for character in value.upper():
             for gy, row in enumerate(FONT.get(character, FONT[" "])):
@@ -237,10 +388,63 @@ class Matrix:
                 source_y = target_y * source_height // height
                 self.rect(x + target_x, y + target_y, 1, 1, source[source_y * source_width + source_x])
 
+    def logo_contain(
+        self, image: tuple[int, int, tuple[RGB, ...]],
+        x: int, y: int, width: int, height: int,
+    ) -> None:
+        """Fit a logo within a box without distorting its aspect ratio."""
+        source_width, source_height, _ = image
+        scale = min(width / source_width, height / source_height)
+        target_width = max(1, round(source_width * scale))
+        target_height = max(1, round(source_height * scale))
+        self.logo(
+            image,
+            x + (width - target_width) // 2,
+            y + (height - target_height) // 2,
+            target_width,
+            target_height,
+        )
+
+
+def draw_manufacturer_mark(
+    matrix: Matrix, manufacturer: ManufacturerBrand, x: int, y: int,
+    width: int, height: int,
+) -> None:
+    """Draw a bundled manufacturer logo or a compact identifying wordmark."""
+    image = manufacturer_logo(manufacturer)
+    if image:
+        matrix.logo_contain(image, x, y, width, height)
+        return
+    text_width = len(manufacturer.wordmark) * 6 - 1
+    matrix.text(
+        x + (width - text_width) // 2,
+        y + (height - 7) // 2,
+        manufacturer.wordmark,
+        WHITE,
+    )
+
+
+def draw_military_mark(
+    matrix: Matrix, service: MilitaryService, x: int, y: int,
+    width: int, height: int,
+) -> None:
+    """Draw a service logo or a compact service-colored badge."""
+    image = military_logo(service)
+    if image:
+        matrix.logo_contain(image, x, y, width, height)
+        return
+    text_width = len(service.wordmark) * 6 - 1
+    text_y = y + (height - 7) // 2
+    matrix.rect(x + 2, text_y - 5, width - 4, 2, service.accent)
+    matrix.text(x + (width - text_width) // 2, text_y, service.wordmark, service.primary)
+    matrix.rect(x + 2, text_y + 10, width - 4, 2, service.accent)
+
+
 def build_frame(
     aircraft: Aircraft, distance: float, bearing: float | None = None,
     marketing_carrier: str | None = None, origin: str | None = None,
     destination: str | None = None, aircraft_type: str | None = None,
+    registration: str | None = None,
 ) -> DisplayFrame:
     altitude = f"{aircraft.altitude_ft:,} FT" if aircraft.altitude_ft is not None else "ALT UNKNOWN"
     speed = f"{aircraft.groundspeed_kts:.0f} KT" if aircraft.groundspeed_kts is not None else "SPD UNKNOWN"
@@ -248,7 +452,7 @@ def build_frame(
     state = "GROUND" if aircraft.on_ground else "AIRBORNE" if aircraft.on_ground is False else "UNKNOWN"
     return DisplayFrame(
         aircraft, distance, (altitude, speed, heading, state), bearing,
-        marketing_carrier, origin, destination, aircraft_type,
+        marketing_carrier, origin, destination, aircraft_type, registration,
     )
 
 
@@ -329,37 +533,49 @@ def draw_bearing_arrow(
             if covered:
                 matrix.blend(x, y, color, covered / sample_count)
 
+
 def draw_matrix(frame: DisplayFrame) -> Matrix:
     matrix = Matrix()
     aircraft = frame.aircraft
     icao = (aircraft.callsign or "").strip().upper()[:3]
     display_icao = frame.marketing_icao or marketing_icao(icao)
-    brand = airline_for_callsign(display_icao)
-    logo = operator_logo(display_icao)
-    flight = flight_number(aircraft.callsign, aircraft.hex_id)[:9]
+    service = military_service_for_flight(aircraft.callsign, display_icao)
+    if service:
+        brand = AirlineBrand(service.name, service.wordmark, service.primary, service.accent)
+        logo = None
+    else:
+        brand = airline_for_callsign(display_icao)
+        logo = operator_logo(display_icao)
+    manufacturer = (
+        manufacturer_for_aircraft_type(frame.aircraft_type)
+        if not service and not logo else None
+    )
+    flight = flight_number(
+        aircraft.callsign, frame.registration or aircraft.hex_id,
+    )[:9]
     flight_scale = 2 if len(flight) <= 4 else 1
     route = f"{frame.origin}-{frame.destination}" if frame.origin and frame.destination else "ROUTE ---"
     aircraft_type = frame.aircraft_type or "----"
-    flight_end = 46 + len(flight) * 6 * flight_scale
-    route_end = 46 + min(len(route), 9) * 6
     arrow_radius = 14
-    # Flight, route, type, and whole-NM distance all end no later than x=98.
-    # Anchor the arrow at x=113 to preserve one dark LED column (x=99)
-    # between it and the text, while using the rest of the right margin.
     arrow_x = 127 - arrow_radius
+    distance = f"{frame.distance_nm:.0f}NM"
+    distance_width = len(distance) * 6 - 1
+    distance_x = round(arrow_x - distance_width / 2)
 
     matrix.rect(0, 0, matrix.width, 2, brand.accent)
-    if logo:
+    if service:
+        draw_military_mark(matrix, service, 2, 3, 38, 38)
+    elif logo:
         matrix.logo(logo, 2, 3, 38, 38)
-        draw_bearing_arrow(matrix, arrow_x, 22, frame.bearing_deg, brand.accent, radius=arrow_radius)
-    else:
-        # The large logo panel becomes a clear direction indicator when no
-        # airline identity can be resolved from the callsign/logo collection.
-        draw_bearing_arrow(matrix, 21, 21, frame.bearing_deg, brand.accent, radius=14)
+    elif manufacturer:
+        draw_manufacturer_mark(matrix, manufacturer, 2, 3, 38, 38)
+    draw_bearing_arrow(
+        matrix, arrow_x, 16, frame.bearing_deg, brand.accent, radius=arrow_radius,
+    )
     matrix.text(46, 4, flight, WHITE, flight_scale)
     matrix.text(46, 22, route[:9], brand.primary)
     matrix.text(46, 31, aircraft_type[:6], WHITE)
-    matrix.text(76, 31, f"{frame.distance_nm:.0f}NM", brand.accent)
+    matrix.text(distance_x, 31, distance, brand.accent)
     matrix.rect(0, 42, matrix.width, 1, brand.primary)
     altitude = f"ALT {aircraft.altitude_ft:,}" if aircraft.altitude_ft is not None else "ALT ---"
     speed = f"SPD {aircraft.groundspeed_kts:.0f}" if aircraft.groundspeed_kts is not None else "SPD ---"
@@ -374,16 +590,23 @@ def draw_matrix(frame: DisplayFrame) -> Matrix:
 
 def draw_overview(
     aircraft_with_colors: list[tuple[Aircraft, RGB]], latitude: float, longitude: float,
-    horizontal_radius_miles: float, vertical_radius_miles: float,
+    radius_miles: float,
 ) -> Matrix:
-    """Draw a full-screen north-up map with independent horizontal/vertical range."""
+    """Draw a north-up map with equal distance scale on both pixel axes."""
     matrix = Matrix()
     center_x, center_y = 64, 32
+    horizontal_radius_miles = radius_miles
+    vertical_radius_miles = radius_miles * matrix.height / matrix.width
     miles_per_degree = 60 * 1.15078
     longitude_scale = miles_per_degree * math.cos(math.radians(latitude))
     for polylines in (state_boundary_polylines(), coastline_polylines()):
         draw_geographic_lines(
             matrix, polylines, latitude, longitude, horizontal_radius_miles,
+            vertical_radius_miles, miles_per_degree, longitude_scale,
+        )
+    if radius_miles <= 60:
+        draw_major_airports(
+            matrix, latitude, longitude, horizontal_radius_miles,
             vertical_radius_miles, miles_per_degree, longitude_scale,
         )
     matrix.rect(center_x - 1, center_y - 1, 2, 2, WHITE)  # configured display location
@@ -397,6 +620,142 @@ def draw_overview(
         x = round(center_x + east_miles / horizontal_radius_miles * 64)
         y = round(center_y - north_miles / vertical_radius_miles * 32)
         matrix.rect(x, y, 1, 1, intense_map_color(color))
+    return matrix
+
+
+@lru_cache(maxsize=1)
+def major_airport_runways() -> tuple[
+    tuple[str, float, float, tuple[tuple[float, float, float, float], ...]], ...
+]:
+    """Load major-airport locations and runway endpoints from the asset file."""
+    try:
+        payload = json.loads(MAJOR_AIRPORT_RUNWAYS_PATH.read_text(encoding="utf-8"))
+        airports = []
+        for airport in payload.get("airports", []):
+            runways = tuple((
+                float(runway["low"][0]), float(runway["low"][1]),
+                float(runway["high"][0]), float(runway["high"][1]),
+            ) for runway in airport.get("runways", []))
+            airports.append((
+                str(airport["iata"]), float(airport["latitude"]),
+                float(airport["longitude"]), runways,
+            ))
+        return tuple(airports)
+    except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+        return ()
+
+
+def draw_major_airports(
+    matrix: Matrix, latitude: float, longitude: float,
+    horizontal_radius_miles: float, vertical_radius_miles: float,
+    miles_per_degree: float, longitude_scale: float,
+) -> None:
+    """Draw slightly enlarged runway layouts for nearby major airports."""
+    for _, airport_latitude, airport_longitude, runways in major_airport_runways():
+        north_miles = (airport_latitude - latitude) * miles_per_degree
+        east_miles = (airport_longitude - longitude) * longitude_scale
+        if (abs(north_miles) > vertical_radius_miles
+                or abs(east_miles) > horizontal_radius_miles):
+            continue
+        for low_latitude, low_longitude, high_latitude, high_longitude in runways:
+            midpoint_latitude = (low_latitude + high_latitude) / 2
+            midpoint_longitude = (low_longitude + high_longitude) / 2
+            half_latitude = (
+                (high_latitude - low_latitude) * AIRPORT_RUNWAY_SCALE / 2
+            )
+            half_longitude = (
+                (high_longitude - low_longitude) * AIRPORT_RUNWAY_SCALE / 2
+            )
+            endpoints = []
+            for runway_latitude, runway_longitude in (
+                (midpoint_latitude - half_latitude, midpoint_longitude - half_longitude),
+                (midpoint_latitude + half_latitude, midpoint_longitude + half_longitude),
+            ):
+                runway_north = (runway_latitude - latitude) * miles_per_degree
+                runway_east = (runway_longitude - longitude) * longitude_scale
+                endpoints.extend((
+                    64 + runway_east / horizontal_radius_miles * 64,
+                    32 - runway_north / vertical_radius_miles * 32,
+                ))
+            clipped = _clip_line(*endpoints)
+            if clipped:
+                matrix.crisp_line(*clipped, AIRPORT_RUNWAY)
+
+
+def flight_list_identifier(aircraft: Aircraft, metadata: FlightMetadata) -> str:
+    """Prefer a marketing callsign, then registration, then Mode S hex."""
+    callsign = (aircraft.callsign or "").strip().upper()
+    operating_icao = callsign[:3]
+    marketing_carrier = (metadata.marketing_icao or "").strip().upper()
+    is_airline_callsign = (
+        len(callsign) > 3
+        and operating_icao.isalpha()
+        and callsign[3].isdigit()
+        and not military_service_for_flight(callsign, marketing_carrier)
+    )
+    if is_airline_callsign and len(marketing_carrier) == 3 and marketing_carrier.isalpha():
+        callsign = marketing_carrier + callsign[3:]
+    return (
+        callsign
+        or (metadata.registration or "").strip().upper()
+        or aircraft.hex_id.strip().upper()
+    )[:7]
+
+
+def flight_list_values(
+    aircraft: Aircraft, distance: float, metadata: FlightMetadata,
+) -> tuple[str, str, str, str]:
+    """Format one nearby-flight row for the fixed-width LED columns."""
+    route = (
+        f"{metadata.origin}-{metadata.destination}"
+        if metadata.origin and metadata.destination else "---"
+    )[:7]
+    distance_text = str(min(999, max(0, round(distance))))
+    if aircraft.altitude_ft is None:
+        altitude = "---"
+    else:
+        altitude_kft = aircraft.altitude_ft / 1000
+        altitude = f"{altitude_kft:.1f}"
+        if len(altitude) > 4:
+            altitude = f"{altitude_kft:.0f}"
+        if len(altitude) > 4:
+            altitude = "999+" if altitude_kft > 0 else "-999"
+    return flight_list_identifier(aircraft, metadata), route, distance_text, altitude
+
+
+def flight_list_color(aircraft: Aircraft, metadata: FlightMetadata) -> RGB:
+    """Match the airline accent used by the single-flight display's top line."""
+    operating_icao = (aircraft.callsign or "").strip().upper()[:3]
+    carrier = metadata.marketing_icao or marketing_icao(operating_icao)
+    service = military_service_for_flight(aircraft.callsign, carrier)
+    return service.accent if service else airline_for_callsign(carrier).accent
+
+
+def draw_flight_list(
+    flights: list[tuple[Aircraft, float, FlightMetadata]],
+) -> Matrix:
+    """Draw the five closest flights as a compact, cache-backed table."""
+    matrix = Matrix()
+    route_x, route_width = 44, 41
+    matrix.text(0, 1, "IDENT", WHITE)
+    matrix.text(route_x, 1, "ROUTE", WHITE)
+    matrix.text(87, 1, "NM", WHITE)
+    matrix.text(105, 1, "KFT", WHITE)
+    matrix.rect(0, 9, matrix.width, 1, (35, 100, 150))
+
+    for index, (aircraft, distance, metadata) in enumerate(flights[:5]):
+        y = 12 + index * 10
+        identifier, route, distance_text, altitude = flight_list_values(
+            aircraft, distance, metadata,
+        )
+        color = flight_list_color(aircraft, metadata)
+        matrix.text(0, y, identifier, color)
+        matrix.text(
+            route_x + (route_width - (len(route) * 6 - 1)) // 2,
+            y, route, color,
+        )
+        matrix.text(87, y, distance_text, color)
+        matrix.text(105, y, altitude, color)
     return matrix
 
 
@@ -516,15 +875,26 @@ class Display(Protocol):
     def close(self) -> None: ...
     def render(self, frame: DisplayFrame) -> None: ...
     def render_matrix(self, matrix: Matrix) -> None: ...
-    def render_overview(self, aircraft_with_colors: list[tuple[Aircraft, RGB]], latitude: float, longitude: float, horizontal_radius_miles: float, vertical_radius_miles: float) -> None: ...
+    def render_overview(self, aircraft_with_colors: list[tuple[Aircraft, RGB]], latitude: float, longitude: float, radius_miles: float) -> None: ...
+    def render_flight_list(self, flights: list[tuple[Aircraft, float, FlightMetadata]]) -> None: ...
 
 class MatrixDisplay:
     """Draw identical content for terminal and hardware outputs."""
     def render(self, frame: DisplayFrame) -> None:
         self.render_matrix(draw_matrix(frame))
 
-    def render_overview(self, aircraft_with_colors: list[tuple[Aircraft, RGB]], latitude: float, longitude: float, horizontal_radius_miles: float, vertical_radius_miles: float) -> None:
-        self.render_matrix(draw_overview(aircraft_with_colors, latitude, longitude, horizontal_radius_miles, vertical_radius_miles))
+    def render_overview(
+        self, aircraft_with_colors: list[tuple[Aircraft, RGB]],
+        latitude: float, longitude: float, radius_miles: float,
+    ) -> None:
+        self.render_matrix(draw_overview(
+            aircraft_with_colors, latitude, longitude, radius_miles,
+        ))
+
+    def render_flight_list(
+        self, flights: list[tuple[Aircraft, float, FlightMetadata]],
+    ) -> None:
+        self.render_matrix(draw_flight_list(flights))
 
     def render_waiting(self) -> None:
         matrix = Matrix()

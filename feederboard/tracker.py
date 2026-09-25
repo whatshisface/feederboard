@@ -63,7 +63,9 @@ class AircraftTracker:
             self._updates.wait_for(lambda: self._generation != generation, timeout)
             return self._generation
 
-    def closest(self, latitude: float, longitude: float, count: int) -> list[tuple[Aircraft, float]]:
+    def closest(
+        self, latitude: float, longitude: float, count: int | None,
+    ) -> list[tuple[Aircraft, float]]:
         with self._lock:
             self._remove_stale_locked()
             ranked = [

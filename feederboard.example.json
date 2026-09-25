@@ -12,6 +12,9 @@
   "cache_database_file": "feederboard-cache.sqlite3",
   "overview_interval_seconds": 60,
   "overview_duration_seconds": 20,
+  "list_duration_seconds": 20,
+  "list_page_seconds": 5,
+  "list_api_lookups": false,
   "overview_radius_miles": 200,
-  "overview_vertical_radius_miles": 100
+  "overview_zoom_levels": [1, 2, 3]
 }
