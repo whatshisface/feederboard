@@ -3,7 +3,7 @@
 `feederboard` listens to a BaseStation/SBS-1 receiver, ranks aircraft by their
 great-circle distance from a configured location, and simulates the rotating
 128×64 RGB LED display in a terminal or on two daisy-chained 64×64 LED panels.
-Terminal mode uses only Python's standard library.
+Requires Python 3.11 or newer. Terminal mode uses only Python's standard library.
 The simulator maintains a native 128×64 RGB canvas and renders each LED as two
 ANSI true-color terminal cells (256 columns by 64 rows), compensating for the
 roughly 2:1 height-to-width ratio of typical monospace terminal cells so pixels
@@ -41,28 +41,35 @@ python3 -m feederboard --latitude 40.7128 --longitude -74.0060 \
 Use `--once` to render one frame, which is useful for smoke tests. Aircraft
 without a current latitude and longitude are retained but cannot be ranked or
 shown. Records not updated for 120 seconds expire by default; change that with
-`--stale-seconds`.
+`--stale-seconds`. Positions expire independently after 60 seconds
+(`--position-stale-seconds`), even if identification or altitude messages continue.
+Expired positions are removed from ranking, pinned views, lists, and maps.
 
 ## Flight metadata and marketed-carrier logos
 
 Set `flightradar_api_key` in `feederboard.json`, `FR24_API_TOKEN` in the
 environment, or pass `--flightradar-api-key`. The primary lookup uses
 Flightradar24's Flight Summary Light endpoint, filtered by the current callsign
-over the previous 24 hours. Its `painted_as` carrier, route, and aircraft type
-are saved for one year in the `flight_metadata` table of
+over the previous 24 hours, then checks the returned Mode S hex against the
+observed aircraft. Its carrier, route, aircraft identity, and provider flight ID
+are cached by callsign **and** observed Mode S hex for 15 minutes by default
+(`flight_cache_seconds`) in the `flight_metadata` table of
 `feederboard-cache.sqlite3` (change the path with `cache_database_file`). See the
 [Flight Summary documentation](https://fr24api.flightradar24.com/docs/endpoints/flight-summary).
 
-When normal enrichment supplies an aircraft type or registration, the app also
-stores it permanently in `aircraft_metadata`, keyed by the aircraft's Mode S
-ICAO hex code. Future sightings can use those values before metadata for the
-current callsign is available. This aircraft cache never initiates API calls.
+Only enrichment whose returned Mode S hex matches the observed aircraft can
+store permanent type/registration attributes in `aircraft_metadata`. Transmitted
+N-number callsigns can also supply registration directly. Future sightings reuse
+verified attributes before flight enrichment arrives. Responses without a
+verifiable hex can supply a route and carrier, but cannot teach aircraft identity.
+This aircraft cache never initiates API calls.
 
 Flight Summary Light supplies four-letter ICAO airport codes. The app converts
-each new airport through Flightradar24's Airports Light endpoint and saves the
-IATA result permanently in the database's `airport_codes` table. Cached
-airports never expire, so each ICAO code requires at most one successful
-Airports Light request. When the SQLite database is first created, valid
+each new airport through Flightradar24's Airports Light endpoint and saves its
+IATA code and name permanently in the database's `airport_metadata` table.
+Cached airports never expire, so each ICAO code requires at most one successful
+Airports Light request. Existing `airport_codes` tables are migrated
+automatically. When the SQLite database is first created, valid
 entries in the former `marketed_carriers.json` and `airport_codes.json` caches
 are imported automatically. See the
 [Airports API documentation](https://fr24api.flightradar24.com/docs/endpoints/airports).
@@ -98,7 +105,12 @@ metadata for the current and following list pages. All API enrichment runs on a
 background worker: single-flight and list views render cached data immediately,
 then redraw as results arrive. During each single-flight dwell it queues the next
 rotation candidate; during each list page it queues the following five rows.
-This may issue one paid lookup for every uncached callsign prepared for display.
+Each uncached aircraft/callsign prepared for display may require a paid lookup.
+Lookups refresh after expiration and retry temporary failures with exponential
+backoff, starting at `metadata_retry_seconds` (30 seconds) and capped at 300
+seconds. Active requests are deduplicated; request and retry queues are bounded.
+FR24 identity matching considers up to ten returned summaries, so a request may
+consume multiple provider credits.
 
 The map's configured radius defaults to ±200 statute miles horizontally. Each
 new map scene cycles through `overview_zoom_levels`, which defaults to
@@ -120,14 +132,15 @@ distance, and metadata continue to refresh in place as ADS-B and background
 enrichment updates arrive. The list advances by five rows every
 `list_page_seconds` and holds on the final page until list mode ends.
 
-When the effective map radius is 60 miles or less, the map also draws subdued
-runway layouts for nearby major U.S. commercial airports. Runway centerlines use
-their real positions and orientations but are rendered at 1.6× geographic length
-for visibility on the LED matrix. The airport and runway data is stored in
+Major U.S. commercial airports appear as single full-intensity white pixels when
+the effective map radius is greater than 60 miles. At 60 miles or less, those
+pixels are replaced by subdued runway layouts. Runway centerlines use their real
+positions and orientations but are rendered at 1.6× geographic length for
+visibility on the LED matrix. The airport and runway data is stored in
 `feederboard/assets/major_airport_runways.json`, so this layer does not make API
 requests.
 
-Map dots use the same airline accent chosen for list rows. Each color is scaled
+Map dots use the same airline accent chosen for list rows. Before age fading, each color is scaled
 without changing its hue until its brightest RGB channel reaches full intensity.
 
 | ICAO | Airline | Map RGB | Appearance |
@@ -189,8 +202,8 @@ python3 -m feederboard --display terminal
 ```
 
 Hardware libraries are imported only in panel mode. `--once` exits after the
-first available aircraft frame and clears the panel; omit it for continuous
-physical display.
+first available aircraft frame (or first frame of an explicitly selected map/list
+scene) and clears the panel; omit it for continuous physical display.
 
 To inspect color-pin ordering and full-panel color uniformity, run the panel
 test sequence:
@@ -229,3 +242,147 @@ After cloning this repository, initialize its logo source with:
 ```sh
 git submodule update --init --recursive
 ```
+
+
+## Display controls
+
+All options below work in JSON (underscores) and on the command line (hyphens).
+CLI values override JSON; empty API-key placeholders preserve environment keys.
+Configuration rejects unknown keys, quoted booleans, invalid types, non-finite
+numbers, and invalid ranges before opening the display. An explicitly selected
+missing `--config` file is an error.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `brightness` | `100` | Output intensity, 0–100 percent, for terminal and panel. |
+| `night_enabled` | `false` | Enable a daily brightness schedule in the machine's local timezone. |
+| `night_start`, `night_end` | `"22:00"`, `"07:00"` | 24-hour times; midnight-crossing schedules work. Equal times disable the night interval. |
+| `night_brightness` | `20` | Intensity during the night interval. |
+| `airborne_only` | `false` | Show only aircraft explicitly reporting airborne; excludes unknown ground state. |
+| `min_altitude_ft`, `max_altitude_ft` | `null` | Optional altitude bounds; unknown altitude is excluded when a bound is active. |
+| `max_distance_nm` | `null` | Optional distance limit shared by all scenes. |
+| `pin` | `""` | Callsign or Mode S hex to hold in flight view while it remains fresh and passes filters. Missing targets resume normal selection. |
+| `scene` | `"auto"` | `auto`, `flight`, `overview`, or `list`. A visible pinned aircraft takes precedence. |
+| `map_details` | `true` | Trails at runway zoom levels, plus position-age fading at all zoom levels. |
+| `trail_points` | `64` | Maximum trail samples per aircraft, 0–64; 0 disables trails. |
+| `trail_duration_seconds` | `120` | Length of trail history; positions are sampled across this interval. |
+
+Fixed list mode refreshes its ranking after all pages have had time to display.
+Fixed overview mode holds its chosen zoom. Automatic rotation retains the
+configured map/list timing and zoom cycle. Positions fade as they age and are
+removed at `position_stale_seconds`. Current positions are drawn above trails,
+with trails below 25% of the current position's intensity.
+Trails are shown only at an effective radius of 60 statute miles or less,
+using the same threshold as runway layouts. History is collected at every zoom
+level, so zooming in reveals the preceding two minutes by default. Sampling
+keeps frequent ADS-B updates from replacing the entire trail within seconds.
+Trails expire by age and are cleared when the aircraft's position becomes stale.
+Map extent remains configured in statute
+miles for compatibility. The map has no scale bar or compass label.
+Changes to configuration take effect on the next launch.
+
+```sh
+python3 -m feederboard --brightness 70 --night-enabled --night-brightness 15
+python3 -m feederboard --airborne-only --max-distance-nm 40 --min-altitude-ft 1000
+python3 -m feederboard --pin AAL123
+python3 -m feederboard --scene overview --overview-radius-miles 60
+```
+
+## Health, diagnostics, and request budgets
+
+The feed indicator is hidden when connected with recent valid messages.
+Otherwise, a single pixel at the upper-right corner is amber for a connected feed
+with no recent valid messages, or red for a disconnected feed. A separate magenta indicator marks
+the latest enrichment error or exhausted request budget. Empty flight screens
+distinguish an offline receiver, no aircraft, and aircraft excluded by filters.
+The receiver preserves partial records across quiet periods and drops records
+larger than 4096 bytes. SBS ground flags `-1` and `1` both mean ground.
+
+The application writes credential-free health information once per second to
+`feederboard-status.json`. Set `status_file` to an empty string to disable it.
+`--diagnose` reads the status and database without opening hardware, contacting a
+receiver, making API calls, or creating a database:
+
+```sh
+python3 -m feederboard --diagnose
+python3 -m feederboard --log-level INFO
+```
+
+The report includes status age, feed connection/message counters, malformed
+records, visible/tracked counts, worker errors, cache hits, provider fallback
+attempts, and today's request/success/error/denial totals by provider and endpoint.
+The final status marks a normal shutdown as stopped. Logs go to stderr.
+
+`api_hourly_limit` and `api_daily_limit` cap **outbound requests across both
+providers and airport conversion**. Defaults are `0` (unlimited). Reservations
+are atomic in SQLite and survive restarts, including unsuccessful requests.
+Limits reset at UTC hour/day boundaries. Cached data continues to work when a
+budget is reached. Counters are retained for 90 days. These are request limits,
+not monetary or provider-credit limits: endpoint prices and results per request
+vary.
+
+```sh
+python3 -m feederboard --api-hourly-limit 100 --api-daily-limit 1000
+```
+
+The cache migrates automatically. Old callsign-only flight entries are discarded
+because they cannot identify the current aircraft. Existing aircraft rows are
+retained but marked unverified until relearned; airport names and codes are
+preserved. Airport-label normalization no longer extends a flight's expiry.
+
+## Offline replay
+
+Replay never connects to the receiver and automatically disables both API
+providers, even when keys are configured. Use a temporary cache for isolated
+experiments:
+
+```sh
+python3 -m feederboard --config feederboard.example.json --display terminal \
+  --replay examples/demo.sbs --replay-loop --replay-speed 2 \
+  --cache-database-file /tmp/feederboard-demo.sqlite3 \
+  --status-file /tmp/feederboard-demo-status.json
+```
+
+Raw SBS files play at `replay_interval` seconds per record (default 0.2), divided
+by `replay_speed`. For recorded timing, use JSONL with one object per line:
+
+```json
+{"offset": 0.0, "line": "MSG,..."}
+{"offset": 1.5, "line": "MSG,..."}
+```
+
+Offsets are nonnegative seconds from the beginning, in increasing order. Replay
+assigns current observation timestamps so historical records can be displayed.
+Without `replay_loop`, the app renders the final state and exits at EOF; malformed
+replay input exits with an error. Ctrl+C and SIGTERM stop workers and clear panels.
+
+## Development and installation
+
+```sh
+git submodule update --init --recursive
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[test]'
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+`feederboard` and `feederboard-panel-test` console commands are installed with the
+package. Wheels include map and logo assets; initialize the logo submodule before
+building. CI runs the suite on Python 3.11, 3.12, and 3.13, checks installed assets,
+and exercises offline replay. Panel-driver calls are mocked in automated tests.
+
+`requirements-panel.txt` uses `constraints-panel.txt`, which records the versions
+from the existing Raspberry Pi virtual environment, including transitive hardware
+dependencies. Use these together for panel installs. Updating constraints requires
+rerunning the suite and the physical panel color test; software tests cannot
+verify wiring, brightness, or driver timing on real hardware.
+
+Code responsibilities:
+
+- `app.py`: application composition and display loop.
+- `config.py`: typed configuration and CLI validation.
+- `receiver.py`: bounded SBS transport, health, and replay.
+- `tracker.py`, `selection.py`, `scenes.py`: freshness, filters, and scene scheduling.
+- `enrichment.py`: background requests, retries, and shutdown.
+- `marketing.py`, `providers.py`, `cache.py`: enrichment policy, provider adapters, and persistence/budgets.
+- `canvas.py`, `identity.py`, `display.py`: pixel primitives, identities/assets, and scene/output rendering.
+- `preferences.py`, `diagnostics.py`: brightness schedules and operational reports.

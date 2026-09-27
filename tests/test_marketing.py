@@ -58,7 +58,7 @@ class MarketingTests(unittest.TestCase):
             legacy_metadata_path=None, legacy_airport_path=None,
             flightradar_enabled=False, flightaware_enabled=False,
         )
-        with patch("feederboard.marketing.urlopen") as open_url:
+        with patch("feederboard.providers.urlopen") as open_url:
             metadata = resolver.resolve("AAL100", "AAL")
         resolver.close()
 
@@ -76,7 +76,7 @@ class MarketingTests(unittest.TestCase):
             flightradar_enabled=False,
         )
         with patch(
-            "feederboard.marketing.urlopen",
+            "feederboard.providers.urlopen",
             return_value=StringIO(json.dumps(flightaware_payload)),
         ) as open_url:
             metadata = resolver.resolve("AAL100", "AAL")
@@ -113,7 +113,7 @@ class MarketingTests(unittest.TestCase):
                 "fr24-token", "flightaware-key", str(Path(directory) / "cache.sqlite3"),
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
-            with patch("feederboard.marketing.urlopen", side_effect=responses) as open_url:
+            with patch("feederboard.providers.urlopen", side_effect=responses) as open_url:
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
@@ -138,12 +138,16 @@ class MarketingTests(unittest.TestCase):
             )
             resolver = AirportCodeResolver("fr24-token", database)
             with patch(
-                "feederboard.marketing.urlopen",
+                "feederboard.providers.urlopen",
                 return_value=StringIO(json.dumps(payload)),
             ) as open_url:
                 self.assertEqual(resolver.resolve("KDCA"), "DCA")
                 self.assertEqual(resolver.resolve("KDCA"), "DCA")
             self.assertEqual(open_url.call_count, 1)
+            self.assertEqual(
+                database.get_airport_metadata("KDCA"),
+                ("DCA", "Reagan National"),
+            )
             database.close()
 
             reloaded_database = CacheDatabase(str(Path(directory) / "cache.sqlite3"), None, None)
@@ -189,7 +193,7 @@ class MarketingTests(unittest.TestCase):
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
             with patch(
-                "feederboard.marketing.urlopen",
+                "feederboard.providers.urlopen",
                 return_value=StringIO(json.dumps(airport_payload)),
             ) as open_url:
                 metadata = resolver.resolve("N152TA", "")
@@ -214,7 +218,7 @@ class MarketingTests(unittest.TestCase):
                 "fr24-token", "flightaware-key", str(Path(directory) / "cache.sqlite3"),
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
-            with patch("feederboard.marketing.urlopen", side_effect=responses) as open_url:
+            with patch("feederboard.providers.urlopen", side_effect=responses) as open_url:
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
@@ -239,7 +243,7 @@ class MarketingTests(unittest.TestCase):
                 str(Path(directory) / "cache.sqlite3"),
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
-            with patch("feederboard.marketing.urlopen", side_effect=responses):
+            with patch("feederboard.providers.urlopen", side_effect=responses):
                 metadata = resolver.resolve("N152TA", "")
             resolver.close()
 
@@ -300,8 +304,54 @@ class MarketingTests(unittest.TestCase):
                     )
                 }
             self.assertTrue({
-                "flight_metadata", "airport_codes", "aircraft_metadata",
+                "flight_metadata", "airport_metadata", "aircraft_metadata",
             } <= tables)
+
+    def test_migrates_airport_codes_table_to_airport_metadata(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cache.sqlite3"
+            with closing(sqlite3.connect(path)) as connection:
+                connection.execute(
+                    "CREATE TABLE airport_codes (icao TEXT PRIMARY KEY, iata TEXT NOT NULL)"
+                )
+                connection.execute(
+                    "INSERT INTO airport_codes (icao, iata) VALUES ('KDCA', 'DCA')"
+                )
+                connection.commit()
+
+            database = CacheDatabase(str(path), None, None)
+            self.assertEqual(database.get_airport_metadata("KDCA"), ("DCA", None))
+            database.close()
+            with closing(sqlite3.connect(path)) as connection:
+                tables = {
+                    row[0] for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+
+        self.assertIn("airport_metadata", tables)
+        self.assertNotIn("airport_codes", tables)
+
+    def test_airport_name_backfill_only_calls_missing_rows(self):
+        database = CacheDatabase(":memory:", None, None)
+        database.put_airport("KDCA", "DCA")
+        database.put_airport("KLGA", "LGA", "LaGuardia")
+        resolver = AirportCodeResolver("fr24-token", database)
+        with patch(
+            "feederboard.providers.urlopen",
+            return_value=StringIO(json.dumps({
+                "icao": "KDCA", "iata": "DCA", "name": "Reagan National",
+            })),
+        ) as open_url:
+            attempted, saved = resolver.backfill_missing_names()
+
+        self.assertEqual((attempted, saved), (1, 1))
+        self.assertEqual(open_url.call_count, 1)
+        self.assertEqual(
+            database.get_airport_metadata("KDCA"),
+            ("DCA", "Reagan National"),
+        )
+        database.close()
 
     def test_aircraft_metadata_is_cached_permanently_by_icao(self):
         with TemporaryDirectory() as directory:
@@ -311,7 +361,7 @@ class MarketingTests(unittest.TestCase):
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
             learned = resolver.with_aircraft_cache(
-                "A1B2C3", FlightMetadata("", aircraft_type="C25A"), "N152TA",
+                "A1B2C3", FlightMetadata("", aircraft_type="C25A", hex_id="A1B2C3"), "N152TA",
             )
             resolver.close()
 
@@ -334,10 +384,10 @@ class MarketingTests(unittest.TestCase):
             legacy_metadata_path=None, legacy_airport_path=None,
         )
         resolver.with_aircraft_cache(
-            "A1B2C3", FlightMetadata("", registration="N152TA"),
+            "A1B2C3", FlightMetadata("", registration="N152TA", hex_id="A1B2C3"),
         )
         updated = resolver.with_aircraft_cache(
-            "A1B2C3", FlightMetadata("", aircraft_type="C25A"),
+            "A1B2C3", FlightMetadata("", aircraft_type="C25A", hex_id="A1B2C3"),
         )
         resolver.close()
 

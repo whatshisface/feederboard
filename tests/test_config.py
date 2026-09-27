@@ -7,7 +7,7 @@ from feederboard.config import load_config
 
 
 class ConfigTests(unittest.TestCase):
-    def test_loads_known_values_and_ignores_unknown_values(self):
+    def test_loads_validated_known_values(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             path.write_text(json.dumps({
@@ -19,14 +19,14 @@ class ConfigTests(unittest.TestCase):
                 "flightradar_api_key": "token",
                 "flightradar_enabled": False,
                 "flightaware_enabled": True,
-                "cache_database_file": "custom.sqlite3", "unknown": True,
+                "cache_database_file": "custom.sqlite3",
             }))
             self.assertEqual(load_config(str(path)), {
                 "host": "receiver", "dwell_seconds": 12,
                 "list_duration_seconds": 15,
                 "list_page_seconds": 4,
                 "list_api_lookups": True,
-                "overview_zoom_levels": [1, 2, 4],
+                "overview_zoom_levels": (1.0, 2.0, 4.0),
                 "flightradar_api_key": "token",
                 "flightradar_enabled": False,
                 "flightaware_enabled": True,

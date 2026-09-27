@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feederboard"
+version = "0.2.0"
+description = "Nearby aircraft on a terminal or 128x64 RGB LED matrix"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+panel = ["adafruit-blinka", "pillow", "numpy", "click", "Adafruit-Blinka-Raspberry-Pi5-Piomatter"]
+test = ["numpy==2.2.4"]
+
+[project.scripts]
+feederboard = "feederboard.app:main"
+feederboard-panel-test = "feederboard.panel_color_test:main"
+
+[tool.setuptools]
+packages = ["feederboard"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+feederboard = ["assets/*.json", "assets/*.geojson", "assets/README.md", "assets/airline-logos/flightaware_logos/*.png", "assets/airline-logos/radarbox_logos/AIB.png", "assets/airline-logos/radarbox_logos/RCH.png", "assets/airline-logos/radarbox_banners/BBA.png", "assets/airline-logos/fr24_banners/EMB.png", "assets/airline-logos/fr24_banners/GLF.png"]
