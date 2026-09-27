@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, parse_qsl, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from .cache import CacheDatabase
@@ -13,7 +13,9 @@ from .models import FlightMetadata
 log = logging.getLogger(__name__)
 
 class ApiTransport:
-    def __init__(self, database, hourly_limit=0, daily_limit=0):
+    def __init__(self, database, hourly_limit=0, daily_limit=0, request_allowed=None, credit_usage=None):
+        self.credit_usage = credit_usage
+        self.request_allowed = request_allowed
         self.database = database
         self.hourly_limit = hourly_limit
         self.daily_limit = daily_limit
@@ -21,16 +23,37 @@ class ApiTransport:
 
     def get(self, request, provider, endpoint):
         import time
-        now = time.time()
-        if not self.database.reserve_request(provider, endpoint, self.hourly_limit, self.daily_limit, now):
-            self.last_error = 'request budget reached'
+        if self.request_allowed is not None and not self.request_allowed():
             return None
+        if provider == 'flightradar24' and self.credit_usage is not None and not self.credit_usage.allowed():
+            self.last_error = self.credit_usage.snapshot()['error']
+            return None
+        now = time.time()
+        parts = urlsplit(request.full_url)
+        parameters = dict(parse_qsl(parts.query))
+        can_limit = provider == 'flightradar24' and endpoint == 'flights'
+        requested = int(parameters.get('limit', 1)) if can_limit else 1
+        reserved = self.database.reserve_request(provider, endpoint, self.hourly_limit,
+            self.daily_limit, now, result_limit=requested)
+        if not reserved:
+            self.last_error = 'result budget reached'
+            return None
+        if can_limit and reserved < requested:
+            parameters['limit'] = reserved
+            request = Request(urlunsplit(parts._replace(query=urlencode(parameters))),
+                              headers=dict(request.header_items()), method=request.get_method())
         success = False
+        result_count = 0
         try:
             with urlopen(request, timeout=2.5) as response:
                 payload = json.load(response)
             if not isinstance(payload, dict):
                 raise ValueError('expected a JSON object')
+            if endpoint == 'flights':
+                records = payload.get('flights' if provider == 'flightaware' else 'data', [])
+                result_count = len(records) if isinstance(records, list) else 0
+            elif endpoint == 'airports':
+                result_count = int(bool(payload.get('icao') or payload.get('iata')))
             success = True
             self.last_error = None
             return payload
@@ -40,7 +63,7 @@ class ApiTransport:
             log.warning('Metadata request failed: %s', self.last_error)
             return None
         finally:
-            self.database.record_response(provider, endpoint, success, int(now // 3600))
+            self.database.record_response(provider, endpoint, success, int(now // 3600), result_count, reserved)
 
 
 def _records(payload, key):
@@ -214,36 +237,43 @@ class FlightProviders:
         self._airports = airports
         self.transport = transport
 
-    def flightradar(self, callsign: str, fallback: str, icao: str = "") -> FlightMetadata | None:
+    def flightradar(self, callsign: str, fallback: str, icao: str = "",
+                   registration: str | None = None) -> FlightMetadata | None:
         if not self._flightradar_api_key:
             return None
+        icao = icao.strip().upper()
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        query = urlencode({
+        parameters = {
             "callsigns": callsign,
             "flight_datetime_from": (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "flight_datetime_to": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sort": "desc",
-            "limit": 10 if icao else 1,
-        })
-        request = Request(
-            f"https://fr24api.flightradar24.com/api/flight-summary/light?{query}",
-            headers={
-                "Authorization": f"Bearer {self._flightradar_api_key}",
-                "Accept": "application/json",
-                "Accept-Version": "v1",
-                "User-Agent": "FR24 API Python SDK/1.0.0",
-            },
-        )
-        payload = self.transport.get(request, 'flightradar24', 'flights')
-        if payload is None:
-            return None
-        flights = _records(payload, 'data')
-        if icao:
-            flights = [flight for flight in flights if str(flight.get('hex') or '').upper() == icao
-                       and str(flight.get('flight_ended', False)).lower() != 'true']
-        if not flights:
-            return None
-        return metadata_from_flightradar_response({'data': flights}, fallback)
+        }
+        if registration and registration.strip():
+            parameters['registrations'] = registration.strip().upper()
+        # Most lookups need only the newest leg. Expand once when a successful
+        # response does not identify the observed aircraft's active flight.
+        for limit in ((1, 10) if icao else (1,)):
+            query = urlencode(dict(parameters, limit=limit))
+            request = Request(
+                f"https://fr24api.flightradar24.com/api/flight-summary/light?{query}",
+                headers={
+                    "Authorization": f"Bearer {self._flightradar_api_key}",
+                    "Accept": "application/json",
+                    "Accept-Version": "v1",
+                    "User-Agent": "FR24 API Python SDK/1.0.0",
+                },
+            )
+            payload = self.transport.get(request, 'flightradar24', 'flights')
+            if payload is None:
+                return None  # Do not amplify errors, paused requests or budget denials.
+            flights = _records(payload, 'data')
+            if icao:
+                flights = [flight for flight in flights if str(flight.get('hex') or '').upper() == icao
+                           and str(flight.get('flight_ended', False)).lower() != 'true']
+            if flights:
+                return metadata_from_flightradar_response({'data': flights}, fallback)
+        return None
 
     def flightaware(self, callsign: str, fallback: str) -> FlightMetadata | None:
         if not self._flightaware_api_key:

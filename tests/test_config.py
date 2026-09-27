@@ -11,22 +11,22 @@ class ConfigTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             path.write_text(json.dumps({
-                "host": "receiver", "dwell_seconds": 12,
+                "host": "receiver", "single_dwell_seconds": 12,
                 "list_duration_seconds": 15,
-                "list_page_seconds": 4,
+                "list_page_count": 4,
                 "list_api_lookups": True,
-                "overview_zoom_levels": [1, 2, 4],
+                "map_zoom_levels": [1, 2, 4],
                 "flightradar_api_key": "token",
                 "flightradar_enabled": False,
                 "flightaware_enabled": True,
                 "cache_database_file": "custom.sqlite3",
             }))
             self.assertEqual(load_config(str(path)), {
-                "host": "receiver", "dwell_seconds": 12,
+                "host": "receiver", "single_dwell_seconds": 12,
                 "list_duration_seconds": 15,
-                "list_page_seconds": 4,
+                "list_page_count": 4,
                 "list_api_lookups": True,
-                "overview_zoom_levels": (1.0, 2.0, 4.0),
+                "map_zoom_levels": (1.0, 2.0, 4.0),
                 "flightradar_api_key": "token",
                 "flightradar_enabled": False,
                 "flightaware_enabled": True,

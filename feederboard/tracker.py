@@ -41,6 +41,7 @@ class AircraftTracker:
         self._lock = threading.Lock()
         self._updates = threading.Condition()
         self._generation = 0
+        self.observer = None
 
     def update(self, update: Aircraft) -> None:
         """Merge sparse SBS updates; a position-only message keeps its callsign."""
@@ -72,6 +73,8 @@ class AircraftTracker:
             changed = previous is None or any(getattr(update, field) != getattr(previous, field) for field in fields)
             self._aircraft[update.hex_id] = update
             self._remove_stale_locked()
+        if self.observer:
+            self.observer(update)
         if changed:
             with self._updates:
                 self._generation += 1

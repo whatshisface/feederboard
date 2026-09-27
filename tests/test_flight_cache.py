@@ -1,0 +1,100 @@
+"""Flight-number reuse must reduce requests without reassigning aircraft identity."""
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+
+from feederboard.cache import CacheDatabase, DEFAULT_FLIGHT_CACHE_SECONDS
+from feederboard.config import AppConfig, build_parser
+from feederboard.marketing import MarketingCarrierResolver
+from feederboard.models import FlightMetadata
+
+
+class FlightCacheTests(unittest.TestCase):
+    def test_default_and_custom_lifetimes_avoid_requests_across_aircraft(self):
+        self.assertEqual(DEFAULT_FLIGHT_CACHE_SECONDS, 2592000)
+        self.assertEqual(AppConfig().flight_cache_seconds, 2592000)
+        self.assertEqual(build_parser().parse_args([]).flight_cache_seconds, 2592000)
+        for ttl in (DEFAULT_FLIGHT_CACHE_SECONDS, 10):
+            with self.subTest(ttl=ttl):
+                resolver = MarketingCarrierResolver('test', cache_database_path=':memory:',
+                    flight_cache_seconds=ttl, legacy_metadata_path=None, legacy_airport_path=None)
+                try:
+                    first = FlightMetadata('AAL', aircraft_type='A319', registration='N111AA', hex_id='ABC123')
+                    second = FlightMetadata('AAL', aircraft_type='B738', registration='N222AA', hex_id='DEF456')
+                    now = time.time()
+                    with patch.object(resolver._providers, 'flightradar', side_effect=[first, second]) as lookup:
+                        with patch('feederboard.cache.time.time', return_value=now):
+                            resolver.resolve('AAL123', 'AAL', 'ABC123')
+                        with patch('feederboard.cache.time.time', return_value=now + ttl - 1):
+                            reused = resolver.resolve('AAL123', 'AAL', 'DEF456')
+                            self.assertEqual(reused.aircraft_type, 'A319')
+                            self.assertIsNone(reused.registration)
+                            self.assertIsNone(reused.hex_id)
+                            self.assertEqual(lookup.call_count, 1)
+                            displayed = resolver.with_aircraft_cache('DEF456', reused)
+                            self.assertEqual(displayed.aircraft_type, 'A319')
+                            self.assertIsNone(resolver._database.get_aircraft('DEF456'))
+                        with patch('feederboard.cache.time.time', return_value=now + ttl):
+                            self.assertEqual(resolver.resolve('AAL123', 'AAL', 'DEF456').aircraft_type, 'B738')
+                            self.assertEqual(lookup.call_count, 2)
+                        self.assertEqual(resolver._database.get_aircraft('ABC123'), ('A319', 'N111AA'))
+                        self.assertEqual(resolver._database.get_aircraft('DEF456'), ('B738', 'N222AA'))
+                finally:
+                    resolver.close()
+
+    def test_aircraft_details_override_flight_fallback_without_learning_it(self):
+        resolver = MarketingCarrierResolver(cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
+        try:
+            flight = FlightMetadata('AAL', aircraft_type='A319')
+            result = resolver.with_aircraft_cache('ABC123', flight, 'N123AA')
+            self.assertEqual((result.aircraft_type, result.registration), ('A319', 'N123AA'))
+            self.assertEqual(resolver._database.get_aircraft('ABC123'), (None, 'N123AA'))
+            resolver._database.put_aircraft('ABC123', 'B738', None)
+            result = resolver.with_aircraft_cache('ABC123', flight)
+            self.assertEqual((result.aircraft_type, result.registration), ('B738', 'N123AA'))
+        finally:
+            resolver.close()
+
+    def test_migration_collapses_flights_preserves_expiry_and_aircraft(self):
+        with TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'cache.db')
+            expires = time.time() + 3600
+            with closing(sqlite3.connect(path)) as connection:
+                connection.executescript('''
+                    CREATE TABLE flight_metadata (
+                        callsign TEXT, lookup_icao TEXT, flight_id TEXT, hex_id TEXT,
+                        source TEXT, carrier TEXT, origin TEXT, destination TEXT,
+                        aircraft_type TEXT, registration TEXT, expires_at REAL, version INTEGER,
+                        PRIMARY KEY (callsign, lookup_icao));
+                    CREATE TABLE airport_codes (icao TEXT PRIMARY KEY, iata TEXT);
+                    INSERT INTO airport_codes VALUES ('KDCA', 'DCA');
+                ''')
+                connection.executemany('INSERT INTO flight_metadata VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', [
+                    ('AAL123', 'ABC123', 'leg1', 'ABC123', 'fr24', 'AAL', 'DCA', 'ORD', 'A319', 'N111AA', expires, 4),
+                    ('AAL123', 'DEF456', 'leg2', 'DEF456', 'fr24', 'AAL', 'DCA', 'LAX', 'B738', 'N222AA', expires + 1, 4),
+                    ('BAD123', 'ABC999', 'bad', 'DEF999', 'fr24', 'BAD', None, None, 'WRONG', 'N999AA', expires, 4),
+                    ('OLD123', 'ABC000', 'old', None, 'fr24', 'OLD', None, None, None, None, 1, 4),
+                ])
+                connection.commit()
+            for _ in range(2):  # Reopening must not remigrate, lose identities or reset expiry.
+                database = CacheDatabase(path, None, None)
+                try:
+                    columns = {row[1] for row in database._connection.execute('PRAGMA table_info(flight_metadata)')}
+                    self.assertFalse(columns & {'registration', 'lookup_icao', 'hex_id'})
+                    self.assertIn('aircraft_type', columns)
+                    flight = database.get_flight('AAL123')
+                    self.assertEqual((flight.destination, flight.aircraft_type, flight.flight_id), ('LAX', 'B738', 'leg2'))
+                    self.assertIsNone(flight.registration)
+                    self.assertIsNone(flight.hex_id)
+                    self.assertEqual(database._connection.execute("SELECT expires_at FROM flight_metadata WHERE callsign='AAL123'").fetchone()[0], expires + 1)
+                    self.assertEqual(database.get_aircraft('ABC123'), ('A319', 'N111AA'))
+                    self.assertEqual(database.get_aircraft('DEF456'), ('B738', 'N222AA'))
+                    self.assertIsNone(database.get_aircraft('ABC999'))
+                    self.assertIsNone(database.get_flight('OLD123'))
+                    self.assertEqual(database.get_airport('KDCA'), 'DCA')
+                finally:
+                    database.close()
