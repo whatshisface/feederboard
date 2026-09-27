@@ -76,44 +76,37 @@ class FlightRotation:
 
 
 @dataclass
-class SupplementalSceneRotation:
-    """Run the map and nearby-flight list between single-flight dwells."""
+class SceneRotation:
+    """Repeat explicitly timed single → map → list phases, skipping zeroes."""
 
-    next_cycle: float
-    scene: str | None = None
-    deadline: float = 0.0
+    epoch: float | None = None
     started_at: float = 0.0
+    deadline: float = 0.0
 
-    def update(
-        self, now: float, flight_is_dwelling: bool, interval_seconds: float,
-        overview_duration_seconds: float, list_duration_seconds: float,
-    ) -> str | None:
-        if self.scene is not None and now < self.deadline:
-            return self.scene
-        if self.scene == "overview":
-            self.scene = None
-            if list_duration_seconds > 0:
-                self.scene = "list"
-                self.started_at = now
-                self.deadline = now + list_duration_seconds
-                return self.scene
-            if self.next_cycle <= now:
-                self.next_cycle = now + interval_seconds
-        if self.scene == "list":
-            self.scene = None
-            if self.next_cycle <= now:
-                self.next_cycle = now + interval_seconds
-        if now >= self.next_cycle and not flight_is_dwelling:
-            self.next_cycle = now + interval_seconds
-            if overview_duration_seconds > 0:
-                self.scene = "overview"
-                self.started_at = now
-                self.deadline = now + overview_duration_seconds
-            elif list_duration_seconds > 0:
-                self.scene = "list"
-                self.started_at = now
-                self.deadline = now + list_duration_seconds
-        return self.scene
+    def update(self, now: float, single_seconds: float, map_seconds: float,
+               list_seconds: float, fixed: str = 'auto') -> str:
+        durations = [('single', single_seconds), ('map', map_seconds), ('list', list_seconds)]
+        if fixed != 'auto' and dict(durations).get(fixed, 0) > 0:
+            durations = [(name, seconds if name == fixed else 0) for name, seconds in durations]
+        total = sum(seconds for _, seconds in durations)
+        if total == 0:
+            self.started_at = self.deadline = now
+            return 'off'
+        if self.epoch is None:
+            self.epoch = now
+        elapsed = max(0, now - self.epoch)
+        cycle = int(elapsed // total)
+        offset = elapsed - cycle * total
+        start = self.epoch + cycle * total
+        for name, seconds in durations:
+            if seconds > 0 and offset < seconds:
+                self.started_at, self.deadline = start, start + seconds
+                return name
+            offset -= seconds
+            start += seconds
+        # Floating-point rounding at a boundary starts the following cycle.
+        self.epoch = now
+        return self.update(now, single_seconds, map_seconds, list_seconds, fixed)
 
 
 @dataclass

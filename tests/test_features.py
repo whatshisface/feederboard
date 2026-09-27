@@ -172,7 +172,7 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'sample.sbs'
             path.write_text(message() + '\n')
-            for scene in ('flight', 'overview', 'list'):
+            for scene in ('single', 'map', 'list'):
                 with self.subTest(scene=scene):
                     display = CaptureDisplay()
                     with patch('feederboard.app.TerminalDisplay', return_value=display):

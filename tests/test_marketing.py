@@ -394,7 +394,7 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual(updated.aircraft_type, "C25A")
         self.assertEqual(updated.registration, "N152TA")
 
-    def test_migrates_existing_cache_to_store_registration(self):
+    def test_migrates_existing_cache_without_flight_registration(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "cache.sqlite3"
             with closing(sqlite3.connect(path)) as connection:
@@ -411,7 +411,8 @@ class MarketingTests(unittest.TestCase):
                     "AAL", "DCA", "LGA", "B38M", "N12345",
                 ), time.time() + 60,
             )
-            self.assertEqual(database.get_flight("AAL100").registration, "N12345")
+            self.assertIsNone(database.get_flight("AAL100").registration)
+            self.assertEqual(database.get_flight("AAL100").aircraft_type, "B38M")
             database.close()
 
     def test_extracts_route_and_aircraft_from_the_same_response(self):

@@ -18,8 +18,8 @@ def write_status(path, payload):
 
 def diagnose(config):
     report = {'status': None, 'cache': {}, 'api_usage_today_utc': [],
-              'budgets': {'requests_per_utc_hour': config.api_hourly_limit,
-                          'requests_per_utc_day': config.api_daily_limit},
+              'budgets': {'results_per_utc_hour': config.api_hourly_limit,
+                          'results_per_utc_day': config.api_daily_limit},
               'providers': {'flightradar24': config.flightradar_enabled and bool(config.flightradar_api_key),
                             'flightaware': config.flightaware_enabled and bool(config.flightaware_api_key)}}
     try:
@@ -37,9 +37,13 @@ def diagnose(config):
                     report['cache'][table] = database.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
             if 'api_usage' in tables:
                 day = int(time.time() // 86400) * 24
-                report['api_usage_today_utc'] = [dict(zip(('provider', 'endpoint', 'requests', 'successes', 'errors', 'denied'), row))
-                    for row in database.execute('''SELECT provider, endpoint, SUM(requests), SUM(successes), SUM(errors), SUM(denied)
-                         FROM api_usage WHERE hour >= ? AND hour < ? GROUP BY provider, endpoint''', (day, day + 24))]
+                columns = {row[1] for row in database.execute('PRAGMA table_info(api_usage)')}
+                results = 'SUM(results)' if 'results' in columns else '0'
+                reserved = 'SUM(reserved)' if 'reserved' in columns else '0'
+                report['api_usage_today_utc'] = [dict(zip(('provider', 'endpoint', 'requests', 'results', 'reserved', 'successes', 'errors', 'denied'), row))
+                    for row in database.execute(f"""SELECT provider, endpoint, SUM(requests), {results}, {reserved},
+                         SUM(successes), SUM(errors), SUM(denied)
+                         FROM api_usage WHERE hour >= ? AND hour < ? GROUP BY provider, endpoint""", (day, day + 24))]
     except sqlite3.Error as error:
         report['cache_note'] = type(error).__name__
     return report

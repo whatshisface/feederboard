@@ -1,4 +1,4 @@
-"""SQLite persistence and atomic, restart-safe API request budgets."""
+"""SQLite persistence and atomic, restart-safe API result budgets."""
 from __future__ import annotations
 import json
 import math
@@ -8,7 +8,8 @@ import time
 from typing import Any
 from .models import FlightMetadata
 
-CACHE_VERSION = 4
+CACHE_VERSION = 5
+DEFAULT_FLIGHT_CACHE_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_CACHE_DATABASE = "feederboard-cache.sqlite3"
 
 
@@ -32,25 +33,17 @@ class CacheDatabase:
         try:
             self._connection.execute("PRAGMA journal_mode = WAL")
             self._connection.execute("PRAGMA synchronous = NORMAL")
-            existing = {row[1] for row in self._connection.execute("PRAGMA table_info(flight_metadata)")}
-            if existing and "lookup_icao" not in existing:
-                # A callsign-only entry cannot establish the identity of today's aircraft.
-                self._connection.execute("DROP TABLE flight_metadata")
             self._connection.executescript("""
                 CREATE TABLE IF NOT EXISTS flight_metadata (
-                    callsign TEXT NOT NULL,
-                    lookup_icao TEXT NOT NULL DEFAULT '',
+                    callsign TEXT PRIMARY KEY,
                     flight_id TEXT,
-                    hex_id TEXT,
                     source TEXT,
                     carrier TEXT NOT NULL,
                     origin TEXT,
                     destination TEXT,
                     aircraft_type TEXT,
-                    registration TEXT,
                     expires_at REAL NOT NULL,
-                    version INTEGER NOT NULL,
-                    PRIMARY KEY(callsign, lookup_icao)
+                    version INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS airport_metadata (
                     icao TEXT PRIMARY KEY,
@@ -75,16 +68,19 @@ class CacheDatabase:
                 requests INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0,
                 errors INTEGER NOT NULL DEFAULT 0, denied INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(hour, provider, endpoint))""")
+            self._connection.execute("""CREATE TABLE IF NOT EXISTS fr24_credit_usage (
+                token_hash TEXT PRIMARY KEY, attempted_at REAL, checked_at REAL,
+                credits REAL, error TEXT, check_session TEXT NOT NULL DEFAULT '')""")
+            credit_columns = {row[1] for row in self._connection.execute('PRAGMA table_info(fr24_credit_usage)')}
+            if 'check_session' not in credit_columns:
+                self._connection.execute("ALTER TABLE fr24_credit_usage ADD COLUMN check_session TEXT NOT NULL DEFAULT ''")
+            usage_columns = {row[1] for row in self._connection.execute('PRAGMA table_info(api_usage)')}
+            for column in ('results', 'reserved'):
+                if column not in usage_columns:
+                    self._connection.execute(f'ALTER TABLE api_usage ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0')
             self._connection.execute("DELETE FROM api_usage WHERE hour < ?", (int(time.time() // 3600) - 24 * 90,))
-            columns = {
-                row[1] for row in self._connection.execute(
-                    "PRAGMA table_info(flight_metadata)"
-                )
-            }
-            if "registration" not in columns:
-                self._connection.execute(
-                    "ALTER TABLE flight_metadata ADD COLUMN registration TEXT"
-                )
+            self._connection.commit()
+            self._migrate_flights()
             old_airport_table = self._connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'airport_codes'"
             ).fetchone()
@@ -104,6 +100,48 @@ class CacheDatabase:
         except Exception:
             self._connection.close()
             raise
+
+    def _migrate_flights(self):
+        # Serialize migration with other connections and replace the table atomically.
+        with self._connection:
+            self._connection.execute('BEGIN IMMEDIATE')
+            columns = {row[1] for row in self._connection.execute('PRAGMA table_info(flight_metadata)')}
+            if {'lookup_icao', 'hex_id', 'registration'} & columns or not {'flight_id', 'source'} <= columns:
+                if {'lookup_icao', 'hex_id', 'registration'} <= columns:
+                    # Rescue verified aircraft details before removing identity
+                    # columns, without overwriting newer permanent aircraft data.
+                    rows = self._connection.execute("""SELECT hex_id, aircraft_type, registration
+                        FROM flight_metadata WHERE hex_id != '' AND hex_id = lookup_icao
+                        ORDER BY expires_at DESC""").fetchall()
+                    for hex_id, aircraft_type, registration in rows:
+                        if not (aircraft_type or registration):
+                            continue
+                        self._connection.execute("""INSERT INTO aircraft_metadata
+                            (icao, aircraft_type, registration, updated_at, verified)
+                            VALUES (?, ?, ?, ?, 1) ON CONFLICT(icao) DO UPDATE SET
+                            aircraft_type = CASE WHEN aircraft_metadata.verified = 1
+                                THEN COALESCE(aircraft_metadata.aircraft_type, excluded.aircraft_type)
+                                ELSE excluded.aircraft_type END,
+                            registration = CASE WHEN aircraft_metadata.verified = 1
+                                THEN COALESCE(aircraft_metadata.registration, excluded.registration)
+                                ELSE excluded.registration END, verified = 1""",
+                            (hex_id, aircraft_type, registration, time.time()))
+                self._connection.execute("""CREATE TABLE flight_metadata_new (
+                    callsign TEXT PRIMARY KEY, flight_id TEXT, source TEXT,
+                    carrier TEXT NOT NULL, origin TEXT, destination TEXT, aircraft_type TEXT,
+                    expires_at REAL NOT NULL, version INTEGER NOT NULL)""")
+                # Retain the freshest route/type for each flight number, without
+                # renewing its expiry or transferring an old aircraft's identity.
+                flight_id = 'flight_id' if 'flight_id' in columns else 'NULL'
+                source = 'source' if 'source' in columns else 'NULL'
+                self._connection.execute(f"""INSERT OR REPLACE INTO flight_metadata_new
+                    SELECT callsign, {flight_id}, {source}, carrier, origin, destination,
+                           aircraft_type, expires_at, ? FROM flight_metadata
+                    WHERE expires_at > ? ORDER BY expires_at ASC, callsign ASC""",
+                    (CACHE_VERSION, time.time()))
+                self._connection.execute('DROP TABLE flight_metadata')
+                self._connection.execute('ALTER TABLE flight_metadata_new RENAME TO flight_metadata')
+            self._connection.execute('CREATE INDEX IF NOT EXISTS idx_flight_metadata_expires_at ON flight_metadata (expires_at)')
 
     @staticmethod
     def _read_legacy(path: str | None) -> dict[str, Any]:
@@ -129,12 +167,12 @@ class CacheDatabase:
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
                    (callsign, carrier, origin, destination, aircraft_type,
-                    registration, expires_at, version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    expires_at, version)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (
                     str(callsign).strip().upper(), saved["carrier"], saved.get("origin"),
                     saved.get("destination"), saved.get("aircraft_type"),
-                    saved.get("registration"), saved["expires_at"], CACHE_VERSION,
+                    saved["expires_at"], CACHE_VERSION,
                 ),
             )
         for icao, iata in self._read_legacy(airport_path).items():
@@ -147,35 +185,32 @@ class CacheDatabase:
                 )
         self._connection.commit()
 
-    def get_flight(self, callsign: str, icao: str = "") -> FlightMetadata | None:
+    def get_flight(self, callsign: str) -> FlightMetadata | None:
         row = self._connection.execute(
-            """SELECT carrier, origin, destination, aircraft_type, registration,
-                      flight_id, hex_id, source FROM flight_metadata
-               WHERE callsign = ? AND lookup_icao = ? AND version = ? AND expires_at > ?""",
-            (callsign, icao, CACHE_VERSION, time.time()),
+            """SELECT carrier, origin, destination, aircraft_type, flight_id, source
+               FROM flight_metadata WHERE callsign = ? AND version = ? AND expires_at > ?""",
+            (callsign, CACHE_VERSION, time.time()),
         ).fetchone()
-        return FlightMetadata(*row) if row else None
+        return FlightMetadata(*row[:4], flight_id=row[4], source=row[5]) if row else None
 
-    def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
-                   icao: str = "") -> None:
+    def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float) -> None:
         with self._connection:
             self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (time.time(),))
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
-                   (callsign, lookup_icao, carrier, origin, destination, aircraft_type,
-                    registration, flight_id, hex_id, source, expires_at, version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (callsign, icao, metadata.marketing_icao, metadata.origin, metadata.destination,
-                 metadata.aircraft_type, metadata.registration, metadata.flight_id,
-                 metadata.hex_id, metadata.source, expires_at, CACHE_VERSION),
+                   (callsign, carrier, origin, destination, aircraft_type,
+                    flight_id, source, expires_at, version)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
+                 metadata.aircraft_type, metadata.flight_id, metadata.source, expires_at, CACHE_VERSION),
             )
 
-    def update_airports(self, callsign: str, icao: str, metadata: FlightMetadata) -> None:
+    def update_airports(self, callsign: str, metadata: FlightMetadata) -> None:
         # Normalizing airport labels must not extend a flight's original lifetime.
         with self._connection:
             self._connection.execute(
-                "UPDATE flight_metadata SET origin = ?, destination = ? WHERE callsign = ? AND lookup_icao = ?",
-                (metadata.origin, metadata.destination, callsign, icao),
+                "UPDATE flight_metadata SET origin = ?, destination = ? WHERE callsign = ?",
+                (metadata.origin, metadata.destination, callsign),
             )
 
     def get_airport(self, icao: str) -> str | None:
@@ -228,42 +263,76 @@ class CacheDatabase:
         )
         self._connection.commit()
 
+    def claim_credit_check(self, key, now, interval, session=""):
+        with self._connection:
+            self._connection.execute('BEGIN IMMEDIATE')
+            self._connection.execute('INSERT OR IGNORE INTO fr24_credit_usage (token_hash) VALUES (?)', (key,))
+            cursor = self._connection.execute("""UPDATE fr24_credit_usage
+                SET attempted_at = ?, check_session = ?, error = 'FR24 usage check pending'
+                WHERE token_hash = ? AND (attempted_at IS NULL OR attempted_at <= ?
+                    OR (check_session != ? AND attempted_at <= ?))""",
+                (now, session, key, now - interval, session, now - 60))
+        return bool(cursor.rowcount)
+
+    def finish_credit_check(self, key, attempted_at, *, credits=None, error=None):
+        with self._connection:
+            if error:
+                self._connection.execute('UPDATE fr24_credit_usage SET error = ? WHERE token_hash = ? AND attempted_at = ?',
+                                         (error, key, attempted_at))
+            else:
+                self._connection.execute("""UPDATE fr24_credit_usage SET checked_at = ?, credits = ?, error = NULL
+                    WHERE token_hash = ? AND attempted_at = ?""", (attempted_at, credits, key, attempted_at))
+
+    def credit_check(self, key):
+        return self._connection.execute('SELECT attempted_at, checked_at, credits, error, check_session FROM fr24_credit_usage WHERE token_hash = ?',
+                                        (key,)).fetchone()
+
     def reserve_request(self, provider: str, endpoint: str, hourly_limit: int,
-                        daily_limit: int, now: float | None = None) -> bool:
+                        daily_limit: int, now: float | None = None, *, result_limit: int = 1) -> int:
+        """Reserve available result capacity; return the allowed response limit.
+
+        Reservations include concurrent in-flight work. Completion replaces the
+        reservation with the actual result count, releasing unused capacity.
+        """
         hour = int((time.time() if now is None else now) // 3600)
         day_start = hour // 24 * 24
         with self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
             self._connection.execute("DELETE FROM api_usage WHERE hour < ?", (hour - 24 * 90,))
             hourly = self._connection.execute(
-                "SELECT COALESCE(SUM(requests), 0) FROM api_usage WHERE hour = ?", (hour,),
+                "SELECT COALESCE(SUM(results + reserved), 0) FROM api_usage WHERE hour = ?", (hour,),
             ).fetchone()[0]
             daily = self._connection.execute(
-                "SELECT COALESCE(SUM(requests), 0) FROM api_usage WHERE hour >= ? AND hour < ?",
+                "SELECT COALESCE(SUM(results + reserved), 0) FROM api_usage WHERE hour >= ? AND hour < ?",
                 (day_start, day_start + 24),
             ).fetchone()[0]
-            allowed = not ((hourly_limit and hourly >= hourly_limit) or (daily_limit and daily >= daily_limit))
+            allowed = max(0, min(result_limit, hourly_limit - hourly if hourly_limit else result_limit,
+                                daily_limit - daily if daily_limit else result_limit))
             self._connection.execute(
-                """INSERT INTO api_usage (hour, provider, endpoint, requests, denied)
-                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(hour, provider, endpoint) DO UPDATE SET
-                   requests = requests + excluded.requests, denied = denied + excluded.denied""",
-                (hour, provider, endpoint, int(allowed), int(not allowed)),
+                """INSERT INTO api_usage (hour, provider, endpoint, requests, denied, reserved)
+                   VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(hour, provider, endpoint) DO UPDATE SET
+                   requests = requests + excluded.requests, denied = denied + excluded.denied,
+                   reserved = reserved + excluded.reserved""",
+                (hour, provider, endpoint, int(bool(allowed)), int(not allowed), allowed),
             )
         return allowed
 
-    def record_response(self, provider: str, endpoint: str, success: bool, hour: int) -> None:
+    def record_response(self, provider: str, endpoint: str, success: bool, hour: int,
+                        results: int = 0, reserved: int = 1) -> None:
         with self._connection:
             self._connection.execute(
-                """UPDATE api_usage SET successes = successes + ?, errors = errors + ?
+                """UPDATE api_usage SET successes = successes + ?, errors = errors + ?,
+                   results = results + ?, reserved = MAX(0, reserved - ?)
                    WHERE hour = ? AND provider = ? AND endpoint = ?""",
-                (int(success), int(not success), hour, provider, endpoint),
+                (int(success), int(not success), results, reserved, hour, provider, endpoint),
             )
 
     def usage(self) -> list[dict]:
         day_start = int(time.time() // 86400) * 24
-        return [dict(zip(('provider', 'endpoint', 'requests', 'successes', 'errors', 'denied'), row))
+        return [dict(zip(('provider', 'endpoint', 'requests', 'results', 'reserved', 'successes', 'errors', 'denied'), row))
                 for row in self._connection.execute(
-                    """SELECT provider, endpoint, SUM(requests), SUM(successes), SUM(errors), SUM(denied)
+                    """SELECT provider, endpoint, SUM(requests), SUM(results), SUM(reserved),
+                       SUM(successes), SUM(errors), SUM(denied)
                        FROM api_usage WHERE hour >= ? AND hour < ? GROUP BY provider, endpoint""",
                     (day_start, day_start + 24))]
 

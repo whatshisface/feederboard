@@ -35,7 +35,7 @@ rotation, when needed:
 
 ```sh
 python3 -m feederboard --latitude 40.7128 --longitude -74.0060 \
-  --host 10.0.1.230 --port 30003 --closest-count 5 --dwell-seconds 10
+  --host 10.0.1.230 --port 30003 --closest-count 5 --single-dwell-seconds 10
 ```
 
 Use `--once` to render one frame, which is useful for smoke tests. Aircraft
@@ -51,9 +51,17 @@ Set `flightradar_api_key` in `feederboard.json`, `FR24_API_TOKEN` in the
 environment, or pass `--flightradar-api-key`. The primary lookup uses
 Flightradar24's Flight Summary Light endpoint, filtered by the current callsign
 over the previous 24 hours, then checks the returned Mode S hex against the
-observed aircraft. Its carrier, route, aircraft identity, and provider flight ID
-are cached by callsign **and** observed Mode S hex for 15 minutes by default
-(`flight_cache_seconds`) in the `flight_metadata` table of
+observed aircraft. When available, a verified aircraft-cache registration or an
+observed N-number callsign also narrows the query using `registrations`. An explicit
+registration supplied by another source takes precedence. The first query uses
+`limit=1`; if a successful response has no active flight matching the observed hex,
+one retry requests up to 10 records (capped by the remaining result budget), keeping
+the same callsign, registration, and time window. HTTP failures and budget denials
+do not trigger expansion; with no observed hex there is no expansion.
+
+The carrier, route, aircraft type, and provider flight ID
+are cached **by callsign** for 30 days by default
+(`flight_cache_seconds: 2592000`) in the `flight_metadata` table of
 `feederboard-cache.sqlite3` (change the path with `cache_database_file`). See the
 [Flight Summary documentation](https://fr24api.flightradar24.com/docs/endpoints/flight-summary).
 
@@ -62,7 +70,21 @@ store permanent type/registration attributes in `aircraft_metadata`. Transmitted
 N-number callsigns can also supply registration directly. Future sightings reuse
 verified attributes before flight enrichment arrives. Responses without a
 verifiable hex can supply a route and carrier, but cannot teach aircraft identity.
-This aircraft cache never initiates API calls.
+This aircraft cache never initiates API calls. Registration and aircraft ICAO/Mode S
+hex are stored only with aircraft metadata, never in the flight table. A fresh
+flight-cache hit is reused when another aircraft operates the same flight number,
+without another flight API lookup. A known type for the current aircraft takes
+precedence; otherwise the flight's cached type is displayed. That fallback may be
+stale and is never copied into the permanent aircraft cache.
+
+Change `flight_cache_seconds` in JSON, the web configuration editor, or with
+`--flight-cache-seconds` to choose another lifetime in seconds. New lookups use
+that lifetime; existing entries retain their original expiry. Airport label
+normalization does not renew flight expiry. On the next startup, older databases
+are migrated automatically: duplicate flight numbers retain the entry with the
+latest expiry, registration/aircraft ICAO columns are removed, and verified
+identity details are retained in the aircraft table. Airport caches and API
+usage counters are preserved.
 
 Flight Summary Light supplies four-letter ICAO airport codes. The app converts
 each new airport through Flightradar24's Airports Light endpoint and saves its
@@ -89,8 +111,8 @@ never initiates API calls; it only reuses metadata already in the cache.
 
 ## Rotating display scenes
 
-Every 60 seconds by default, the display switches to a 20-second north-up map
-of all currently tracked aircraft. Dots are colored by advertised carrier, and
+By default, the display rotates through single flights for 60 seconds, then shows
+a 20-second north-up map of all currently tracked aircraft. Dots are colored by advertised carrier, and
 simplified Natural Earth coastline and US state outlines are drawn beneath
 them. The map is followed by a 20-second table of the five closest current
 flights. Its `IDENT`, `ROUTE`, `NM`, and `KFT` columns show the callsign (then
@@ -113,24 +135,37 @@ FR24 identity matching considers up to ten returned summaries, so a request may
 consume multiple provider credits.
 
 The map's configured radius defaults to ±200 statute miles horizontally. Each
-new map scene cycles through `overview_zoom_levels`, which defaults to
+new map scene cycles through `map_zoom_levels`, which defaults to
 `[1, 2, 3]`: 1× uses the configured radius, 2× uses half that radius, and 3×
 uses one third. Its vertical range follows the 128×64 display aspect ratio and
-uses the same geographic scale per pixel in both directions. Configure the scene
-timing, map range, and zoom sequence with
-`overview_interval_seconds`, `overview_duration_seconds`, and
-`list_duration_seconds`, `list_page_seconds`, `overview_radius_miles`, and
-`overview_zoom_levels` in `feederboard.json` (or their corresponding CLI
-options). Set
-`overview_duration_seconds` to `0` to disable the map or
-`list_duration_seconds` to `0` to disable the nearby-flight list. When both are
-zero, the display remains in single-flight rotation. A displayed single flight
-always completes its configured dwell before an enabled map/list sequence
-begins. At the start of list mode, all positioned aircraft are sorted by
+uses the same geographic scale per pixel in both directions.
+
+Automatic rotation follows **single → map → list → single**:
+
+- `single_duration_seconds` (default 60): total time spent rotating single flights.
+- `single_dwell_seconds` (default 10): time per aircraft during that phase.
+- `map_duration_seconds` (default 20): time displaying the map.
+- `list_duration_seconds` (default 20): total time paging through the list.
+- `list_page_count` (default 4): maximum number of five-flight list pages. The
+  list duration is divided equally across the available pages, up to this count.
+  For example, 20 seconds and 4 pages means 5 seconds per page; if only 2 pages
+  contain aircraft, each receives 10 seconds. No empty padding pages are shown.
+
+Set any phase duration to `0` to skip it immediately. All three at zero blanks
+all display scenes while gathering and the web panel remain available. Phase
+boundaries take precedence over an individual aircraft's dwell. Configure map
+range/zoom with `map_radius_miles` and `map_zoom_levels`. Every setting has a
+corresponding CLI option and web form field. Old JSON `overview_*` names and
+`dwell_seconds` load as aliases; saving uses the new names. The old map interval
+value becomes the single-phase duration. Both supplied configuration files use
+the new names. Legacy `list_page_seconds` converts to a page count by dividing
+the list duration by that interval and rounding up (at least one page).
+
+At the start of list mode, all positioned aircraft are sorted by
 distance and that order is frozen for the display interval. Callsign, altitude,
 distance, and metadata continue to refresh in place as ADS-B and background
-enrichment updates arrive. The list advances by five rows every
-`list_page_seconds` and holds on the final page until list mode ends.
+enrichment updates arrive. Each five-row page receives
+an equal share of `list_duration_seconds`, showing at most `list_page_count` pages.
 
 Major U.S. commercial airports appear as single full-intensity white pixels when
 the effective map radius is greater than 60 miles. At 60 miles or less, those
@@ -262,13 +297,13 @@ missing `--config` file is an error.
 | `min_altitude_ft`, `max_altitude_ft` | `null` | Optional altitude bounds; unknown altitude is excluded when a bound is active. |
 | `max_distance_nm` | `null` | Optional distance limit shared by all scenes. |
 | `pin` | `""` | Callsign or Mode S hex to hold in flight view while it remains fresh and passes filters. Missing targets resume normal selection. |
-| `scene` | `"auto"` | `auto`, `flight`, `overview`, or `list`. A visible pinned aircraft takes precedence. |
+| `scene` | `"auto"` | `auto`, `single`, `map`, or `list`. A zero-duration scene is disabled even in fixed mode. |
 | `map_details` | `true` | Trails at runway zoom levels, plus position-age fading at all zoom levels. |
 | `trail_points` | `64` | Maximum trail samples per aircraft, 0–64; 0 disables trails. |
 | `trail_duration_seconds` | `120` | Length of trail history; positions are sampled across this interval. |
 
-Fixed list mode refreshes its ranking after all pages have had time to display.
-Fixed overview mode holds its chosen zoom. Automatic rotation retains the
+Fixed list mode refreshes its ranking after each list-duration window.
+Fixed map mode holds its chosen zoom. Automatic rotation retains the
 configured map/list timing and zoom cycle. Positions fade as they age and are
 removed at `position_stale_seconds`. Current positions are drawn above trails,
 with trails below 25% of the current position's intensity.
@@ -279,21 +314,21 @@ keeps frequent ADS-B updates from replacing the entire trail within seconds.
 Trails expire by age and are cleared when the aircraft's position becomes stale.
 Map extent remains configured in statute
 miles for compatibility. The map has no scale bar or compass label.
-Changes to configuration take effect on the next launch.
+JSON file edits take effect on the next launch; web configuration saves apply immediately.
 
 ```sh
 python3 -m feederboard --brightness 70 --night-enabled --night-brightness 15
 python3 -m feederboard --airborne-only --max-distance-nm 40 --min-altitude-ft 1000
 python3 -m feederboard --pin AAL123
-python3 -m feederboard --scene overview --overview-radius-miles 60
+python3 -m feederboard --scene map --map-radius-miles 60
 ```
 
-## Health, diagnostics, and request budgets
+## Health, diagnostics, and result budgets
 
 The feed indicator is hidden when connected with recent valid messages.
 Otherwise, a single pixel at the upper-right corner is amber for a connected feed
 with no recent valid messages, or red for a disconnected feed. A separate magenta indicator marks
-the latest enrichment error or exhausted request budget. Empty flight screens
+the latest enrichment error or exhausted result budget. Empty flight screens
 distinguish an offline receiver, no aircraft, and aircraft excluded by filters.
 The receiver preserves partial records across quiet periods and drops records
 larger than 4096 bytes. SBS ground flags `-1` and `1` both mean ground.
@@ -310,20 +345,59 @@ python3 -m feederboard --log-level INFO
 
 The report includes status age, feed connection/message counters, malformed
 records, visible/tracked counts, worker errors, cache hits, provider fallback
-attempts, and today's request/success/error/denial totals by provider and endpoint.
+attempts, and today's result/request/success/error/denial totals by provider and endpoint.
 The final status marks a normal shutdown as stopped. Logs go to stderr.
 
-`api_hourly_limit` and `api_daily_limit` cap **outbound requests across both
-providers and airport conversion**. Defaults are `0` (unlimited). Reservations
-are atomic in SQLite and survive restarts, including unsuccessful requests.
-Limits reset at UTC hour/day boundaries. Cached data continues to work when a
-budget is reached. Counters are retained for 90 days. These are request limits,
-not monetary or provider-credit limits: endpoint prices and results per request
-vary.
+`api_hourly_limit` and `api_daily_limit` budget **returned results across both
+providers and airport conversion**, rather than HTTP calls. Defaults are `0`
+(unlimited). Every returned flight record counts, including records discarded by
+local aircraft/flight-status filtering. A returned airport record counts as one;
+empty responses and failed requests count as zero results. Requests, successes,
+errors, and budget denials are tracked separately.
+
+In-flight result capacity is reserved atomically in SQLite; unused capacity is
+released after the response arrives. Flightradar24's requested `limit` is reduced
+to the remaining capacity. FlightAware responses are counted in full, but because
+those requests do not specify a per-result limit, a single response can cross the
+budget; subsequent requests are blocked. Limits use UTC hour/day windows based on
+request start time. Pending reservations survive restarts conservatively until
+their UTC windows expire if a process dies before recording its response.
+Cached data remains available when a budget is reached. Counters last 90 days.
+Existing request history is preserved during migration, but historical result
+counts cannot be reconstructed; result accounting starts with this update.
+These limits count records, not money or weighted provider credits.
 
 ```sh
 python3 -m feederboard --api-hourly-limit 100 --api-daily-limit 1000
 ```
+
+Flightradar24 credit usage is also verified through
+[`GET /api/usage?period=24h`](https://github.com/Flightradar24/fr24api-sdk-python/blob/main/src/fr24sdk/resources/usage.py)
+at application startup and hourly thereafter, even when all flights are cached
+or no aircraft are arriving. The sum of the reported `credits` is compared with
+`api_daily_limit`, which serves as the rolling 24-hour FR24 **credit ceiling** in
+addition to the local daily result budget. `0` disables the ceiling but retains
+usage monitoring. This does not infer a subscription allowance from your plan.
+The provider report captures charges that result counts alone cannot represent,
+including empty responses and differently priced historical records.
+
+At or above that ceiling, FR24 flight and airport data requests pause until a
+later check reports usage below it. Failed or malformed checks also pause those
+requests until verification succeeds; they are retried on the hourly schedule.
+Cached metadata, SBS reception, display, and FlightAware fallback remain usable.
+The usage check bypasses the local result budget so exhaustion cannot prevent
+recovery. It runs only when FR24 is enabled with an API key and gathering is on;
+replay never contacts it.
+
+The check schedule and last result are persisted per API credential without
+storing the token in the cache. Configuration changes within the running process
+do not trigger extra usage calls. Each new application process requests a fresh
+startup check, waiting if necessary to respect the provider's one-call-per-minute
+usage-endpoint rate limit. FR24 data requests wait for that startup verification.
+The web panel and runtime status show credits over 24 hours, the configured
+ceiling, last/next check times, and verification errors. These are hourly snapshots,
+not a guarantee against crossing the credit ceiling between checks.
+
 
 The cache migrates automatically. Old callsign-only flight entries are discarded
 because they cannot identify the current aircraft. Existing aircraft rows are
@@ -386,3 +460,84 @@ Code responsibilities:
 - `marketing.py`, `providers.py`, `cache.py`: enrichment policy, provider adapters, and persistence/budgets.
 - `canvas.py`, `identity.py`, `display.py`: pixel primitives, identities/assets, and scene/output rendering.
 - `preferences.py`, `diagnostics.py`: brightness schedules and operational reports.
+
+## Web control panel
+
+Enable the built-in panel with `"web_enabled": true` in `feederboard.json`, or
+start with `python3 -m feederboard --web-enabled`. Open
+`http://127.0.0.1:8080` on the board. `web_port` changes the port; it is separate
+from the SBS receiver's `port`. The panel requires no additional packages.
+
+For access from another device on your local network, set `web_host` to
+`"0.0.0.0"` (or the board's IPv4 address) and set a long, private `web_token`.
+Open `http://BOARD_IP:8080` and enter that token. A token is required for any
+non-loopback bind. This is a local HTTP service; use an SSH tunnel for access
+across untrusted networks. API keys and the saved token are never returned by
+the settings API. Password fields keep their existing value when left blank;
+use **Clear saved value** to remove one.
+
+The panel includes:
+
+- Independent **Screen** and **Data gathering** switches, each offering **On**,
+  **Off**, and **Follow schedule**. Turning the screen off renders a fully black
+  frame. Turning gathering off disconnects SBS/replay and stops queued enrichment
+  work and new API requests; an already-running HTTP request may finish. The web
+  panel stays running while either is off.
+- A form for every configuration field. **Save and apply** validates and atomically
+  writes the complete effective settings (including CLI overrides) to `config`,
+  with owner-only file permissions, then restarts the data workers in-process.
+  Current tracked aircraft and scene rotation reset; session observation totals
+  survive. Edits from a stale browser tab are rejected until settings are reloaded.
+  Unwritable files and invalid values leave the active settings unchanged.
+- Session message counts, unique aircraft and flight callsigns, maximum observed
+  altitude, recent sightings, current tracked/visible counts, feed health, and
+  API result/request/success/error/budget-denial counts by provider and endpoint for the
+  current UTC day. Unique counters cap at 65,536 each to bound memory. API counters
+  persist in the selected cache database; observation totals reset on process restart.
+
+Changing web host/port/token requires reconnecting at the new address with the new
+credentials. Disabling `web_enabled` closes the server; to enable it again, edit
+JSON and restart. `once` and `diagnose` are command-line/launch conveniences;
+`diagnose` takes effect on the next process launch. A replay with the panel enabled
+keeps the process available after the recording finishes.
+
+### Operating hours
+
+```json
+{
+  "screen_enabled": true,
+  "gathering_enabled": true,
+  "schedule_enabled": true,
+  "schedule_start": "07:00",
+  "schedule_end": "22:00"
+}
+```
+
+Hours repeat daily in the board's local timezone. Start is inclusive and end
+exclusive. Overnight windows such as `22:00`–`07:00` are supported; equal times
+mean all day. Outside the window, both gathering and display turn off. Within
+it, `screen_enabled` and `gathering_enabled` determine their default states.
+Disabling the schedule uses these defaults all day.
+
+The web switches override both the schedule and their default enable flags.
+Overrides last until **Follow schedule** is selected or the process restarts;
+they are deliberately not written into the configuration file. Each switch can
+follow the schedule independently.
+
+### Priority flights
+
+Set `priority_flights` to a list such as `["AAL123", "UAL456", "DL789"]`.
+Use the exact SBS/ICAO operating callsign, particularly for regional airlines
+whose operating callsign differs from the ticketed flight number. Common IATA
+prefixes AA, DL, UA, WN, AS, B6, F9, NK, FX, BA, AF, LH, AC, and KL are also
+recognized. Matching ignores case and spaces; it does not make API calls.
+
+Fresh, positioned priority flights sort ahead of ordinary aircraft in single
+flight rotation and list mode, with real distance still displayed. Single rotation includes all eligible
+priority flights even when there are more than `closest_count`; the list still
+respects its `list_page_count` cap.
+Multiple priorities sort by actual distance. Altitude/airborne/distance filters
+still apply, and stale flights disappear normally. A new priority sighting
+refreshes the list ranking; flight rotation keeps the current dwell before
+advancing. Explicit `pin` selects that aircraft during the single phase without interrupting the map/list cycle. Map positions and
+map coverage are unchanged.

@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from dataclasses import replace
 import time
+import re
 
-from .cache import CACHE_VERSION, DEFAULT_CACHE_DATABASE, CacheDatabase
+from .cache import CACHE_VERSION, DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS, CacheDatabase
 from .models import FlightMetadata
+from .credit_usage import CreditUsage
 from .providers import (
     AirportCodeResolver, ApiTransport, FlightProviders,
     marketed_icao_from_response, metadata_from_flightradar_response, metadata_from_response,
 )
 
-DISK_CACHE_SECONDS = 900
+DISK_CACHE_SECONDS = DEFAULT_FLIGHT_CACHE_SECONDS
 
 
 class MarketingCarrierResolver:
@@ -23,11 +25,13 @@ class MarketingCarrierResolver:
                  legacy_airport_path: str | None = 'airport_codes.json',
                  flightradar_enabled: bool = True, flightaware_enabled: bool = True,
                  flight_cache_seconds: float = DISK_CACHE_SECONDS,
-                 api_hourly_limit: int = 0, api_daily_limit: int = 0) -> None:
+                 api_hourly_limit: int = 0, api_daily_limit: int = 0, request_allowed=None,
+                 check_credit_usage: bool = False, credit_check_session: str = "") -> None:
         self._database = CacheDatabase(cache_database_path, legacy_metadata_path, legacy_airport_path)
         fr24 = flightradar_api_key if flightradar_enabled else None
         fa = flightaware_api_key if flightaware_enabled else None
-        self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit)
+        self._credit_usage = CreditUsage(self._database, fr24, api_daily_limit, request_allowed, credit_check_session) if fr24 and check_credit_usage else None
+        self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed, self._credit_usage)
         self._airports = AirportCodeResolver(fr24, self._database, self._transport)
         self._providers = FlightProviders(fr24, fa, self._airports, self._transport)
         self._online = bool(fr24 or fa)
@@ -39,9 +43,20 @@ class MarketingCarrierResolver:
         self.fallbacks = 0
         self.last_lookup_success = False
 
+    def refresh_usage(self):
+        if self._credit_usage:
+            self._credit_usage.refresh()
+            if not self._credit_usage.snapshot()['blocked'] and (self._transport.last_error or '').startswith(
+                    ('FR24 usage', 'FR24 credit', 'FR24 rolling')):
+                self._transport.last_error = None
+
+    def credit_status(self):
+        return self._credit_usage.snapshot() if self._credit_usage else {'enabled': False, 'blocked': False}
+
     @property
     def last_error(self):
-        return self._transport.last_error
+        status = self.credit_status()
+        return status.get('error') or self._transport.last_error
 
     def with_aircraft_cache(self, icao: str, metadata: FlightMetadata,
                             observed_registration: str | None = None) -> FlightMetadata:
@@ -55,7 +70,10 @@ class MarketingCarrierResolver:
         registration = observed or (metadata.registration if verified else None) or cached_registration
         if icao and (aircraft_type or registration) and cached != (aircraft_type, registration):
             self._database.put_aircraft(icao, aircraft_type, registration)
-        return replace(metadata, aircraft_type=aircraft_type, registration=registration)
+        # A flight's cached type is a display fallback, never evidence for the
+        # permanent aircraft cache. Its registration always comes from this plane.
+        display_type = aircraft_type or (metadata.aircraft_type if not metadata.hex_id else None)
+        return replace(metadata, aircraft_type=display_type, registration=registration)
 
     def _normalize_airports(self, metadata: FlightMetadata, allow_api: bool) -> FlightMetadata:
         convert = self._airports.resolve if allow_api else self._airports.cached
@@ -63,29 +81,34 @@ class MarketingCarrierResolver:
 
     def cached_or_fallback(self, callsign: str | None, fallback: str, icao: str = '') -> FlightMetadata:
         callsign = (callsign or '').strip().upper()
-        cached = self._database.get_flight(callsign, icao.upper())
+        cached = self._database.get_flight(callsign)
         return self._normalize_airports(cached, False) if cached else FlightMetadata(fallback)
 
-    def resolve(self, callsign: str | None, fallback: str, icao: str = '') -> FlightMetadata:
+    def resolve(self, callsign: str | None, fallback: str, icao: str = '',
+                registration: str | None = None) -> FlightMetadata:
         callsign = (callsign or '').strip().upper()
         icao = (icao or '').strip().upper()
         self.last_lookup_success = False
         if not callsign:
             return FlightMetadata(fallback)
-        cached = self._database.get_flight(callsign, icao)
+        cached = self._database.get_flight(callsign)
         if cached:
             self.cache_hits += 1
             self.last_lookup_success = True
             normalized = self._normalize_airports(cached, True)
             if normalized != cached:
-                self._database.update_airports(callsign, icao, normalized)
+                self._database.update_airports(callsign, normalized)
             return normalized
         now = time.monotonic()
         key = callsign, icao
         if not self._online or self._negative.get(key, 0) > now:
             return FlightMetadata(fallback)
         self._negative = {key: expires for key, expires in self._negative.items() if expires > now}
-        result = self._providers.flightradar(callsign, fallback, icao)
+        aircraft = self._database.get_aircraft(icao) if icao else None
+        registration = (registration or '').strip().upper()
+        registration = registration or (callsign if re.fullmatch(r'N[0-9]{1,5}[A-Z]{0,2}', callsign) else None)
+        registration = registration or (aircraft[1] if aircraft else None)
+        result = self._providers.flightradar(callsign, fallback, icao, registration=registration)
         if result is None and self._has_fallback:
             self.fallbacks += 1
             result = self._providers.flightaware(callsign, fallback)
@@ -93,7 +116,8 @@ class MarketingCarrierResolver:
             result = None
         if result:
             result = self._normalize_airports(result, True)
-            self._database.put_flight(callsign, result, time.time() + self.flight_cache_seconds, icao)
+            self.with_aircraft_cache(icao, result)
+            self._database.put_flight(callsign, result, time.time() + self.flight_cache_seconds)
             self.last_lookup_success = True
         else:
             if len(self._negative) >= 4096:

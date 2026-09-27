@@ -12,8 +12,9 @@ REGISTRATION_CALLSIGN = re.compile(r'N[0-9]{1,5}[A-Z]{0,2}')
 
 
 class MetadataLoader:
-    def __init__(self, resolver_factory, *, retry_seconds=30, refresh_seconds=900, clock=None):
+    def __init__(self, resolver_factory, *, retry_seconds=30, refresh_seconds=900, clock=None, maintenance=False):
         self._resolver_factory = resolver_factory
+        self._maintenance = maintenance
         self._requests = queue.Queue(maxsize=128)
         self._results = queue.Queue(maxsize=128)
         self._pending = set()
@@ -55,19 +56,40 @@ class MetadataLoader:
         with self._lock:
             return dict(self._stats, pending=len(self._pending), alive=self._thread.is_alive())
 
-    def close(self):
+    def stop(self):
+        """Stop accepting work and discard queued requests after any in-flight call."""
         self._stop.set()
         try:
             self._requests.put_nowait(None)
         except queue.Full:
             pass
+
+    def close(self):
+        self.stop()
         self._thread.join(timeout=20)
 
     def _run(self):
         resolver = None
         try:
             while not self._stop.is_set():
-                request = self._requests.get()
+                if self._maintenance:
+                    try:
+                        if resolver is None:
+                            resolver = self._resolver_factory()
+                        resolver.refresh_usage()
+                        with self._lock:
+                            self._stats['fr24_credit_usage'] = resolver.credit_status()
+                            self._stats['last_error'] = resolver.last_error
+                    except Exception as exception:
+                        log.warning('Usage maintenance recovered from %s', type(exception).__name__)
+                        with self._lock:
+                            self._stats['last_error'] = type(exception).__name__
+                        self._stop.wait(1)
+                        continue
+                try:
+                    request = self._requests.get(timeout=1)
+                except queue.Empty:
+                    continue
                 if request is None or self._stop.is_set():
                     break
                 callsign, fallback, icao = request
