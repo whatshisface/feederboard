@@ -142,12 +142,12 @@ class OverviewAircraftTests(unittest.TestCase):
         tracker.update(Aircraft("ABC123", utcnow(), callsign="ENY1234"))
         marketing = Mock()
         marketing.cached_or_fallback.side_effect = (
-            lambda callsign, fallback: FlightMetadata(fallback)
+            lambda callsign, fallback, icao: FlightMetadata(fallback)
         )
 
         overview = build_overview_aircraft(tracker, marketing)
 
-        marketing.cached_or_fallback.assert_called_once_with("ENY1234", "ENY")
+        marketing.cached_or_fallback.assert_called_once_with("ENY1234", "AAL", "ABC123")
         marketing.resolve.assert_not_called()
         self.assertEqual(overview[0][1], AIRLINES["ENY"].accent)
 
@@ -230,7 +230,7 @@ class NearbyFlightTests(unittest.TestCase):
             latitude=0.01, longitude=0.01,
         ))
         marketing = Mock()
-        marketing.cached_or_fallback.side_effect = lambda callsign, fallback: (
+        marketing.cached_or_fallback.side_effect = lambda callsign, fallback, icao: (
             FlightMetadata(fallback, "DCA", "LGA", "B38M", "N12345")
         )
 
@@ -248,12 +248,12 @@ class NearbyFlightTests(unittest.TestCase):
         ))
         marketing = Mock()
         marketing.cached_or_fallback.side_effect = (
-            lambda callsign, fallback: FlightMetadata(fallback)
+            lambda callsign, fallback, icao: FlightMetadata(fallback)
         )
 
         flights = build_nearby_flights(tracker, marketing, 0, 0)
 
-        marketing.cached_or_fallback.assert_called_once_with("ENY1234", "AAL")
+        marketing.cached_or_fallback.assert_called_once_with("ENY1234", "AAL", "ABC123")
         self.assertEqual(flights[0][2].marketing_icao, "AAL")
         marketing.resolve.assert_not_called()
 
@@ -274,8 +274,8 @@ class NearbyFlightTests(unittest.TestCase):
         finally:
             loader.close()
 
-        self.assertEqual(results, [("RPA4583", resolved)])
-        resolver.resolve.assert_called_once_with("RPA4583", "RPA")
+        self.assertEqual(results, [(("RPA4583", "A1B2C3"), resolved)])
+        resolver.resolve.assert_called_once_with("RPA4583", "RPA", "A1B2C3")
         resolver.with_aircraft_cache.assert_called_once_with(
             "A1B2C3", resolved, None,
         )

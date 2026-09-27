@@ -1,3 +1,4 @@
+-c constraints-panel.txt
 adafruit-blinka
 pillow
 numpy

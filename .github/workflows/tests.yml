@@ -1,0 +1,30 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install '.[test]'
+      - run: python -m unittest discover -s tests -v
+      - name: Replay smoke test without receiver or API access
+        run: >-
+          python -m feederboard --config feederboard.example.json
+          --replay examples/demo.sbs --replay-speed 10
+          --display terminal --cache-database-file /tmp/feederboard-ci.sqlite3
+          --status-file /tmp/feederboard-ci-status.json > /tmp/feederboard-ci-output.txt
+      - name: Check installed assets outside checkout
+        working-directory: /tmp
+        run: python -c "from feederboard.identity import operator_logo; assert operator_logo('AAL') is not None"

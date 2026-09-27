@@ -13,3 +13,11 @@ __pycache__/
 
 # The complete logo source is downloaded locally from its upstream repository.
 feederboard/assets/airline-logos/
+
+# Local runtime, virtual environments, and package builds.
+feederboard-status.json
+feederboard-status.json.tmp
+.venv/
+build/
+dist/
+*.egg-info/
