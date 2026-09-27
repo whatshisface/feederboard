@@ -1,10 +1,35 @@
 import unittest
+from datetime import timedelta
+from unittest.mock import patch
 
 from feederboard.models import Aircraft, utcnow
 from feederboard.tracker import AircraftTracker, bearing_deg, distance_nm
 
 
 class TrackerTests(unittest.TestCase):
+    def test_trail_preserves_two_minutes_despite_frequent_updates(self):
+        tracker = AircraftTracker(trail_points=64, trail_duration_seconds=120)
+        started = utcnow()
+        with patch('feederboard.tracker.utcnow') as clock:
+            for index in range(1801):
+                clock.return_value = started + timedelta(seconds=index / 10)
+                tracker.update(Aircraft('ABC123', clock.return_value,
+                                        latitude=index / 10000, longitude=0))
+            aircraft = tracker.aircraft('ABC123')
+            self.assertLessEqual(len(aircraft.trail), 64)
+            self.assertAlmostEqual(aircraft.trail[-1][0], 0.18)
+            self.assertAlmostEqual(aircraft.trail[0][0], 0.06)
+            # Old samples expire even without another position message.
+            clock.return_value = started + timedelta(seconds=190)
+            self.assertGreaterEqual(tracker.aircraft('ABC123').trail[0][0], 0.07)
+            clock.return_value = started + timedelta(seconds=241)
+            self.assertEqual(tracker.aircraft('ABC123').trail, ())
+
+    def test_zero_trail_points_disables_history(self):
+        tracker = AircraftTracker(trail_points=0)
+        tracker.update(Aircraft('ABC123', utcnow(), latitude=1, longitude=1))
+        self.assertEqual(tracker.aircraft('ABC123').trail, ())
+
     def test_distance_at_equator(self):
         self.assertTrue(59.9 < distance_nm(0, 0, 0, 1) < 60.2)
 

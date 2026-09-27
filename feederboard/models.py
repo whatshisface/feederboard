@@ -18,6 +18,9 @@ class Aircraft:
     vertical_rate_fpm: Optional[int] = None
     on_ground: Optional[bool] = None
 
+    position_seen: Optional[datetime] = None
+    trail: tuple[tuple[float, float], ...] = ()
+
     @property
     def label(self) -> str:
         return self.callsign or self.hex_id
@@ -43,6 +46,9 @@ class FlightMetadata:
     destination: Optional[str] = None
     aircraft_type: Optional[str] = None
     registration: Optional[str] = None
+    flight_id: Optional[str] = None
+    hex_id: Optional[str] = None
+    source: Optional[str] = None
 
 
 def utcnow() -> datetime:

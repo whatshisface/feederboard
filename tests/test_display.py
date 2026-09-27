@@ -2,7 +2,7 @@ import math
 import unittest
 
 from feederboard.display import (
-    AIRLINES, AIRPORT_RUNWAY, BLACK, MAP_OUTLINE,
+    AIRLINES, AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_OUTLINE,
     MILITARY_SERVICES, Matrix, WHITE,
     airline_for_callsign,
     build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
@@ -180,10 +180,10 @@ class DisplayTests(unittest.TestCase):
     def test_draws_five_row_flight_list_with_column_header(self):
         flights = [(
             Aircraft(
-                f"ABC12{index}", utcnow(), callsign=f"TEST{index}",
-                altitude_ft=index * 1000,
+                f"ABC12{index}", utcnow(), callsign=f"TST{index:04d}",
+                altitude_ft=35000 + index * 1000,
             ),
-            float(index),
+            float(100 + index),
             FlightMetadata("", "DCA", "IAD"),
         ) for index in range(6)]
         matrix = draw_flight_list(flights)
@@ -191,14 +191,18 @@ class DisplayTests(unittest.TestCase):
             pixel != BLACK for row in matrix.pixels[1:8] for pixel in row
         ))
         header_route_left = min(
-            x for y in range(1, 8) for x in range(35, 87)
+            x for y in range(1, 8) for x in range(43, 84)
             if matrix.pixels[y][x] != BLACK
         )
         first_route_left = min(
-            x for y in range(12, 19) for x in range(35, 87)
+            x for y in range(12, 19) for x in range(43, 84)
             if matrix.pixels[y][x] != BLACK
         )
         self.assertEqual(header_route_left, first_route_left)
+        self.assertTrue(all(
+            matrix.pixels[y][x] == BLACK
+            for y in range(12, 59) for x in (41, 42, 84, 85, 103, 104)
+        ))
         self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[52]))
         self.assertFalse(any(
             pixel != BLACK for row in matrix.pixels[60:] for pixel in row
@@ -219,13 +223,13 @@ class DisplayTests(unittest.TestCase):
             aircraft, 9, FlightMetadata("AAL"),
         )])
         route_pixels = [
-            x for y in range(12, 19) for x in range(41, 87)
+            x for y in range(12, 19) for x in range(43, 84)
             if matrix.pixels[y][x] != BLACK
         ]
 
         self.assertTrue(route_pixels)
         self.assertAlmostEqual(
-            (min(route_pixels) + max(route_pixels)) / 2, 64, delta=1,
+            (min(route_pixels) + max(route_pixels)) / 2, 63, delta=1,
         )
 
     def test_bearing_arrow_antialiases_diagonal_edges(self):
@@ -286,18 +290,32 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(matrix.pixels[31][63:65], [WHITE, WHITE])
         self.assertEqual(matrix.pixels[32][63:65], [WHITE, WHITE])
 
-    def test_overview_draws_major_airports_at_sixty_miles_or_less(self):
+    def test_overview_switches_major_airports_between_runways_and_pixels(self):
         close_map = draw_overview([], 38.8512, -77.0402, 60)
         wide_map = draw_overview([], 38.8512, -77.0402, 61)
 
         def runway_pixels(matrix):
             return [
                 pixel for row in matrix.pixels for pixel in row
-                if pixel not in {BLACK, WHITE} and max(pixel) > max(MAP_OUTLINE)
+                if pixel not in {BLACK, WHITE, AIRPORT_MARKER}
+                and max(pixel) > max(MAP_OUTLINE)
             ]
 
         self.assertTrue(runway_pixels(close_map))
         self.assertFalse(runway_pixels(wide_map))
+        self.assertNotIn(
+            AIRPORT_MARKER, (pixel for row in close_map.pixels for pixel in row),
+        )
+        self.assertIn(
+            AIRPORT_MARKER, (pixel for row in wide_map.pixels for pixel in row),
+        )
+
+    def test_wide_overview_airport_marker_is_one_full_intensity_pixel(self):
+        matrix = draw_overview([], 33.6407, -84.6, 61)
+        self.assertEqual(
+            sum(pixel == AIRPORT_MARKER for row in matrix.pixels for pixel in row),
+            1,
+        )
 
     def test_airport_runways_are_not_antialiased(self):
         matrix = Matrix()
@@ -318,7 +336,7 @@ class DisplayTests(unittest.TestCase):
         matrix = draw_overview([], 38.8512, -77.0402, 200)
         coast_pixels = [
             pixel for row in matrix.pixels for pixel in row
-            if pixel not in {BLACK, WHITE}
+            if pixel not in {BLACK, WHITE, AIRPORT_MARKER}
         ]
         self.assertTrue(coast_pixels)
         self.assertTrue(any(pixel != MAP_OUTLINE for pixel in coast_pixels))
@@ -330,7 +348,7 @@ class DisplayTests(unittest.TestCase):
         matrix = draw_overview([], 38.5, -98.0, 200)
         outline_pixels = [
             pixel for row in matrix.pixels for pixel in row
-            if pixel not in {BLACK, WHITE}
+            if pixel not in {BLACK, WHITE, AIRPORT_MARKER}
         ]
         self.assertTrue(outline_pixels)
         self.assertTrue(all(pixel[0] <= MAP_OUTLINE[0] for pixel in outline_pixels))
