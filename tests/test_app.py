@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 from feederboard.app import (
     EmptyFeedReconnect, FlightListSnapshot, FlightRotation, MetadataLoader,
-    OverviewZoomRotation, SupplementalSceneRotation, build_nearby_flights,
+    OverviewZoomRotation, SceneRotation, build_nearby_flights,
     build_overview_aircraft, build_parser, cache_aircraft_metadata,
 )
 from feederboard.display import AIRLINES
@@ -115,13 +115,13 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_map_zoom_levels_default_and_cli_parsing(self):
         self.assertEqual(
-            build_parser().parse_args([]).overview_zoom_levels,
+            build_parser().parse_args([]).map_zoom_levels,
             (1.0, 2.0, 3.0),
         )
         self.assertEqual(
             build_parser().parse_args(
-                ["--overview-zoom-levels", "1,2.5,4"]
-            ).overview_zoom_levels,
+                ["--map-zoom-levels", "1,2.5,4"]
+            ).map_zoom_levels,
             (1.0, 2.5, 4.0),
         )
 
@@ -163,42 +163,38 @@ class OverviewAircraftTests(unittest.TestCase):
         marketing.resolve.assert_not_called()
 
 
-class SupplementalSceneTests(unittest.TestCase):
-    def test_rotates_from_flight_to_map_to_list_and_back(self):
-        scenes = SupplementalSceneRotation(next_cycle=10)
+class SceneTimingTests(unittest.TestCase):
+    def test_full_single_map_list_cycle_with_exact_boundaries(self):
+        scenes = SceneRotation()
+        for now, expected in [(100, 'single'), (159, 'single'), (160, 'map'),
+                              (179, 'map'), (180, 'list'), (194, 'list'),
+                              (195, 'single'), (255, 'map')]:
+            self.assertEqual(scenes.update(now, 60, 20, 15), expected)
+        self.assertEqual(scenes.deadline, 275)
 
-        self.assertIsNone(scenes.update(9, False, 60, 20, 15))
-        self.assertEqual(scenes.update(10, False, 60, 20, 15), "overview")
-        self.assertEqual(scenes.update(29, False, 60, 20, 15), "overview")
-        self.assertEqual(scenes.update(30, False, 60, 20, 15), "list")
-        self.assertEqual(scenes.update(44, False, 60, 20, 15), "list")
-        self.assertIsNone(scenes.update(45, False, 60, 20, 15))
+    def test_zero_durations_skip_phases_immediately(self):
+        cases = [(0, 20, 15, 'map', 20, 'list'), (60, 0, 15, 'single', 60, 'list'),
+                 (60, 20, 0, 'single', 60, 'map'), (0, 0, 15, 'list', 15, 'list'),
+                 (60, 0, 0, 'single', 60, 'single'), (0, 20, 0, 'map', 20, 'map')]
+        for single, map_time, listing, first, boundary, second in cases:
+            with self.subTest(durations=(single, map_time, listing)):
+                scenes = SceneRotation()
+                self.assertEqual(scenes.update(0, single, map_time, listing), first)
+                self.assertEqual(scenes.update(boundary, single, map_time, listing), second)
+                self.assertEqual(scenes.started_at, boundary)
 
-    def test_waits_for_current_flight_dwell_before_starting_map(self):
-        scenes = SupplementalSceneRotation(next_cycle=10)
+    def test_all_zero_is_off_and_does_not_loop(self):
+        self.assertEqual(SceneRotation().update(100, 0, 0, 0), 'off')
 
-        self.assertIsNone(scenes.update(10, True, 60, 20, 15))
-        self.assertEqual(scenes.update(15, False, 60, 20, 15), "overview")
+    def test_delayed_frames_do_not_extend_cycle(self):
+        scenes = SceneRotation()
+        scenes.update(0, 60, 20, 20)
+        self.assertEqual(scenes.update(1081, 60, 20, 20), 'list')
+        self.assertEqual(scenes.deadline, 1100)
 
-    def test_zero_overview_duration_disables_map(self):
-        scenes = SupplementalSceneRotation(next_cycle=10)
-
-        self.assertEqual(scenes.update(10, False, 60, 0, 15), "list")
-        self.assertIsNone(scenes.update(25, False, 60, 0, 15))
-
-    def test_zero_list_duration_disables_list(self):
-        scenes = SupplementalSceneRotation(next_cycle=10)
-
-        self.assertEqual(scenes.update(10, False, 10, 20, 0), "overview")
-        self.assertIsNone(scenes.update(30, False, 10, 20, 0))
-        self.assertEqual(scenes.next_cycle, 40)
-
-    def test_zero_durations_disable_both_supplemental_scenes(self):
-        scenes = SupplementalSceneRotation(next_cycle=10)
-
-        self.assertIsNone(scenes.update(10, False, 60, 0, 0))
-        self.assertEqual(scenes.next_cycle, 70)
-        self.assertIsNone(scenes.update(69, False, 60, 0, 0))
+    def test_fixed_scene_cannot_enable_zero_duration_phase(self):
+        self.assertEqual(SceneRotation().update(0, 60, 20, 20, 'map'), 'map')
+        self.assertEqual(SceneRotation().update(0, 0, 20, 20, 'single'), 'map')
 
 
 class NearbyFlightTests(unittest.TestCase):

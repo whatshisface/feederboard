@@ -23,4 +23,4 @@ packages = ["feederboard"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-feederboard = ["assets/*.json", "assets/*.geojson", "assets/README.md", "assets/airline-logos/flightaware_logos/*.png", "assets/airline-logos/radarbox_logos/AIB.png", "assets/airline-logos/radarbox_logos/RCH.png", "assets/airline-logos/radarbox_banners/BBA.png", "assets/airline-logos/fr24_banners/EMB.png", "assets/airline-logos/fr24_banners/GLF.png"]
+feederboard = ["web.html", "assets/*.json", "assets/*.geojson", "assets/README.md", "assets/airline-logos/flightaware_logos/*.png", "assets/airline-logos/radarbox_logos/AIB.png", "assets/airline-logos/radarbox_logos/RCH.png", "assets/airline-logos/radarbox_banners/BBA.png", "assets/airline-logos/fr24_banners/EMB.png", "assets/airline-logos/fr24_banners/GLF.png"]

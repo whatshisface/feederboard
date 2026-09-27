@@ -12,7 +12,9 @@ import sys
 import threading
 import time
 
-from .config import AppConfig, build_parser, load_config, parse_overview_zoom_levels
+from .control import ControlState
+from .web import ControlServer
+from .config import AppConfig, build_parser, load_config, parse_map_zoom_levels
 from .diagnostics import diagnose, write_status
 from .display import PanelDisplay, TerminalDisplay, build_frame, flight_list_color, marketing_icao
 from .enrichment import MetadataLoader, REGISTRATION_CALLSIGN
@@ -20,7 +22,7 @@ from .marketing import MarketingCarrierResolver
 from .models import Aircraft, FlightMetadata
 from .preferences import brightness_at
 from .receiver import FeedHealth, receive_forever, replay_forever
-from .scenes import EmptyFeedReconnect, FlightRotation, FlightListSnapshot, OverviewZoomRotation, SupplementalSceneRotation
+from .scenes import EmptyFeedReconnect, FlightRotation, FlightListSnapshot, OverviewZoomRotation, SceneRotation
 from .selection import FilteredTracker
 from .tracker import AircraftTracker, bearing_deg, distance_nm
 
@@ -52,14 +54,75 @@ def build_nearby_flights(tracker, marketing, latitude, longitude, count=None):
 
 
 def run(args: AppConfig) -> int:
+    control = ControlState(args)
+    shutdown = threading.Event()
+    server = display = None
+    web_settings = display_kind = None
+    displays = {}
+    bound_web_config = None
+    with ExitStack() as cleanup:
+        if threading.current_thread() is threading.main_thread():
+            for name in (signal.SIGINT, signal.SIGTERM):
+                previous = signal.signal(name, lambda *_: shutdown.set())
+                cleanup.callback(signal.signal, name, previous)
+        try:
+            while not shutdown.is_set():
+                args, revision = control.settings()
+                try:
+                    logging.getLogger().setLevel(args.log_level)
+                    desired_web = (args.web_enabled, args.web_host, args.web_port, args.web_token)
+                    if desired_web != web_settings:
+                        if server:
+                            server.close()
+                            server = None
+                        try:
+                            if args.web_enabled:
+                                server = ControlServer(control)
+                        except OSError:
+                            # Keep a reachable panel on its previous address so a
+                            # bad bind address/occupied port can be corrected.
+                            if bound_web_config:
+                                server = ControlServer(control, bound_web_config)
+                            raise
+                        bound_web_config = args if args.web_enabled else None
+                        web_settings = desired_web
+                    if args.display != display_kind:
+                        if display:
+                            display.close()
+                        if args.display not in displays:
+                            displays[args.display] = PanelDisplay() if args.display == 'panel' else TerminalDisplay()
+                        display = displays[args.display]
+                        display_kind = args.display
+                    result = _run_session(args, control, revision, shutdown, display)
+                    if result != -1:
+                        return result
+                except (OSError, RuntimeError, sqlite3.Error) as error:
+                    if server is None:
+                        raise
+                    message = f'Unable to apply runtime settings ({type(error).__name__}); correct settings and save again'
+                    log.error(message)
+                    control.publish(dict(control.snapshot()['status'], running=False, error=message))
+                    while not shutdown.is_set() and control.settings()[1] == revision:
+                        shutdown.wait(0.5)
+        finally:
+            if server:
+                server.close()
+            for active_display in displays.values():
+                active_display.close()
+    return 0
+
+
+def _run_session(args, control, revision, shutdown, display):
     if args.replay:
         args = replace(args, flightradar_enabled=False, flightaware_enabled=False,
                        list_api_lookups=False)
     stop, reconnect = threading.Event(), threading.Event()
+    gathering = control.effective()['gathering']
     previous_scene = None
     status_path = args.status_file
     tracker = AircraftTracker(args.stale_seconds, args.position_stale_seconds,
                               args.trail_points, args.trail_duration_seconds)
+    tracker.observer = control.observe
     selected = FilteredTracker(tracker, args)
     health = FeedHealth(mode='replay' if args.replay else 'live')
     resolver_options = dict(
@@ -68,24 +131,27 @@ def run(args: AppConfig) -> int:
         flightradar_enabled=args.flightradar_enabled, flightaware_enabled=args.flightaware_enabled,
         flight_cache_seconds=args.flight_cache_seconds, cache_seconds=args.metadata_retry_seconds,
         api_hourly_limit=args.api_hourly_limit, api_daily_limit=args.api_daily_limit,
+        check_credit_usage=True, credit_check_session=control.credit_check_session,
+        request_allowed=lambda: not stop.is_set() and not shutdown.is_set()
+            and control.settings()[1] == revision and control.effective()["gathering"],
     )
     with ExitStack() as cleanup:
         marketing = MarketingCarrierResolver(**resolver_options)
         cleanup.callback(marketing.close)
-        display = PanelDisplay() if args.display == 'panel' else TerminalDisplay()
-        cleanup.callback(display.close)
         display.map_details = args.map_details
         display.position_stale_seconds = args.position_stale_seconds
         loader = MetadataLoader(
             lambda: MarketingCarrierResolver(**resolver_options, legacy_metadata_path=None, legacy_airport_path=None),
             retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
+            maintenance=True,
         )
         def finish_metadata():
             loader.close()
             try:
-                write_status(status_path, {'running': False, 'scene': previous_scene,
-                    'feed': health.snapshot(), 'metadata': loader.snapshot(),
-                    'api_usage_today_utc': marketing.usage()})
+                final_status = dict(control.snapshot()['status'], running=False, scene=previous_scene,
+                    feed=health.snapshot(), metadata=loader.snapshot(), api_usage_today_utc=marketing.usage())
+                control.publish(final_status)
+                write_status(status_path, final_status)
             except OSError:
                 pass
         cleanup.callback(finish_metadata)
@@ -95,52 +161,65 @@ def run(args: AppConfig) -> int:
         else:
             receiver = threading.Thread(target=receive_forever,
                 args=(tracker, args.host, args.port, stop, reconnect, health), daemon=True, name='receiver')
-        receiver.start()
-        cleanup.callback(lambda: receiver.join(timeout=6))
-        cleanup.callback(stop.set)
-        if threading.current_thread() is threading.main_thread():
-            for name in (signal.SIGINT, signal.SIGTERM):
-                previous = signal.signal(name, lambda *_: stop.set())
-                cleanup.callback(signal.signal, name, previous)
+        if gathering:
+            receiver.start()
+            cleanup.callback(lambda: receiver.join(timeout=6))
+        def stop_workers():
+            stop.set()
+            loader.stop()
+        cleanup.callback(stop_workers)
         rotation = FlightRotation()
         feed_reconnect = EmptyFeedReconnect()
-        scenes = SupplementalSceneRotation(time.monotonic() + args.overview_interval_seconds)
-        zooms = OverviewZoomRotation(args.overview_zoom_levels)
-        active_radius = args.overview_radius_miles
+        scenes = SceneRotation()
+        zooms = OverviewZoomRotation(args.map_zoom_levels)
+        active_radius = args.map_radius_miles
         snapshot = None
+        priority_ids = ()
         previous_scene = None
+        previous_phase = None
         last_key = None
         next_status = 0
         status_path = args.status_file
         generation = tracker.generation()
         rendered_flight = False
-        while not stop.is_set():
+        while not shutdown.is_set():
+            effective = control.effective()
+            if control.settings()[1] != revision or effective['gathering'] != gathering:
+                if not effective['screen']:
+                    display.brightness = 0
+                    display.render_waiting()
+                return -1  # Close workers before applying new transport/cache settings.
             now = time.monotonic()
             if loader.drain():
                 last_key = None
             feed = health.snapshot()
             worker = loader.snapshot()
             # Filters must not make a healthy feed appear empty to reconnect policy.
-            if not args.replay and feed_reconnect.update(bool(tracker.closest(args.latitude, args.longitude, 1)), now):
+            if gathering and not args.replay and feed_reconnect.update(bool(tracker.closest(args.latitude, args.longitude, 1)), now):
                 reconnect.set()
             pinned = selected.pinned()
-            if pinned or args.scene == 'flight':
-                scene = 'flight'
-            elif args.scene != 'auto':
-                scene = args.scene
-            else:
-                scene = scenes.update(now, rotation.is_dwelling(now), args.overview_interval_seconds,
-                                      args.overview_duration_seconds, args.list_duration_seconds) or 'flight'
-            if scene != previous_scene:
+            scene = scenes.update(now, args.single_duration_seconds, args.map_duration_seconds,
+                                  args.list_duration_seconds, args.scene)
+            phase = (scene, scenes.started_at) if scene != 'off' else ('off', 0)
+            if phase != previous_phase:
                 snapshot = None
-                if scene == 'overview':
-                    _, active_radius = zooms.next(args.overview_radius_miles)
-            display.brightness = brightness_at(args)
+                if scene == 'single':
+                    rotation.current = None
+                    rotation.deadline = 0
+                if scene == 'map' and (args.scene != 'map' or previous_phase is None):
+                    _, active_radius = zooms.next(args.map_radius_miles)
+                previous_phase = phase
+            display.brightness = brightness_at(args) if effective['screen'] and scene != 'off' else 0
             age = feed['message_age_seconds']
             display.status_color = (None if age is not None and age < args.stale_seconds else (255, 170, 0)) if feed['connected'] else (220, 25, 20)
             display.api_problem = bool(worker['last_error'])
             decoration = (display.brightness, display.status_color, display.api_problem)
-            if scene == 'overview':
+            if scene == 'off':
+                key = (scene, decoration)
+                if key != last_key:
+                    display.render_waiting()
+                    last_key = key
+            elif scene == 'map':
                 aircraft_colors = build_overview_aircraft(selected, marketing)
                 key = (scene, active_radius, decoration, int(now) if args.map_details else None,
                        tuple((a.hex_id, a.latitude, a.longitude, a.trail, c) for a, c in aircraft_colors))
@@ -148,11 +227,18 @@ def run(args: AppConfig) -> int:
                     display.render_overview(aircraft_colors, args.latitude, args.longitude, active_radius)
                     last_key = key
             elif scene == 'list':
-                # Fixed list mode starts a fresh interval after its pages have had time to display.
-                refresh_after = max(args.list_duration_seconds, args.list_page_seconds * ((len(snapshot.flights) + 4) // 5)) if snapshot else 0
-                if snapshot is None or (args.scene == 'list' and now >= snapshot.started_at + refresh_after):
-                    snapshot = FlightListSnapshot(tuple(build_nearby_flights(selected, marketing, args.latitude, args.longitude)), now, args.list_page_seconds)
-                if args.list_api_lookups:
+                current_priorities = tuple(sorted(a.hex_id for a in selected.all_aircraft() if selected.priority(a)))
+                if current_priorities != priority_ids:
+                    snapshot = None
+                    priority_ids = current_priorities
+                if snapshot is None:
+                    flights = tuple(build_nearby_flights(selected, marketing, args.latitude, args.longitude,
+                                                       count=args.list_page_count * 5))[:args.list_page_count * 5]
+                    pages = max(1, (len(flights) + 4) // 5)
+                    # Fit a pass through every page inside the remaining list phase.
+                    page_seconds = max(1e-9, scenes.deadline - now) / pages
+                    snapshot = FlightListSnapshot(flights, now, page_seconds)
+                if gathering and args.list_api_lookups:
                     for index in snapshot.prefetch_indices(now):
                         saved = snapshot.flights[index][0]
                         aircraft = selected.aircraft(saved.hex_id)
@@ -169,12 +255,13 @@ def run(args: AppConfig) -> int:
                     last_key = key
             else:
                 chosen = (pinned, distance_nm(args.latitude, args.longitude, pinned.latitude, pinned.longitude)) if pinned else rotation.choose(
-                    selected, args.latitude, args.longitude, args.closest_count, args.dwell_seconds, now)
+                    selected, args.latitude, args.longitude, args.closest_count, args.single_dwell_seconds, now)
                 if chosen:
                     aircraft, distance = chosen
                     fallback = marketing_icao((aircraft.callsign or '').strip().upper()[:3])
-                    loader.submit(aircraft.callsign, fallback, aircraft.hex_id)
-                    if pinned is None:
+                    if gathering:
+                        loader.submit(aircraft.callsign, fallback, aircraft.hex_id)
+                    if gathering and pinned is None:
                         following = rotation.next_aircraft(selected, args.latitude, args.longitude, args.closest_count)
                         if following:
                             loader.submit(following.callsign, marketing_icao((following.callsign or '')[:3]), following.hex_id)
@@ -190,7 +277,7 @@ def run(args: AppConfig) -> int:
                         last_key = key
                     rendered_flight = True
                 else:
-                    title = 'REPLAY COMPLETE' if feed['finished'] else 'NO AIRCRAFT' if feed['connected'] else 'FEED OFFLINE'
+                    title = 'GATHERING OFF' if not gathering else 'REPLAY COMPLETE' if feed['finished'] else 'NO AIRCRAFT' if feed['connected'] else 'FEED OFFLINE'
                     detail = 'FILTERED OUT' if tracker.closest(args.latitude, args.longitude, 1) else 'WAITING FOR DATA'
                     key = (title, detail, decoration)
                     if key != last_key:
@@ -199,21 +286,34 @@ def run(args: AppConfig) -> int:
             previous_scene = scene
             if now >= next_status:
                 try:
-                    write_status(status_path, {'running': True, 'scene': scene, 'feed': feed, 'metadata': worker,
+                    status = {'running': True, 'scene': scene, 'feed': feed, 'metadata': worker,
                         'tracked': len(tracker.all_aircraft()), 'visible': len(selected.all_aircraft()),
-                        'brightness': display.brightness, 'pin': args.pin, 'api_usage_today_utc': marketing.usage()})
+                        'brightness': display.brightness, 'pin': args.pin, 'api_usage_today_utc': marketing.usage(),
+                        'effective': effective, 'applied_revision': revision}
+                    control.publish(status)
+                    write_status(status_path, dict(status, stats=control.snapshot()['stats']))
                 except OSError as error:
                     log.warning('Unable to write runtime status: %s', type(error).__name__)
                     status_path = ''
                 next_status = now + 1
-            if args.once and (rendered_flight or args.scene in {'overview', 'list'}):
+            if args.once and (rendered_flight or scene in {'map', 'list', 'off'}):
                 break
-            if args.replay and feed['finished']:
+            if args.replay and feed['finished'] and not args.web_enabled:
                 if feed['error']:
                     return 1
                 break
             # Bounded waits expire stale positions, retry lookups and apply night schedules even on a quiet feed.
-            generation = tracker.wait_for_change(generation, 0.1 if loader.has_pending() else 0.5)
+            timeout = 0.1 if loader.has_pending() else 0.5
+            deadlines = []
+            if scene != 'off':
+                deadlines.append(scenes.deadline)
+            if scene == 'single' and rotation.deadline > now:
+                deadlines.append(rotation.deadline)
+            if scene == 'list' and snapshot.next_page_at(now) is not None:
+                deadlines.append(snapshot.next_page_at(now))
+            if deadlines:
+                timeout = min(timeout, max(0.001, min(deadlines) - time.monotonic()))
+            generation = tracker.wait_for_change(generation, timeout)
         stop.set()
     return 0
 

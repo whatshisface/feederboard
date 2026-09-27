@@ -35,7 +35,7 @@ def message(**changes):
 class ValidationTests(unittest.TestCase):
     def test_invalid_configuration_fails_before_runtime(self):
         cases = [dict(flightradar_enabled='false'), dict(closest_count=2.5), dict(closest_count=True),
-                 dict(port=70000), dict(dwell_seconds=float('nan')), dict(overview_zoom_levels=[float('inf')]),
+                 dict(port=70000), dict(single_dwell_seconds=float('nan')), dict(map_zoom_levels=[float('inf')]),
                  dict(max_distance_nm=0), dict(brightness=101), dict(night_start='25:30'),
                  dict(min_altitude_ft=10000, max_altitude_ft=1000), dict(replay_speed=0)]
         for values in cases:
@@ -238,8 +238,13 @@ class CacheIdentityTests(unittest.TestCase):
         resolver = MarketingCarrierResolver(cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
         try:
             old = FlightMetadata('AAL', 'DCA', 'ORD', 'A319', 'N111AA', 'leg1', 'ABC123', 'flightradar24')
-            resolver._database.put_flight('AAL123', old, time.time() + 60, 'ABC123')
-            self.assertEqual(resolver.cached_or_fallback('AAL123', 'AAL', 'DEF456'), FlightMetadata('AAL'))
+            resolver._database.put_flight('AAL123', old, time.time() + 60)
+            cached = resolver.cached_or_fallback('AAL123', 'AAL', 'DEF456')
+            self.assertEqual(cached.aircraft_type, 'A319')
+            self.assertIsNone(cached.registration)
+            self.assertIsNone(cached.hex_id)
+            self.assertEqual(resolver.with_aircraft_cache('DEF456', cached).aircraft_type, 'A319')
+            self.assertIsNone(resolver._database.get_aircraft('DEF456'))
             new = resolver.with_aircraft_cache('DEF456', old, 'N222AA')
             self.assertIsNone(new.aircraft_type)
             self.assertEqual(resolver._database.get_aircraft('DEF456'), (None, 'N222AA'))
@@ -267,7 +272,7 @@ class CacheIdentityTests(unittest.TestCase):
         try:
             with patch('feederboard.cache.time.time', return_value=100):
                 db.put_flight('AAL123', FlightMetadata('AAL', 'KDCA', 'KORD'), 110)
-                db.update_airports('AAL123', '', FlightMetadata('AAL', 'DCA', 'ORD'))
+                db.update_airports('AAL123', FlightMetadata('AAL', 'DCA', 'ORD'))
             with patch('feederboard.cache.time.time', return_value=111):
                 self.assertIsNone(db.get_flight('AAL123'))
         finally:
@@ -278,7 +283,7 @@ class CacheIdentityTests(unittest.TestCase):
             'destination_icao_actual': 'KORD', 'fr24_id': 'leg1', 'hex': 'abc123'}]}, 'AAL')
         self.assertEqual((result.origin, result.destination, result.flight_id, result.hex_id), ('KDCA', 'KORD', 'leg1', 'ABC123'))
 
-    def test_lookup_selects_matching_hex_and_caches_only_for_that_aircraft(self):
+    def test_lookup_selects_matching_hex_and_caches_flight_type(self):
         resolver = MarketingCarrierResolver('example', cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
         try:
             response = {'data': [{'hex': 'ABC123', 'type': 'A319', 'fr24_id': 'wrong'},
@@ -316,16 +321,18 @@ class BudgetTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_denied_request_never_reaches_network_and_malformed_response_is_counted(self):
+    def test_malformed_response_releases_result_budget(self):
         db = CacheDatabase(':memory:', None, None)
         transport = ApiTransport(db, hourly_limit=1)
         try:
             with patch('feederboard.providers.urlopen', return_value=StringIO('[]')) as network, self.assertLogs('feederboard.providers', 'WARNING'):
                 self.assertIsNone(transport.get(Request('https://example.test'), 'fr24', 'flights'))
                 self.assertIsNone(transport.get(Request('https://example.test'), 'fr24', 'flights'))
-            self.assertEqual(network.call_count, 1)
-            self.assertEqual(db.usage()[0]['errors'], 1)
-            self.assertEqual(db.usage()[0]['denied'], 1)
+            self.assertEqual(network.call_count, 2)
+            self.assertEqual(db.usage()[0]['errors'], 2)
+            self.assertEqual(db.usage()[0]['denied'], 0)
+            self.assertEqual(db.usage()[0]['results'], 0)
+            self.assertEqual(db.usage()[0]['reserved'], 0)
         finally:
             db.close()
 

@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import re
 
+from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
-def parse_overview_zoom_levels(value: object) -> tuple[float, ...]:
+
+def parse_map_zoom_levels(value: object) -> tuple[float, ...]:
     values = value.split(',') if isinstance(value, str) else value
     try:
         levels = tuple(float(level) for level in values)
@@ -21,15 +23,35 @@ def parse_overview_zoom_levels(value: object) -> tuple[float, ...]:
     return levels
 
 
+def parse_priority_flights(value):
+    values = value.split(',') if isinstance(value, str) else value
+    if not isinstance(values, (list, tuple)) or any(not isinstance(item, str) for item in values):
+        raise ValueError('priority_flights must be a list of flight callsigns')
+    flights = tuple(dict.fromkeys(item.strip().upper().replace(' ', '') for item in values if item.strip()))
+    if len(flights) > 256 or any(not re.fullmatch(r'[A-Z0-9]{2,8}', item) for item in flights):
+        raise ValueError('priority_flights must contain at most 256 callsigns of 2–8 letters/digits')
+    return flights
+
+
 @dataclass(frozen=True)
 class AppConfig:
+    web_enabled: bool = False
+    web_host: str = '127.0.0.1'
+    web_port: int = 8080
+    web_token: str = ''
+    screen_enabled: bool = True
+    gathering_enabled: bool = True
+    schedule_enabled: bool = False
+    schedule_start: str = '07:00'
+    schedule_end: str = '22:00'
+    priority_flights: tuple[str, ...] = ()
     display: str = 'terminal'
     latitude: float = 38.85644
     longitude: float = -77.18697
     host: str = '10.0.1.230'
     port: int = 30003
     closest_count: int = 5
-    dwell_seconds: float = 10
+    single_dwell_seconds: float = 10
     stale_seconds: float = 120
     position_stale_seconds: float = 60
     flightradar_api_key: str = ''
@@ -37,17 +59,17 @@ class AppConfig:
     flightradar_enabled: bool = True
     flightaware_enabled: bool = True
     cache_database_file: str = 'feederboard-cache.sqlite3'
-    flight_cache_seconds: float = 900
+    flight_cache_seconds: float = DEFAULT_FLIGHT_CACHE_SECONDS
     metadata_retry_seconds: float = 30
     api_hourly_limit: int = 0
     api_daily_limit: int = 0
-    overview_interval_seconds: float = 60
-    overview_duration_seconds: float = 20
+    single_duration_seconds: float = 60
+    map_duration_seconds: float = 20
     list_duration_seconds: float = 20
-    list_page_seconds: float = 5
+    list_page_count: int = 4
     list_api_lookups: bool = False
-    overview_radius_miles: float = 200
-    overview_zoom_levels: tuple[float, ...] = (1.0, 2.0, 3.0)
+    map_radius_miles: float = 200
+    map_zoom_levels: tuple[float, ...] = (1.0, 2.0, 3.0)
     brightness: float = 100
     night_enabled: bool = False
     night_brightness: float = 20
@@ -73,7 +95,7 @@ class AppConfig:
     config: str = 'feederboard.json'
 
     def __post_init__(self) -> None:
-        integer_keys = {'port', 'closest_count', 'api_hourly_limit', 'api_daily_limit',
+        integer_keys = {'port', 'web_port', 'closest_count', 'list_page_count', 'api_hourly_limit', 'api_daily_limit',
                         'trail_points', 'min_altitude_ft', 'max_altitude_ft'}
         optional = {'min_altitude_ft', 'max_altitude_ft', 'max_distance_nm'}
         float_keys = {'latitude', 'longitude', 'max_distance_nm', 'brightness',
@@ -82,12 +104,14 @@ class AppConfig:
             value = getattr(self, field.name)
             if field.name in optional and value is None:
                 continue
-            if field.name == 'overview_zoom_levels':
-                object.__setattr__(self, field.name, parse_overview_zoom_levels(value))
+            if field.name == 'priority_flights':
+                object.__setattr__(self, field.name, parse_priority_flights(value))
+            elif field.name == 'map_zoom_levels':
+                object.__setattr__(self, field.name, parse_map_zoom_levels(value))
             elif field.name in integer_keys:
                 if type(value) is not int:
                     raise ValueError(f'{field.name} must be an integer')
-            elif field.name in float_keys or field.name.endswith('_seconds') or field.name == 'overview_radius_miles':
+            elif field.name in float_keys or field.name.endswith('_seconds') or field.name == 'map_radius_miles':
                 if type(value) not in (int, float) or not math.isfinite(value):
                     raise ValueError(f'{field.name} must be a finite number')
             elif type(field.default) is bool:
@@ -97,22 +121,31 @@ class AppConfig:
                 raise ValueError(f'{field.name} must be a string')
         if self.display not in {'terminal', 'panel'}:
             raise ValueError('display must be terminal or panel')
-        if self.scene not in {'auto', 'flight', 'overview', 'list'}:
-            raise ValueError('scene must be auto, flight, overview, or list')
+        object.__setattr__(self, 'scene', {'flight': 'single', 'overview': 'map'}.get(self.scene, self.scene))
+        if self.scene not in {'auto', 'single', 'map', 'list'}:
+            raise ValueError('scene must be auto, single, map, or list')
         if self.log_level not in {'DEBUG', 'INFO', 'WARNING', 'ERROR'}:
             raise ValueError('log_level must be DEBUG, INFO, WARNING, or ERROR')
         if not -90 <= self.latitude <= 90 or not -180 <= self.longitude <= 180:
             raise ValueError('latitude/longitude are outside geographic bounds')
+        if not 1 <= self.web_port <= 65535:
+            raise ValueError('web_port must be within 1..65535')
+        if self.web_token and not re.fullmatch(r'[!-~]+', self.web_token):
+            raise ValueError('web_token must contain only printable ASCII characters without spaces')
+        if not self.web_host.strip():
+            raise ValueError('web_host must not be empty')
+        if self.web_enabled and self.web_host not in {'127.0.0.1', 'localhost'} and not self.web_token:
+            raise ValueError('web_token is required when exposing the web panel beyond localhost')
         if not 1 <= self.port <= 65535:
             raise ValueError('port must be within 1..65535')
-        positive = ('closest_count', 'dwell_seconds', 'stale_seconds', 'position_stale_seconds',
-                    'flight_cache_seconds', 'metadata_retry_seconds', 'overview_interval_seconds',
-                    'list_page_seconds', 'overview_radius_miles', 'replay_speed', 'replay_interval',
+        positive = ('closest_count', 'single_dwell_seconds', 'stale_seconds', 'position_stale_seconds',
+                    'flight_cache_seconds', 'metadata_retry_seconds',
+                    'list_page_count', 'map_radius_miles', 'replay_speed', 'replay_interval',
                     'trail_duration_seconds')
         for name in positive:
             if getattr(self, name) <= 0:
                 raise ValueError(f'{name} must be positive')
-        for name in ('overview_duration_seconds', 'list_duration_seconds', 'api_hourly_limit', 'api_daily_limit', 'trail_points'):
+        for name in ('single_duration_seconds', 'map_duration_seconds', 'list_duration_seconds', 'api_hourly_limit', 'api_daily_limit', 'trail_points'):
             if getattr(self, name) < 0:
                 raise ValueError(f'{name} must be nonnegative')
         if self.trail_points > 64:
@@ -124,7 +157,7 @@ class AppConfig:
         for name in ('brightness', 'night_brightness'):
             if not 0 <= getattr(self, name) <= 100:
                 raise ValueError(f'{name} must be within 0..100')
-        for name in ('night_start', 'night_end'):
+        for name in ('night_start', 'night_end', 'schedule_start', 'schedule_end'):
             if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', getattr(self, name)):
                 raise ValueError(f'{name} must use 24-hour HH:MM')
         if not self.host.strip() or not self.cache_database_file.strip():
@@ -134,7 +167,35 @@ class AppConfig:
 CONFIG_KEYS = frozenset(field.name for field in fields(AppConfig))
 
 
+LEGACY_CONFIG_KEYS = {
+    'overview_interval_seconds': 'single_duration_seconds',
+    'overview_duration_seconds': 'map_duration_seconds',
+    'overview_radius_miles': 'map_radius_miles',
+    'overview_zoom_levels': 'map_zoom_levels',
+    'dwell_seconds': 'single_dwell_seconds',
+}
+
+
+def normalize_config_keys(values: dict) -> dict:
+    values = dict(values)
+    if 'list_page_seconds' in values:
+        seconds = values.pop('list_page_seconds')
+        duration = values.get('list_duration_seconds', 20)
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError('legacy list_page_seconds must be finite and positive')
+        if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
+            raise ValueError('list_duration_seconds must be finite and nonnegative')
+        values.setdefault('list_page_count', max(1, math.ceil(duration / seconds)))
+    for old, new in LEGACY_CONFIG_KEYS.items():
+        if old in values:
+            if new in values:
+                raise ValueError(f'Use only {new}, not both {old} and {new}')
+            values[new] = values.pop(old)
+    return values
+
+
 def validate_values(values: dict) -> dict:
+    values = normalize_config_keys(values)
     unknown = set(values) - CONFIG_KEYS
     if unknown:
         raise ValueError('Unknown configuration keys: ' + ', '.join(sorted(unknown)))
@@ -160,18 +221,20 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.jso
     defaults = asdict(AppConfig())
     defaults.update(flightradar_api_key=os.getenv('FR24_API_TOKEN', ''),
                     flightaware_api_key=os.getenv('FLIGHTAWARE_API_KEY', ''), config=config_path)
-    integer_keys = {'port', 'closest_count', 'api_hourly_limit', 'api_daily_limit',
+    integer_keys = {'port', 'web_port', 'closest_count', 'list_page_count', 'api_hourly_limit', 'api_daily_limit',
                     'trail_points', 'min_altitude_ft', 'max_altitude_ft'}
     for field in fields(AppConfig):
         name = field.name
         kwargs = {'default': defaults[name]}
         if type(field.default) is bool:
             kwargs['action'] = argparse.BooleanOptionalAction
-        elif name == 'overview_zoom_levels':
-            kwargs['type'] = parse_overview_zoom_levels
+        elif name == 'priority_flights':
+            kwargs['type'] = parse_priority_flights
+        elif name == 'map_zoom_levels':
+            kwargs['type'] = parse_map_zoom_levels
         elif name in integer_keys:
             kwargs['type'] = int
-        elif name.endswith('_seconds') or name in {'latitude', 'longitude', 'overview_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
+        elif name.endswith('_seconds') or name in {'latitude', 'longitude', 'map_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
             kwargs['type'] = float
         else:
             kwargs['type'] = str
