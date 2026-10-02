@@ -172,6 +172,7 @@ class WebTests(unittest.TestCase):
             connection.request('GET' if body is None else 'POST', path,
                                body=None if body is None else json.dumps(body), headers=supplied)
             response = connection.getresponse()
+            self.response_headers = dict(response.getheaders())
             return response.status, response.read().decode()
         finally:
             connection.close()
@@ -186,6 +187,17 @@ class WebTests(unittest.TestCase):
         self.assertNotIn('test-token', body)
         self.assertEqual(self.request('/api/state', headers={'Authorization': ''})[0], 401)
         self.assertEqual(self.request('/', headers={'Host': 'attacker.example'})[0], 403)
+
+    def test_bearer_token_creates_a_30_day_authenticated_session(self):
+        self.assertEqual(self.request('/api/state')[0], 200)
+        cookie = self.response_headers['Set-Cookie']
+        self.assertIn('Max-Age=2592000', cookie)
+        self.assertIn('HttpOnly', cookie)
+        self.assertIn('SameSite=Strict', cookie)
+        self.assertIn('Path=/', cookie)
+        session = cookie.split(';', 1)[0]
+        self.assertEqual(self.request('/api/state', headers={'Authorization': '', 'Cookie': session})[0], 200)
+        self.assertEqual(self.request('/api/state', headers={'Authorization': '', 'Cookie': 'feederboard_session=invalid'})[0], 401)
 
     def test_write_validation_origin_and_live_controls(self):
         self.assertEqual(self.request('/api/control', {'screen': False}, {'Origin': 'http://attacker.example'})[0], 403)

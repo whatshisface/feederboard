@@ -1,0 +1,18 @@
+[Unit]
+Description=Feederboard aircraft display
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=boarduser
+Group=boarduser
+WorkingDirectory=/path/to/feederboard
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/path/to/feederboard/.venv/bin/python -m feederboard --config /path/to/feederboard/feederboard.json
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
