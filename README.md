@@ -15,6 +15,51 @@ appear square.
 python3 -m feederboard
 ```
 
+## Start on boot (Raspberry Pi)
+
+This checkout includes a systemd unit at
+[`systemd/feederboard.service`](systemd/feederboard.service). It runs Feederboard
+as the current Pi user, `adamp`, from this repository and restarts it after an
+unexpected exit. It waits for the network-online target so the receiver and
+optional API checks have networking available.
+
+Before enabling it, configure `feederboard.json` for the installed panel. In
+particular, use `"display": "panel"` for the LED hardware. Install panel
+dependencies into the existing virtual environment if they are not already
+present:
+
+```sh
+cd /home/adamp/src/myfeederboard
+.venv/bin/pip install -r requirements-panel.txt
+```
+
+Install and start the service:
+
+```sh
+cd /home/adamp/src/myfeederboard
+chmod +x systemd/install-feederboard-service.sh
+sudo systemd/install-feederboard-service.sh
+```
+
+The installer copies the unit to `/etc/systemd/system/`, reloads systemd,
+enables the service for boot, and starts it immediately. Check its state and
+live logs with:
+
+```sh
+systemctl status feederboard
+journalctl -u feederboard -f
+```
+
+After changing `feederboard.json`, apply the change with:
+
+```sh
+sudo systemctl restart feederboard
+```
+
+To stop it from starting on boot, run `sudo systemctl disable --now feederboard`.
+The process also writes its normal status to `feederboard-status.json`; if the
+web panel is enabled, it remains available at its configured host and port.
+
 The installed location defaults to `38.85644, -77.18697`. Override it for a
 different display or test site:
 
@@ -471,7 +516,9 @@ from the SBS receiver's `port`. The panel requires no additional packages.
 For access from another device on your local network, set `web_host` to
 `"0.0.0.0"` (or the board's IPv4 address) and set a long, private `web_token`.
 Open `http://BOARD_IP:8080` and enter that token. A token is required for any
-non-loopback bind. This is a local HTTP service; use an SSH tunnel for access
+non-loopback bind. After a successful sign-in, the browser receives an HttpOnly,
+same-site session cookie that expires after 30 days; changing `web_token`
+invalidates existing sessions. This is a local HTTP service; use an SSH tunnel for access
 across untrusted networks. API keys and the saved token are never returned by
 the settings API. Password fields keep their existing value when left blank;
 use **Clear saved value** to remove one.

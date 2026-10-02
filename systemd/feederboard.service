@@ -1,0 +1,18 @@
+[Unit]
+Description=Feederboard aircraft display
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=adamp
+Group=adamp
+WorkingDirectory=/home/adamp/src/myfeederboard
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/adamp/src/myfeederboard/.venv/bin/python -m feederboard --config /home/adamp/src/myfeederboard/feederboard.json
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

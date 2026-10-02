@@ -5,7 +5,7 @@
 </style></head><body>
 <header><div><h1>Feederboard</h1><p>Display, data, and flight preferences</p></div><span id="connection">Connecting…</span></header>
 <div id="notice" class="notice" role="status" hidden></div>
-<section id="login" hidden><h2>Connect to your board</h2><form id="loginForm" class="row"><input id="token" type="password" autocomplete="current-password" placeholder="Web access token" aria-label="Web access token"><button>Connect</button></form><p class="hint">Use the web_token from your configuration. The token stays in this tab’s memory.</p></section>
+<section id="login" hidden><h2>Connect to your board</h2><form id="loginForm" class="row"><input id="token" type="password" autocomplete="current-password" placeholder="Web access token" aria-label="Web access token"><button>Connect</button></form><p class="hint">Use the web_token from your configuration. This browser stays signed in for 30 days.</p></section>
 <main id="main" hidden>
 <section><h2>Board controls</h2><p id="schedule"></p><div class="grid"><label><span id="screenState">Screen</span><select id="screen"><option value="auto">Follow schedule</option><option value="on">On — override schedule</option><option value="off">Off — override schedule</option></select></label><label><span id="gatheringState">Data gathering</span><select id="gathering"><option value="auto">Follow schedule</option><option value="on">On — override schedule</option><option value="off">Off — override schedule</option></select></label></div><p class="hint">Overrides last until you choose Follow schedule or restart the application. Gathering off closes the feed and stops queued API lookups; an in-flight request may finish.</p><div class="row"><button id="allOn">Turn both on</button><button id="allOff">Turn both off</button><button id="allAuto">Follow schedule</button></div></section>
 <section><h2>Since application start</h2><div id="stats" class="cards"></div><p id="health"></p><p id="runtime" class="hint"></p></section>
@@ -18,7 +18,7 @@
 let token=__LOCAL_TOKEN__, revision=null, baseline={}, loaded=false;
 const $=id=>document.getElementById(id);
 function notice(message,error=false){$('notice').hidden=false;$('notice').textContent=message;$('notice').classList.toggle('error',error)}
-async function api(path,body){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const data=await response.json();if(!response.ok){if(response.status===401)$('login').hidden=false;throw Error(data.error||'Request failed')}return data}
+async function api(path,body){const suppliedToken=token,headers={'Content-Type':'application/json'};if(suppliedToken)headers.Authorization='Bearer '+suppliedToken;const response=await fetch(path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});const data=await response.json();if(!response.ok){if(response.status===401)$('login').hidden=false;throw Error(data.error||'Request failed')}if(suppliedToken)token='';return data}
 function cell(row,value){const td=document.createElement('td');td.textContent=value??'—';row.append(td)}
 function table(id,rows){$(id).replaceChildren();for(const values of rows){const row=document.createElement('tr');for(const value of values)cell(row,value);$(id).append(row)}}
 const groups={
