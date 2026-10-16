@@ -1,5 +1,6 @@
 import math
 import unittest
+from unittest.mock import patch
 
 from feederboard.display import (
     AIRLINES, AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_OUTLINE,
@@ -25,6 +26,39 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(flight_number("VIR21K", "ABC123"), "21K")
         self.assertEqual(flight_number("ZZZ123", "ABC123"), "ZZZ123")
         self.assertEqual(flight_number("N123AB", "ABC123"), "N123AB")
+
+    def test_single_view_uses_large_verified_number_without_prefix_when_logo_is_shown(self):
+        cases = [('AAL100', 'AAL', None, '100'),
+                 ('JZA539', 'ACA', 'ACA8539', '8539'),
+                 ('RPA1234', 'DAL', 'DAL4567', '4567'),
+                 ('VIR21K', 'VIR', 'VIR21K', '21K'),
+                 ('JBU123', 'JBU', 'B6123', '123')]
+        for callsign, carrier, marketed, expected in cases:
+            with self.subTest(callsign=callsign):
+                self.assertIsNotNone(operator_logo(carrier))
+                aircraft = Aircraft('ABC123', utcnow(), callsign=callsign)
+                matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier=carrier, marketed_ident=marketed))
+                number = Matrix()
+                number.text(46, 4, expected, WHITE, scale=2)
+                self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
+                                 [row[46:100] for row in number.pixels[4:18]])
+
+    def test_single_view_retains_prefix_without_an_airline_logo(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='JZA539')
+        with patch('feederboard.display.operator_logo', return_value=None):
+            matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='ACA', marketed_ident='ACA8539'))
+        number = Matrix()
+        number.text(46, 4, 'AC8539', WHITE)
+        self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
+                         [row[46:100] for row in number.pixels[4:18]])
+
+    def test_known_parent_logo_shows_large_number_for_carrier_only_translation(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='RPA1234')
+        matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='DAL'))
+        number = Matrix()
+        number.text(46, 4, '1234', WHITE, scale=2)
+        self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
+                         [row[46:100] for row in number.pixels[4:18]])
 
     def test_single_flight_frame_keeps_cached_registration_as_identifier(self):
         aircraft = Aircraft("ABC123", utcnow())
@@ -154,7 +188,7 @@ class DisplayTests(unittest.TestCase):
         metadata = FlightMetadata("AAL", "DCA", "LGA", "B38M", "N12345")
         self.assertEqual(
             flight_list_values(aircraft, 8.6, metadata),
-            ("AAL100", "DCA-LGA", "9", "12.5"),
+            ("AA100", "DCA-LGA", "9", "12.5"),
         )
         aircraft.callsign = None
         self.assertEqual(flight_list_values(aircraft, 8.6, metadata)[0], "N12345")
@@ -163,11 +197,11 @@ class DisplayTests(unittest.TestCase):
             "ABC123",
         )
 
-    def test_translates_list_callsign_to_cached_marketing_icao(self):
+    def test_known_parent_brand_translates_list_identifier(self):
         aircraft = Aircraft("ABC123", utcnow(), callsign="RPA4583")
         metadata = FlightMetadata("AAL")
 
-        self.assertEqual(flight_list_values(aircraft, 9, metadata)[0], "AAL4583")
+        self.assertEqual(flight_list_values(aircraft, 9, metadata)[0], "AA4583")
         self.assertEqual(flight_list_color(aircraft, metadata), AIRLINES["AAL"].accent)
 
     def test_does_not_rewrite_tactical_military_callsign(self):
@@ -214,7 +248,7 @@ class DisplayTests(unittest.TestCase):
         dal_color = flight_list_color(aircraft, FlightMetadata("DAL"))
 
         self.assertEqual(aal_color, AIRLINES["AAL"].accent)
-        self.assertEqual(dal_color, AIRLINES["DAL"].accent)
+        self.assertEqual(dal_color, AIRLINES["DAL"].display_color)
         self.assertNotEqual(aal_color, dal_color)
 
     def test_centers_short_routes_between_ident_and_distance(self):

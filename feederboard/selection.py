@@ -1,10 +1,17 @@
 """User-selected aircraft filters shared by every scene."""
 from .tracker import distance_nm
+from .presentation import flight_aliases, normalize_flight
 
 
 class FilteredTracker:
-    def __init__(self, tracker, config):
+    def __init__(self, tracker, config, metadata=None):
         self.tracker, self.config = tracker, config
+        self._metadata = metadata
+        self._priorities = {normalize_flight(flight) for flight in config.priority_flights}
+
+    def aliases(self, aircraft):
+        metadata = self._metadata(aircraft) if self._metadata else None
+        return flight_aliases(aircraft, metadata)
 
     def eligible(self, aircraft):
         config = self.config
@@ -28,8 +35,7 @@ class FilteredTracker:
         return aircraft if aircraft and self.eligible(aircraft) else None
 
     def priority(self, aircraft):
-        return normalize_flight(aircraft.callsign or '') in {
-            normalize_flight(flight) for flight in self.config.priority_flights}
+        return bool(self.aliases(aircraft) & self._priorities) if self._priorities else False
 
     def closest(self, latitude, longitude, count):
         ranked = sorted(((aircraft, distance_nm(latitude, longitude, aircraft.latitude, aircraft.longitude))
@@ -38,23 +44,8 @@ class FilteredTracker:
         return ranked if count is None else ranked[:max(count, priority_count)]
 
     def pinned(self):
-        pin = self.config.pin.strip().upper()
+        pin = normalize_flight(self.config.pin)
         if pin:
             return next((aircraft for aircraft in self.all_aircraft()
-                         if aircraft.hex_id == pin or (aircraft.callsign or '').upper() == pin), None)
+                         if pin in self.aliases(aircraft)), None)
         return None
-
-
-# Common passenger/cargo IATA flight-number prefixes. Other operators can use
-# their exact SBS/ICAO callsign, including regional and alphanumeric flights.
-IATA_OPERATORS = dict(AA='AAL', DL='DAL', UA='UAL', WN='SWA', AS='ASA', B6='JBU',
-                      F9='FFT', NK='NKS', FX='FDX', UPS='UPS', BA='BAW', AF='AFR',
-                      LH='DLH', AC='ACA', KL='KLM')
-
-
-def normalize_flight(value):
-    value = value.strip().upper().replace(' ', '')
-    prefix = value[:2]
-    if prefix in IATA_OPERATORS and value[2:3].isdigit():
-        value = IATA_OPERATORS[prefix] + value[2:]
-    return value

@@ -1,0 +1,51 @@
+"""Offline airport labels shared by provider adapters and display formatting."""
+from functools import lru_cache
+import json
+from pathlib import Path
+
+
+@lru_cache(maxsize=1)
+def reference_airports():
+    path = Path(__file__).with_name('assets') / 'airport_codes.json'
+    return json.loads(path.read_text(encoding='utf-8'))['airports']
+
+
+def airport_override(code, overrides=None):
+    """Apply local labels to raw ICAO or already-cached IATA endpoints."""
+    if overrides:
+        if code in overrides:
+            return overrides[code]
+        for icao, label in overrides.items():
+            entry = reference_airports().get(icao)
+            if entry and entry[0] == code:
+                return label
+    return code
+
+
+def airport_label(code, overrides=None):
+    code = str(code or '').strip().upper()
+    if not code:
+        return None
+    if overrides:
+        # A rendered override is a literal label, not another conversion input.
+        if code in overrides.values():
+            return code
+        overridden = airport_override(code, overrides)
+        if overridden != code:
+            return overridden
+    entry = reference_airports().get(code)
+    return (entry[0] or code) if entry else code
+
+
+@lru_cache(maxsize=1)
+def _airport_names():
+    names = {}
+    for code, (iata, name) in reference_airports().items():
+        names[code] = name
+        if iata:
+            names.setdefault(iata, name)
+    return names
+
+
+def airport_name(code):
+    return _airport_names().get(str(code or '').strip().upper())
