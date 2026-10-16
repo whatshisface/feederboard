@@ -9,6 +9,9 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from .cache import CacheDatabase
 from .models import FlightMetadata
+from .airports import airport_label, airport_override, reference_airports
+from .presentation import airline_ident, normalize_flight
+from .identity import MARKETING_CARRIERS
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +23,7 @@ class ApiTransport:
         self.hourly_limit = hourly_limit
         self.daily_limit = daily_limit
         self.last_error = None
+        self.requests_made = 0
 
     def get(self, request, provider, endpoint):
         import time
@@ -45,6 +49,7 @@ class ApiTransport:
         success = False
         result_count = 0
         try:
+            self.requests_made += 1
             with urlopen(request, timeout=2.5) as response:
                 payload = json.load(response)
             if not isinstance(payload, dict):
@@ -73,8 +78,7 @@ def _records(payload, key):
 
 # These operators fly marketed services for other airlines. Their AeroAPI
 # codeshares can therefore supply the passenger-facing carrier identity.
-REGIONAL_ICAOS = frozenset({"RPA", "ENY", "PDT", "JIA", "ASH", "SKW", "EDV"})
-PREFERRED_REGIONAL_PARTNERS = ("AAL", "DAL", "UAL")
+REGIONAL_ICAOS = frozenset((*MARKETING_CARRIERS, 'RPA', 'SKW'))
 
 
 def _icao_prefix(value: object) -> str | None:
@@ -94,6 +98,45 @@ def _airport_code(flight: dict[str, Any], name: str) -> str | None:
     return None
 
 
+def _commercial_ident(value):
+    ident = airline_ident(value)
+    return normalize_flight(ident) if ident else None
+
+
+def _marketing_identity(flight, fallback, operating):
+    """Choose a complete identifier only when the response supports it."""
+    primary = _commercial_ident(flight.get('ident_icao') or flight.get('ident_iata'))
+    codeshares = []
+    for name in ('codeshares', 'codeshares_iata'):
+        values = flight.get(name)
+        for value in values if isinstance(values, list) else []:
+            ident = _commercial_ident(value.get('ident_icao') or value.get('ident_iata')
+                                      if isinstance(value, dict) else value)
+            if ident and ident not in codeshares:
+                codeshares.append(ident)
+    aliases = tuple(codeshares)
+    if primary and (operating not in REGIONAL_ICAOS or primary[:3] != operating):
+        return _icao_prefix(primary) or fallback, primary, 'provider_ident', aliases
+    if operating not in REGIONAL_ICAOS:
+        return fallback, None, 'operating_ident', aliases
+    candidates = [ident for ident in codeshares if _icao_prefix(ident) and ident[:3] != operating]
+    if fallback != operating:
+        preferred = [ident for ident in candidates if ident[:3] == fallback]
+        if preferred:
+            candidates = preferred
+    if len(candidates) == 1:
+        ident = candidates[0]
+        return ident[:3], ident, 'codeshare', aliases
+    if candidates:
+        carriers = {ident[:3] for ident in candidates}
+        if len(carriers) == 1:
+            return next(iter(carriers)), None, 'ambiguous_number', aliases
+        return operating or fallback, None, 'ambiguous_codeshares', aliases
+    if fallback != operating:
+        return fallback, None, 'parent_rule', aliases
+    return fallback, primary, 'operating_ident', aliases
+
+
 def metadata_from_response(
     payload: dict[str, Any], fallback: str, operating_icao: str | None = None,
 ) -> FlightMetadata:
@@ -102,24 +145,7 @@ def metadata_from_response(
         primary = _icao_prefix(flight.get("ident_icao"))
         actual = _icao_prefix(flight.get("actual_ident_icao"))
         operating = _icao_prefix(operating_icao) or actual or primary
-        carrier = primary or fallback
-
-        if operating in REGIONAL_ICAOS:
-            candidates = []
-            if primary and primary != operating:
-                candidates.append(primary)
-            codeshares = flight.get("codeshares")
-            for codeshare in codeshares if isinstance(codeshares, list) else []:
-                candidate = _icao_prefix(
-                    codeshare.get("ident_icao") if isinstance(codeshare, dict) else codeshare
-                )
-                if candidate and candidate != operating:
-                    candidates.append(candidate)
-            preferred = next(
-                (partner for partner in PREFERRED_REGIONAL_PARTNERS if partner in candidates),
-                None,
-            )
-            carrier = preferred or (candidates[0] if candidates else fallback)
+        carrier, ident, basis, codeshares = _marketing_identity(flight, fallback, operating)
         return FlightMetadata(
             carrier or fallback,
             _airport_code(flight, "origin"),
@@ -129,6 +155,7 @@ def metadata_from_response(
             str(flight["fa_flight_id"]) if flight.get("fa_flight_id") else None,
             str(flight["hex"]).upper() if flight.get("hex") else None,
             "flightaware" if flight.get("fa_flight_id") else None,
+            marketed_ident=ident, identity_basis=basis, codeshares=codeshares,
         )
     return FlightMetadata(fallback)
 
@@ -138,8 +165,9 @@ def metadata_from_flightradar_response(
 ) -> FlightMetadata:
     """Extract display metadata from a Flight Summary Light response."""
     for flight in _records(payload, "data"):
+        ident = _commercial_ident(flight.get('flight'))
         return FlightMetadata(
-            _icao_prefix(flight.get("painted_as"))
+            _icao_prefix(ident) or _icao_prefix(flight.get("painted_as"))
             or _icao_prefix(flight.get("operating_as") or flight.get("operated_as"))
             or fallback,
             str(flight.get("orig_icao") or flight.get("origin_icao")).upper() if flight.get("orig_icao") or flight.get("origin_icao") else None,
@@ -151,6 +179,8 @@ def metadata_from_flightradar_response(
             str(flight["fr24_id"]) if flight.get("fr24_id") else None,
             str(flight["hex"]).upper() if flight.get("hex") else None,
             "flightradar24" if flight.get("fr24_id") else None,
+            marketed_ident=ident,
+            identity_basis='commercial_number' if ident else 'provider_carrier',
         )
     return FlightMetadata(fallback)
 
@@ -159,30 +189,39 @@ class AirportCodeResolver:
     """Permanently cache FlightRadar24 Airports Light metadata."""
 
     def __init__(
-        self, api_key: str | None, database: CacheDatabase, transport=None,
+        self, api_key: str | None, database: CacheDatabase, transport=None, overrides=None,
     ) -> None:
         self._api_key = api_key
         self._database = database
         self.transport = transport or ApiTransport(database)
+        self._overrides = overrides or {}
 
     def cached(self, code: str | None) -> str | None:
         """Translate from the permanent cache without making an API request."""
         code = str(code or "").strip().upper()
         if not code:
             return None
+        overridden = airport_override(code, self._overrides)
+        if overridden != code:
+            return overridden
         if len(code) == 3:
             return code
-        return self._database.get_airport(code) or code
+        return self._database.get_airport(code) or airport_label(code)
 
     def resolve(self, code: str | None) -> str | None:
         code = str(code or "").strip().upper()
         if not code:
             return None
+        overridden = airport_override(code, self._overrides)
+        if overridden != code:
+            return overridden
         if len(code) == 3:
             return code
         cached_code = self._database.get_airport(code)
         if cached_code:
             return cached_code
+        if code in reference_airports():
+            return airport_label(code)
         if not self._api_key:
             return code
 

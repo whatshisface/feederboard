@@ -210,3 +210,18 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request('/api/config', {'config': {'brightness': 50}, 'revision': 0})[0], 200)
         self.assertEqual(self.control.config.brightness, 50)
         self.assertEqual(self.request('/api/config', {'config': {'brightness': 60}, 'revision': 0})[0], 400)
+
+    def test_override_objects_roundtrip_through_web_and_saved_config(self):
+        settings = {'airport_overrides': {'KDCA': 'DCA'},
+                    'airline_color_overrides': {'DAL': [230, 55, 80]}, 'map_api_lookups': True}
+        self.assertEqual(self.request('/api/config', {'config': settings, 'revision': 0})[0], 200)
+        code, body = self.request('/api/state')
+        self.assertEqual(code, 200)
+        current = json.loads(body)['config']
+        saved = json.loads(Path(self.control.config.config).read_text())
+        for name, value in settings.items():
+            self.assertEqual(current[name], value)
+            self.assertEqual(saved[name], value)
+        invalid = {'airline_color_overrides': {'DAL': [256, 0, 0]}}
+        self.assertEqual(self.request('/api/config', {'config': invalid, 'revision': 1})[0], 400)
+        self.assertEqual(self.control.config.airline_color_overrides, {'DAL': (230, 55, 80)})

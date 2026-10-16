@@ -1,6 +1,6 @@
 """Scene timing and stable list paging, independent of I/O and rendering."""
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from .models import Aircraft, FlightMetadata
 from .tracker import AircraftTracker, distance_nm
 
@@ -124,50 +124,83 @@ class OverviewZoomRotation:
 
 @dataclass(frozen=True)
 class FlightListSnapshot:
-    """A fixed nearest-flight ranking that advances in five-row pages."""
+    """Stable flight ordering, reconciled before advancing through full pages."""
 
     flights: tuple[tuple[Aircraft, float, FlightMetadata], ...]
     started_at: float
     page_seconds: float
     page_size: int = 5
 
-    def page_index(self, now: float) -> int:
-        last_page = max(0, (len(self.flights) - 1) // self.page_size)
+    def page_count(self, flight_count: int | None = None) -> int:
+        count = len(self.flights) if flight_count is None else flight_count
+        return max(1, (count + self.page_size - 1) // self.page_size)
+
+    def refresh(
+        self, tracker: AircraftTracker, latitude: float, longitude: float, limit: int,
+    ) -> FlightListSnapshot:
+        """Remove ineligible flights and backfill without reordering survivors.
+
+        Preserve the phase deadline when the number of pages changes. Reading
+        the tracker here never initiates enrichment or other network requests.
+        """
+        nearby = tracker.closest(latitude, longitude, None)
+        available = {aircraft.hex_id for aircraft, _ in nearby}
+        retained = [row for row in self.flights if row[0].hex_id in available][:limit]
+        included = {row[0].hex_id for row in retained}
+        for aircraft, distance in nearby:
+            if len(retained) >= limit:
+                break
+            if aircraft.hex_id not in included:
+                callsign = (aircraft.callsign or '').strip().upper()
+                retained.append((aircraft, distance, FlightMetadata(callsign[:3])))
+                included.add(aircraft.hex_id)
+        if [row[0].hex_id for row in retained] == [row[0].hex_id for row in self.flights]:
+            return self
+        duration = self.page_seconds * self.page_count()
+        return replace(self, flights=tuple(retained),
+                       page_seconds=duration / self.page_count(len(retained)))
+
+    def page_index(self, now: float, *, flight_count: int | None = None) -> int:
+        last_page = self.page_count(flight_count) - 1
         elapsed = max(0.0, now - self.started_at)
         return min(int(elapsed // self.page_seconds), last_page)
 
+    def _page_start(self, page_index: int, flight_count: int) -> int:
+        # Overlap the final page instead of leaving trailing empty rows.
+        return min(page_index * self.page_size, max(0, flight_count - self.page_size))
+
     def page(self, now: float) -> list[tuple[Aircraft, float, FlightMetadata]]:
-        start = self.page_index(now) * self.page_size
+        start = self._page_start(self.page_index(now), len(self.flights))
         return list(self.flights[start:start + self.page_size])
 
     def live_page(
         self, now: float, tracker: AircraftTracker,
         latitude: float, longitude: float,
-        metadata_updates: dict[str, FlightMetadata],
+        metadata_updates: dict[str | tuple[str, str], FlightMetadata],
     ) -> list[tuple[Aircraft, float, FlightMetadata]]:
         """Refresh row values while retaining the snapshot's original order."""
-        start = self.page_index(now) * self.page_size
         rows = []
-        for index in range(start, min(start + self.page_size, len(self.flights))):
-            saved_aircraft, saved_distance, saved_metadata = self.flights[index]
+        for saved_aircraft, _, saved_metadata in self.flights:
             aircraft = tracker.aircraft(saved_aircraft.hex_id)
             if aircraft is None or aircraft.latitude is None or aircraft.longitude is None:
                 continue
-            distance = saved_distance
-            if aircraft.latitude is not None and aircraft.longitude is not None:
-                distance = distance_nm(
-                    latitude, longitude, aircraft.latitude, aircraft.longitude,
-                )
+            distance = distance_nm(latitude, longitude, aircraft.latitude, aircraft.longitude)
             callsign = (aircraft.callsign or "").strip().upper()
-            rows.append((
-                aircraft, distance, metadata_updates.get((callsign, aircraft.hex_id), metadata_updates.get(callsign, saved_metadata if callsign == (saved_aircraft.callsign or "").upper() else FlightMetadata(callsign[:3]))),
-            ))
-        return rows
+            fallback = (saved_metadata if callsign == (saved_aircraft.callsign or '').strip().upper()
+                        else FlightMetadata(callsign[:3]))
+            metadata = metadata_updates.get((callsign, aircraft.hex_id),
+                                            metadata_updates.get(callsign, fallback))
+            rows.append((aircraft, distance, metadata))
+        # Compact before slicing, including callers that have not yet refreshed.
+        start = self._page_start(self.page_index(now, flight_count=len(rows)), len(rows))
+        return rows[start:start + self.page_size]
 
     def prefetch_indices(self, now: float) -> range:
         """Return rows on the current page and the immediately following page."""
-        start = self.page_index(now) * self.page_size
-        return range(start, min(start + self.page_size * 2, len(self.flights)))
+        page = self.page_index(now)
+        start = self._page_start(page, len(self.flights))
+        next_start = self._page_start(page + 1, len(self.flights))
+        return range(start, min(next_start + self.page_size, len(self.flights)))
 
     def next_page_at(self, now: float) -> float | None:
         page_index = self.page_index(now)

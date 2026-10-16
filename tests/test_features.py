@@ -167,6 +167,9 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
             self.assertFalse(status['running'])
             self.assertFalse(status['metadata']['alive'])
             self.assertEqual(status['metadata']['failures'], 0)
+            self.assertEqual(status['display']['backend'], 'CaptureDisplay')
+            self.assertGreater(status['display']['renders'], 0)
+            self.assertGreater(status['display']['lit_pixels'], 0)
 
     def test_runtime_supports_all_fixed_scenes(self):
         with TemporaryDirectory() as directory:

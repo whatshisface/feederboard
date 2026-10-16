@@ -89,6 +89,7 @@ def receive_forever(tracker, host, port, stop, reconnect=None, health=None):
     while not stop.is_set():
         reconnect.clear()
         try:
+            log.debug('Connecting receiver to %s:%s', host, port)
             with socket.create_connection((host, port), timeout=5) as connection:
                 connection.settimeout(1)
                 health.set(connected=True, error=None)
@@ -107,6 +108,11 @@ def receive_forever(tracker, host, port, stop, reconnect=None, health=None):
                         ingest(line, tracker, health)
                     for _ in range(buffer.dropped - dropped):
                         health.count('malformed')
+                        log.warning('Receiver discarded an oversized SBS record (limit=%s bytes)', buffer.limit)
+                if reconnect.is_set():
+                    log.info('Receiver reconnect requested after the visible aircraft list became empty')
+                elif not stop.is_set():
+                    log.info('Receiver connection closed by peer')
         except OSError as error:
             health.set(error=type(error).__name__)
             log.warning('Receiver unavailable: %s', type(error).__name__)
@@ -114,6 +120,7 @@ def receive_forever(tracker, host, port, stop, reconnect=None, health=None):
             health.set(connected=False)
         if not stop.is_set():
             health.count('reconnects')
+            log.debug('Receiver reconnecting in 3 seconds (attempt=%s)', health.snapshot()['reconnects'])
             stop.wait(3)
 
 
@@ -142,6 +149,7 @@ def replay_records(path, interval):
 
 def replay_forever(tracker, path, stop, health, *, interval=0.2, speed=1, loop=False):
     health.set(mode='replay', connected=True)
+    log.info('Starting replay from %s (speed=%sx, loop=%s)', path, speed, loop)
     try:
         while not stop.is_set():
             started = time.monotonic()
@@ -159,3 +167,4 @@ def replay_forever(tracker, path, stop, health, *, interval=0.2, speed=1, loop=F
         log.error('Replay failed: %s', error)
     finally:
         health.set(connected=False, finished=True)
+        log.info('Replay finished (records=%s, error=%s)', count if 'count' in locals() else 0, health.snapshot()['error'])

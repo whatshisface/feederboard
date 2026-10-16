@@ -82,8 +82,8 @@ class MarketingTests(unittest.TestCase):
             metadata = resolver.resolve("AAL100", "AAL")
         resolver.close()
 
-        self.assertEqual(metadata.origin, "KDCA")
-        self.assertEqual(metadata.destination, "KLGA")
+        self.assertEqual(metadata.origin, "DCA")
+        self.assertEqual(metadata.destination, "LGA")
         self.assertEqual(open_url.call_count, 1)
         self.assertIn("aeroapi.flightaware.com", open_url.call_args.args[0].full_url)
 
@@ -95,7 +95,7 @@ class MarketingTests(unittest.TestCase):
         }]}
         self.assertEqual(
             metadata_from_flightradar_response(payload, "RPA"),
-            FlightMetadata("AAL", "KDCA", "KLGA", "E75L", "N12345"),
+            FlightMetadata("AAL", "KDCA", "KLGA", "E75L", "N12345", identity_basis='provider_carrier'),
         )
 
     def test_uses_flightradar_flight_summary_light_as_primary(self):
@@ -117,8 +117,8 @@ class MarketingTests(unittest.TestCase):
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
-        self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L"))
-        self.assertEqual(open_url.call_count, 3)
+        self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L", identity_basis='provider_carrier'))
+        self.assertEqual(open_url.call_count, 1)
         request = open_url.call_args_list[0].args[0]
         parsed = urlparse(request.full_url)
         self.assertEqual(parsed.path, "/api/flight-summary/light")
@@ -127,8 +127,6 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer fr24-token")
         self.assertEqual(request.get_header("Accept-version"), "v1")
         self.assertEqual(request.get_header("User-agent"), "FR24 API Python SDK/1.0.0")
-        self.assertTrue(open_url.call_args_list[1].args[0].full_url.endswith("/api/static/airports/KDCA/light"))
-        self.assertTrue(open_url.call_args_list[2].args[0].full_url.endswith("/api/static/airports/KLGA/light"))
 
     def test_airport_light_result_is_cached_permanently(self):
         payload = {"icao": "KDCA", "iata": "DCA", "name": "Reagan National"}
@@ -141,7 +139,7 @@ class MarketingTests(unittest.TestCase):
                 "feederboard.providers.urlopen",
                 return_value=StringIO(json.dumps(payload)),
             ) as open_url:
-                self.assertEqual(resolver.resolve("KDCA"), "DCA")
+                self.assertEqual(resolver.refresh("KDCA"), "DCA")
                 self.assertEqual(resolver.resolve("KDCA"), "DCA")
             self.assertEqual(open_url.call_count, 1)
             self.assertEqual(
@@ -174,7 +172,7 @@ class MarketingTests(unittest.TestCase):
             resolver.close()
 
         self.assertEqual(metadata.origin, "LNP")
-        self.assertEqual(metadata.destination, "KIAD")
+        self.assertEqual(metadata.destination, "IAD")
 
     def test_enrichment_repairs_icao_routes_in_cached_flight_metadata(self):
         airport_payload = {
@@ -205,7 +203,7 @@ class MarketingTests(unittest.TestCase):
 
         self.assertEqual(metadata.origin, "LNP")
         self.assertEqual(saved.origin, "LNP")
-        self.assertEqual(open_url.call_count, 1)
+        self.assertEqual(open_url.call_count, 0)
 
     def test_falls_back_to_flightaware_when_flightradar_has_no_match(self):
         flightaware_payload = {"flights": [{
@@ -222,7 +220,8 @@ class MarketingTests(unittest.TestCase):
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
-        self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L"))
+        self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L",
+                                                  marketed_ident='AAL4583', identity_basis='provider_ident'))
         self.assertEqual(open_url.call_count, 2)
         self.assertIn("fr24api.flightradar24.com", open_url.call_args_list[0].args[0].full_url)
         self.assertIn("aeroapi.flightaware.com", open_url.call_args_list[1].args[0].full_url)
@@ -420,4 +419,5 @@ class MarketingTests(unittest.TestCase):
             "ident_icao": "UAL1234", "origin_iata": "IAD", "destination_icao": "KORD",
             "aircraft_type": "B38M",
         }]}
-        self.assertEqual(metadata_from_response(payload, "SKW"), FlightMetadata("UAL", "IAD", "KORD", "B38M"))
+        self.assertEqual(metadata_from_response(payload, "SKW"), FlightMetadata("UAL", "IAD", "KORD", "B38M",
+                                                                              marketed_ident='UAL1234', identity_basis='provider_ident'))

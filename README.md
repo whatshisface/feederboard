@@ -104,7 +104,8 @@ one retry requests up to 10 records (capped by the remaining result budget), kee
 the same callsign, registration, and time window. HTTP failures and budget denials
 do not trigger expansion; with no observed hex there is no expansion.
 
-The carrier, route, aircraft type, and provider flight ID
+The carrier, complete commercial flight number (when supplied), codeshare aliases,
+identity-selection source, route, aircraft type, and provider flight ID
 are cached **by callsign** for 30 days by default
 (`flight_cache_seconds: 2592000`) in the `flight_metadata` table of
 `feederboard-cache.sqlite3` (change the path with `cache_database_file`). See the
@@ -118,7 +119,7 @@ verifiable hex can supply a route and carrier, but cannot teach aircraft identit
 This aircraft cache never initiates API calls. Registration and aircraft ICAO/Mode S
 hex are stored only with aircraft metadata, never in the flight table. A fresh
 flight-cache hit is reused when another aircraft operates the same flight number,
-without another flight API lookup. A known type for the current aircraft takes
+without another flight API lookup when both route endpoints are known. A known type for the current aircraft takes
 precedence; otherwise the flight's cached type is displayed. That fallback may be
 stale and is never copied into the permanent aircraft cache.
 
@@ -131,11 +132,52 @@ latest expiry, registration/aircraft ICAO columns are removed, and verified
 identity details are retained in the aircraft table. Airport caches and API
 usage counters are preserved.
 
+An unexpired entry missing its origin or destination is eligible for a background
+route refresh when ordinary enrichment prepares that flight for display. Existing
+partial entries can refresh immediately; retries are limited to once per hour
+per callsign, with the cooldown stored in SQLite so restarts do not repeat calls.
+A newly fetched partial result also starts this cooldown. Refreshes fill only
+missing endpoints; they preserve known route endpoints, carrier/commercial
+identity, aircraft type, provider ID, and the original 30-day expiry. Conflicting
+routes are not combined, and failed or still-incomplete lookups retain the cache.
+Complete routes do not refresh merely because aircraft type or a commercial
+number is missing. Provider enable flags, existing budgets, and the normal
+FlightAware fallback on a missing FR24 result still apply; a partial FR24 result
+does not itself trigger another paid FlightAware call. Cache-only list/map views
+remain cache-only unless their enrichment options are enabled.
+
+The added commercial-identity fields do not invalidate existing cache entries or
+trigger replacement lookups. Older entries retain their operating callsign until
+their next normal enrichment. Aircraft type may remain stale within the 30-day
+flight-cache period; this is intentional. No monthly limit is imposed; existing
+hourly/daily settings and provider usage monitoring are unchanged.
+
+To repair legacy Jazz (`JZA`) cache entries missing their complete commercial
+number, preview with `python3 -m feederboard.backfill --config feederboard.json`.
+Add `--apply` to make the one-time paid FR24 lookups. Each unexpired, unattempted
+entry gets at most one latest-summary request (`limit=1`, previous 24 hours).
+Only airline/flight-identity fields change; route, aircraft data, provider leg ID,
+and original expiry remain intact. No FlightAware fallback or airport requests
+are made. Misses/errors are remembered per cache entry, so rerunning does not
+repeat paid attempts. Budget/credit denials consume no flight lookup and remain
+eligible for a later manual run. Errors or denials stop the batch. Entries with
+no matching recent summary keep their operating callsign until ordinary expiry
+or a future explicitly requested repair. The display never runs this backfill
+automatically; existing hourly/daily budgets and credit verification still apply.
+The command reports flight requests separately from any usage-verification calls.
+Flight requests are paced ten seconds apart by default (`--interval-seconds`,
+1–60 seconds). An HTTP 429 stops the batch; after at least 60 seconds, explicitly
+rerun with `--retry-rate-limited --apply` to include that rejected entry. Other
+errors and misses are not retried. This pacing affects only the manual backfill,
+not normal display enrichment or monthly allowances.
+
 Flight Summary Light supplies four-letter ICAO airport codes. The app converts
-each new airport through Flightradar24's Airports Light endpoint and saves its
-IATA code and name permanently in the database's `airport_metadata` table.
-Cached airports never expire, so each ICAO code requires at most one successful
-Airports Light request. Existing `airport_codes` tables are migrated
+them using permanent cached mappings or a bundled public-domain OurAirports
+reference covering 8,062 airports. Familiar codes such as `DCA`, `JFK`, and `LHR`
+and airport names therefore need no paid lookup. Airports outside the reference
+still use Flightradar24's Airports Light endpoint and save the returned code and
+name permanently in `airport_metadata`. Cached airports never expire. Airports
+without an IATA code retain their full ICAO code. Existing `airport_codes` tables are migrated
 automatically. When the SQLite database is first created, valid
 entries in the former `marketed_carriers.json` and `airport_codes.json` caches
 are imported automatically. See the
@@ -151,8 +193,25 @@ FlightAware AeroAPI remains available as a fallback through
 `flightaware_api_key`, `FLIGHTAWARE_API_KEY`, or `--flightaware-api-key`. It is
 only called when the FlightRadar24 lookup fails or returns no matching summary.
 Without either key or a successful lookup, the app uses its local unambiguous
-parent-carrier mapping and leaves multi-partner operators unchanged. Map view
-never initiates API calls; it only reuses metadata already in the cache.
+parent-carrier mapping and leaves multi-partner operators unchanged unless a
+flight-specific translation is cached. Known marketed carriers are used across
+single-flight, list, map, and web flight views even when a cached entry lacks a
+complete marketed number. Verified complete numbers take precedence:
+`RPA1234` with a verified `DAL4567` codeshare uses `4567` (`DL4567` in the list).
+With only a cached `DAL` translation, it uses the existing `1234` number under
+the Delta brand (`DL1234` in the list), never the `RPA` prefix. This carrier-only
+fallback is identified in web diagnostics and is not saved as a verified
+marketed flight number. Matching priorities and pins uses the displayed identity
+as well as the original callsign and cached codeshares. Multiple plausible
+marketed carriers retain the operating identity; a known single-parent rule can
+select a matching codeshare. If multiple numbers remain for that parent, only
+the carrier is selected. Map and list enrichment remain opt-in.
+
+Jazz is included in the regional codeshare rules, with Air Canada as its default
+scheduled-service brand. A verified `AC` flight number takes precedence over
+`JZA` operating numbers; verified `QK` charter numbers retain Jazz's identity.
+See [Jazz's operations](https://flyjazz.com/en/operations/) for its Air Canada
+Express partnership.
 
 ## Rotating display scenes
 
@@ -160,20 +219,36 @@ By default, the display rotates through single flights for 60 seconds, then show
 a 20-second north-up map of all currently tracked aircraft. Dots are colored by advertised carrier, and
 simplified Natural Earth coastline and US state outlines are drawn beneath
 them. The map is followed by a 20-second table of the five closest current
-flights. Its `IDENT`, `ROUTE`, `NM`, and `KFT` columns show the callsign (then
-registration or Mode S hex code when a callsign is unavailable), known IATA
+flights. Its `IDENT`, `ROUTE`, `NM`, and `KFT` columns show the flight number with
+the known marketed carrier's IATA prefix (or ICAO when no IATA alias is known).
+The operating prefix is retained only when no translation is known; registration
+or Mode S hex is used when a callsign is unavailable. Other columns show the known IATA
 route, distance from the configured center in nautical miles, and altitude in
 thousands of feet. Each row uses the top-line accent color from that airline's
-single-flight display. Airline callsign prefixes are changed to the cached
-marketing ICAO code when available, with local unambiguous regional mappings as
-a fallback. The table only reads cached metadata; it never starts a paid API
-lookup by default. Set `list_api_lookups` to `true` to resolve uncached flight
-metadata for the current and following list pages. All API enrichment runs on a
+single-flight display. All views share one carrier selection rule, including
+map colors and single-flight logos. Single-flight and list views select the same
+number, but format it differently: single-flight view omits the airline prefix
+when its displayed logo identifies that carrier and uses large 2× text for up
+to four characters, including suffixes. Longer identifiers use normal text to
+fit beside the bearing arrow. Without a matching airline logo, the prefix stays
+visible; manufacturer/service logos do not conceal the flight's identity. A
+known marketed-carrier logo also hides the translated prefix for carrier-only
+cache entries. The list keeps its marketed airline prefixes because it has no
+per-row logos. These display translations do not refetch or rewrite the cache.
+Partial routes retain their known endpoint (`DCA-???`); unmapped routes retain
+four-letter ICAO codes, using compact text where necessary to fit the columns.
+The table only reads cached metadata; it never starts a paid API
+lookup by default. Set `list_api_lookups` to `true` to resolve uncached or incomplete-route flight
+metadata for the current and following list pages. Set `map_api_lookups` to
+`true` to enrich up to `closest_count` eligible aircraft within the current map
+viewport through the same bounded queue. Both flags default to `false`; cached
+metadata is always reused. All API enrichment runs on a
 background worker: single-flight and list views render cached data immediately,
 then redraw as results arrive. During each single-flight dwell it queues the next
 rotation candidate; during each list page it queues the following five rows.
 Each uncached aircraft/callsign prepared for display may require a paid lookup.
-Lookups refresh after expiration and retry temporary failures with exponential
+Complete entries refresh after expiration; incomplete routes use the hourly
+refresh policy described above. Uncached lookups retry temporary failures with exponential
 backoff, starting at `metadata_retry_seconds` (30 seconds) and capped at 300
 seconds. Active requests are deduplicated; request and retry queues are bounded.
 FR24 identity matching considers up to ten returned summaries, so a request may
@@ -207,10 +282,15 @@ the new names. Legacy `list_page_seconds` converts to a page count by dividing
 the list duration by that interval and rounding up (at least one page).
 
 At the start of list mode, all positioned aircraft are sorted by
-distance and that order is frozen for the display interval. Callsign, altitude,
-distance, and metadata continue to refresh in place as ADS-B and background
-enrichment updates arrive. Each five-row page receives
-an equal share of `list_duration_seconds`, showing at most `list_page_count` pages.
+distance, with priority flights first. Surviving flights retain that order for
+the display interval. Stale or filtered flights are removed before paging, and
+the nearest eligible replacements fill vacancies up to the configured cap.
+Callsign, altitude, distance, and metadata continue to refresh as ADS-B and
+background enrichment updates arrive. The last page overlaps preceding rows
+when needed so every page has five distinct flights whenever at least five are
+eligible; fewer than five flights occupy a single shorter page. Page timing
+adjusts to the live page count without extending the list phase, showing at
+most `list_page_count` pages. Reconciliation only reads local tracking/cache data.
 
 Major U.S. commercial airports appear as single full-intensity white pixels when
 the effective map radius is greater than 60 miles. At 60 miles or less, those
@@ -226,17 +306,36 @@ without changing its hue until its brightest RGB channel reaches full intensity.
 | ICAO | Airline | Map RGB | Appearance |
 | --- | --- | --- | --- |
 | `AAL` | American Airlines | `(255, 47, 61)` | Red |
-| `DAL` | Delta Air Lines | `(146, 164, 255)` | Pale blue |
+| `DAL` | Delta Air Lines | `(155, 110, 255)` | Blue-violet |
 | `UAL` | United Airlines | `(0, 196, 255)` | Cyan-blue |
 | `SWA` | Southwest Airlines | `(255, 195, 0)` | Gold |
 | `ASA` | Alaska Airlines | `(0, 255, 231)` | Turquoise |
 | `JBU` | JetBlue | `(99, 185, 255)` | Light blue |
 | `FFT` | Frontier Airlines | `(165, 255, 96)` | Light green |
-| `NKS` | Spirit Airlines | `(255, 255, 255)` | White |
+| `NKS` | Spirit Airlines | `(255, 216, 0)` | Yellow |
 | `FDX` | FedEx | `(255, 95, 30)` | Orange |
 | `UPS` | UPS | `(255, 197, 65)` | Amber |
 | `GTI` | Atlas Air | `(255, 195, 38)` | Gold |
 | `CKS` | Kalitta Air | `(255, 255, 255)` | White |
+
+Display colors are chosen separately from dark logo/background brand colors for
+LED readability. British Airways, Air France, Lufthansa, Air Canada, KLM, and
+Virgin Atlantic also have explicit airline identities and distinct display
+colors. Override row, stripe, arrow, and map-dot colors locally without modifying
+brand logos; map dots still scale their brightest channel to full intensity.
+Airport overrides accept ICAO or IATA keys and literal three/four-character
+labels, apply to cached endpoints too, and never overwrite permanent cache data:
+
+```json
+{
+  "airport_overrides": {"KDCA": "DCA"},
+  "airline_color_overrides": {"DAL": [230, 55, 80]}
+}
+```
+
+The web form accepts JSON objects for both overrides. CLI equivalents are
+`--airport-overrides '{"KDCA":"DCA"}'` and
+`--airline-color-overrides '{"DAL":[230,55,80]}'`.
 
 ## Verify
 
@@ -341,7 +440,7 @@ missing `--config` file is an error.
 | `airborne_only` | `false` | Show only aircraft explicitly reporting airborne; excludes unknown ground state. |
 | `min_altitude_ft`, `max_altitude_ft` | `null` | Optional altitude bounds; unknown altitude is excluded when a bound is active. |
 | `max_distance_nm` | `null` | Optional distance limit shared by all scenes. |
-| `pin` | `""` | Callsign or Mode S hex to hold in flight view while it remains fresh and passes filters. Missing targets resume normal selection. |
+| `pin` | `""` | Operating callsign, cached commercial/codeshare number, or Mode S hex to hold in flight view while fresh and eligible. Missing targets resume normal selection. |
 | `scene` | `"auto"` | `auto`, `single`, `map`, or `list`. A zero-duration scene is disabled even in fixed mode. |
 | `map_details` | `true` | Trails at runway zoom levels, plus position-age fading at all zoom levels. |
 | `trail_points` | `64` | Maximum trail samples per aircraft, 0–64; 0 disables trails. |
@@ -386,12 +485,23 @@ receiver, making API calls, or creating a database:
 ```sh
 python3 -m feederboard --diagnose
 python3 -m feederboard --log-level INFO
+python3 -m feederboard --log-level DEBUG
 ```
 
 The report includes status age, feed connection/message counters, malformed
 records, visible/tracked counts, worker errors, cache hits, provider fallback
 attempts, and today's result/request/success/error/denial totals by provider and endpoint.
 The final status marks a normal shutdown as stopped. Logs go to stderr.
+
+`DEBUG` logging records the sanitized startup configuration, effective screen
+and gathering state, receiver connection attempts, every scene that is actually
+submitted to the display, and a 30-second health heartbeat. The runtime status
+file also includes a `display` section with the active backend, render count,
+lit-pixel count, and brightness. This makes an intentional blank screen
+(schedule/controls/brightness) distinguishable from a receiver, renderer, or
+panel-driver problem. If terminal mode is launched without a TTY (for example,
+under systemd), its ANSI frames are written to the journal rather than a visible
+terminal; use panel mode for the physical matrix.
 
 `api_hourly_limit` and `api_daily_limit` budget **returned results across both
 providers and airport conversion**, rather than HTTP calls. Defaults are `0`
@@ -503,6 +613,8 @@ Code responsibilities:
 - `tracker.py`, `selection.py`, `scenes.py`: freshness, filters, and scene scheduling.
 - `enrichment.py`: background requests, retries, and shutdown.
 - `marketing.py`, `providers.py`, `cache.py`: enrichment policy, provider adapters, and persistence/budgets.
+- `backfill.py`: explicit, one-time FR24 repair of legacy Jazz flight identities.
+- `presentation.py`, `airports.py`: passenger identities, shared route labels, and offline airport reference.
 - `canvas.py`, `identity.py`, `display.py`: pixel primitives, identities/assets, and scene/output rendering.
 - `preferences.py`, `diagnostics.py`: brightness schedules and operational reports.
 
@@ -536,6 +648,8 @@ The panel includes:
   Current tracked aircraft and scene rotation reset; session observation totals
   survive. Edits from a stale browser tab are rejected until settings are reloaded.
   Unwritable files and invalid values leave the active settings unchanged.
+- A cache-only nearby-flight table with passenger flight number, airline, route,
+  airport names, original operating callsign, and identity-selection explanation.
 - Session message counts, unique aircraft and flight callsigns, maximum observed
   altitude, recent sightings, current tracked/visible counts, feed health, and
   API result/request/success/error/budget-denial counts by provider and endpoint for the
@@ -574,10 +688,11 @@ follow the schedule independently.
 ### Priority flights
 
 Set `priority_flights` to a list such as `["AAL123", "UAL456", "DL789"]`.
-Use the exact SBS/ICAO operating callsign, particularly for regional airlines
-whose operating callsign differs from the ticketed flight number. Common IATA
-prefixes AA, DL, UA, WN, AS, B6, F9, NK, FX, BA, AF, LH, AC, and KL are also
-recognized. Matching ignores case and spaces; it does not make API calls.
+Use the SBS/ICAO operating callsign or a commercial/codeshare number already
+present in the cache. Unknown marketed numbers require ordinary enrichment
+before they can match; priority and pin matching never initiate API calls. Common IATA
+prefixes AA, DL, UA, WN, AS, B6, F9, NK, FX, BA, AF, LH, AC, KL, and VS are also
+recognized. Matching ignores case and spaces.
 
 Fresh, positioned priority flights sort ahead of ordinary aircraft in single
 flight rotation and list mode, with real distance still displayed. Single rotation includes all eligible

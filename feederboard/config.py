@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 import json
 import math
 import os
@@ -10,6 +10,36 @@ from pathlib import Path
 import re
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
+
+INTEGER_KEYS = {'port', 'web_port', 'closest_count', 'list_page_count',
+                'api_hourly_limit', 'api_daily_limit', 'trail_points',
+                'min_altitude_ft', 'max_altitude_ft'}
+
+
+def parse_overrides(value, *, colors=False):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError as error:
+            raise ValueError('overrides must be a JSON object') from error
+    if not isinstance(value, dict) or len(value) > 256:
+        raise ValueError('overrides must be an object with at most 256 entries')
+    result = {}
+    for code, label in value.items():
+        pattern = r'[A-Z]{3}' if colors else r'[A-Z0-9]{3,4}'
+        if not isinstance(code, str) or not re.fullmatch(pattern, code.strip().upper()):
+            raise ValueError('override keys must be airline ICAO or airport codes')
+        if colors:
+            if (not isinstance(label, (list, tuple)) or len(label) != 3
+                    or any(type(channel) is not int or not 0 <= channel <= 255 for channel in label)):
+                raise ValueError('airline color overrides must be RGB triples within 0..255')
+            label = tuple(label)
+        else:
+            if not isinstance(label, str) or not re.fullmatch(r'[A-Z0-9]{3,4}', label.strip().upper()):
+                raise ValueError('airport overrides must be three/four-character labels')
+            label = label.strip().upper()
+        result[code.strip().upper()] = label
+    return result
 
 
 def parse_map_zoom_levels(value: object) -> tuple[float, ...]:
@@ -68,6 +98,9 @@ class AppConfig:
     list_duration_seconds: float = 20
     list_page_count: int = 4
     list_api_lookups: bool = False
+    map_api_lookups: bool = False
+    airport_overrides: dict[str, str] = field(default_factory=dict)
+    airline_color_overrides: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     map_radius_miles: float = 200
     map_zoom_levels: tuple[float, ...] = (1.0, 2.0, 3.0)
     brightness: float = 100
@@ -95,8 +128,6 @@ class AppConfig:
     config: str = 'feederboard.json'
 
     def __post_init__(self) -> None:
-        integer_keys = {'port', 'web_port', 'closest_count', 'list_page_count', 'api_hourly_limit', 'api_daily_limit',
-                        'trail_points', 'min_altitude_ft', 'max_altitude_ft'}
         optional = {'min_altitude_ft', 'max_altitude_ft', 'max_distance_nm'}
         float_keys = {'latitude', 'longitude', 'max_distance_nm', 'brightness',
                       'night_brightness', 'replay_interval', 'replay_speed'}
@@ -106,9 +137,12 @@ class AppConfig:
                 continue
             if field.name == 'priority_flights':
                 object.__setattr__(self, field.name, parse_priority_flights(value))
+            elif field.name in {'airport_overrides', 'airline_color_overrides'}:
+                object.__setattr__(self, field.name, parse_overrides(
+                    value, colors=field.name == 'airline_color_overrides'))
             elif field.name == 'map_zoom_levels':
                 object.__setattr__(self, field.name, parse_map_zoom_levels(value))
-            elif field.name in integer_keys:
+            elif field.name in INTEGER_KEYS:
                 if type(value) is not int:
                     raise ValueError(f'{field.name} must be an integer')
             elif field.name in float_keys or field.name.endswith('_seconds') or field.name == 'map_radius_miles':
@@ -221,8 +255,6 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.jso
     defaults = asdict(AppConfig())
     defaults.update(flightradar_api_key=os.getenv('FR24_API_TOKEN', ''),
                     flightaware_api_key=os.getenv('FLIGHTAWARE_API_KEY', ''), config=config_path)
-    integer_keys = {'port', 'web_port', 'closest_count', 'list_page_count', 'api_hourly_limit', 'api_daily_limit',
-                    'trail_points', 'min_altitude_ft', 'max_altitude_ft'}
     for field in fields(AppConfig):
         name = field.name
         kwargs = {'default': defaults[name]}
@@ -232,7 +264,7 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.jso
             kwargs['type'] = parse_priority_flights
         elif name == 'map_zoom_levels':
             kwargs['type'] = parse_map_zoom_levels
-        elif name in integer_keys:
+        elif name in INTEGER_KEYS:
             kwargs['type'] = int
         elif name.endswith('_seconds') or name in {'latitude', 'longitude', 'map_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
             kwargs['type'] = float

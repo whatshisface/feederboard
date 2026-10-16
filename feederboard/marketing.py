@@ -7,6 +7,7 @@ import re
 
 from .cache import CACHE_VERSION, DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS, CacheDatabase
 from .models import FlightMetadata
+from .airports import airport_override
 from .credit_usage import CreditUsage
 from .providers import (
     AirportCodeResolver, ApiTransport, FlightProviders,
@@ -14,6 +15,7 @@ from .providers import (
 )
 
 DISK_CACHE_SECONDS = DEFAULT_FLIGHT_CACHE_SECONDS
+INCOMPLETE_ROUTE_RETRY_SECONDS = 60 * 60
 
 
 class MarketingCarrierResolver:
@@ -26,12 +28,14 @@ class MarketingCarrierResolver:
                  flightradar_enabled: bool = True, flightaware_enabled: bool = True,
                  flight_cache_seconds: float = DISK_CACHE_SECONDS,
                  api_hourly_limit: int = 0, api_daily_limit: int = 0, request_allowed=None,
-                 check_credit_usage: bool = False, credit_check_session: str = "") -> None:
+                 check_credit_usage: bool = False, credit_check_session: str = "",
+                 airport_overrides=None) -> None:
         self._database = CacheDatabase(cache_database_path, legacy_metadata_path, legacy_airport_path)
         fr24 = flightradar_api_key if flightradar_enabled else None
         fa = flightaware_api_key if flightaware_enabled else None
         self._credit_usage = CreditUsage(self._database, fr24, api_daily_limit, request_allowed, credit_check_session) if fr24 and check_credit_usage else None
         self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed, self._credit_usage)
+        self._airport_overrides = airport_overrides or {}
         self._airports = AirportCodeResolver(fr24, self._database, self._transport)
         self._providers = FlightProviders(fr24, fa, self._airports, self._transport)
         self._online = bool(fr24 or fa)
@@ -76,13 +80,47 @@ class MarketingCarrierResolver:
         return replace(metadata, aircraft_type=display_type, registration=registration)
 
     def _normalize_airports(self, metadata: FlightMetadata, allow_api: bool) -> FlightMetadata:
-        convert = self._airports.resolve if allow_api else self._airports.cached
+        def convert(code):
+            # An explicit local label needs no paid conversion. Persist only
+            # canonical endpoints; overrides belong to the presentation layer.
+            overridden = airport_override(code, self._airport_overrides) != code
+            return self._airports.resolve(code) if allow_api and not overridden else self._airports.cached(code)
         return replace(metadata, origin=convert(metadata.origin), destination=convert(metadata.destination))
 
     def cached_or_fallback(self, callsign: str | None, fallback: str, icao: str = '') -> FlightMetadata:
         callsign = (callsign or '').strip().upper()
         cached = self._database.get_flight(callsign)
         return self._normalize_airports(cached, False) if cached else FlightMetadata(fallback)
+
+    def _lookup(self, callsign, fallback, icao, registration):
+        aircraft = self._database.get_aircraft(icao) if icao else None
+        registration = (registration or '').strip().upper()
+        registration = registration or (callsign if re.fullmatch(r'N[0-9]{1,5}[A-Z]{0,2}', callsign) else None)
+        registration = registration or (aircraft[1] if aircraft else None)
+        result = self._providers.flightradar(callsign, fallback, icao, registration=registration)
+        if result is None and self._has_fallback:
+            self.fallbacks += 1
+            result = self._providers.flightaware(callsign, fallback)
+        if result and icao and result.hex_id and result.hex_id != icao:
+            return None
+        return result
+
+    def _refresh_route(self, callsign, fallback, icao, registration, cached):
+        if not self._online or (cached.origin and cached.destination):
+            return cached
+        generation = self._database.claim_route_refresh(callsign, INCOMPLETE_ROUTE_RETRY_SECONDS)
+        if generation is None:
+            return cached
+        result = self._lookup(callsign, fallback, icao, registration)
+        if result:
+            result = self._normalize_airports(result, True)
+            # Do not combine endpoints from a different route/leg. Retain all
+            # known cache fields, including commercial identity and its expiry.
+            conflict = any(old and new and old != new for old, new in
+                           ((cached.origin, result.origin), (cached.destination, result.destination)))
+            if not conflict:
+                self._database.fill_missing_route(callsign, result, generation)
+        return self._database.get_flight(callsign) or cached
 
     def resolve(self, callsign: str | None, fallback: str, icao: str = '',
                 registration: str | None = None) -> FlightMetadata:
@@ -98,26 +136,20 @@ class MarketingCarrierResolver:
             normalized = self._normalize_airports(cached, True)
             if normalized != cached:
                 self._database.update_airports(callsign, normalized)
-            return normalized
+            return self._refresh_route(callsign, fallback, icao, registration, normalized)
         now = time.monotonic()
         key = callsign, icao
         if not self._online or self._negative.get(key, 0) > now:
             return FlightMetadata(fallback)
         self._negative = {key: expires for key, expires in self._negative.items() if expires > now}
-        aircraft = self._database.get_aircraft(icao) if icao else None
-        registration = (registration or '').strip().upper()
-        registration = registration or (callsign if re.fullmatch(r'N[0-9]{1,5}[A-Z]{0,2}', callsign) else None)
-        registration = registration or (aircraft[1] if aircraft else None)
-        result = self._providers.flightradar(callsign, fallback, icao, registration=registration)
-        if result is None and self._has_fallback:
-            self.fallbacks += 1
-            result = self._providers.flightaware(callsign, fallback)
-        if result and icao and result.hex_id and result.hex_id != icao:
-            result = None
+        result = self._lookup(callsign, fallback, icao, registration)
         if result:
             result = self._normalize_airports(result, True)
             self.with_aircraft_cache(icao, result)
-            self._database.put_flight(callsign, result, time.time() + self.flight_cache_seconds)
+            saved_at = time.time()
+            retry_after = saved_at + INCOMPLETE_ROUTE_RETRY_SECONDS if not (result.origin and result.destination) else 0
+            self._database.put_flight(callsign, result, saved_at + self.flight_cache_seconds,
+                                      route_retry_after=retry_after)
             self.last_lookup_success = True
         else:
             if len(self._negative) >= 4096:
