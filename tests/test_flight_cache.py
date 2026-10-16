@@ -23,8 +23,8 @@ class FlightCacheTests(unittest.TestCase):
                 resolver = MarketingCarrierResolver('test', cache_database_path=':memory:',
                     flight_cache_seconds=ttl, legacy_metadata_path=None, legacy_airport_path=None)
                 try:
-                    first = FlightMetadata('AAL', aircraft_type='A319', registration='N111AA', hex_id='ABC123')
-                    second = FlightMetadata('AAL', aircraft_type='B738', registration='N222AA', hex_id='DEF456')
+                    first = FlightMetadata('AAL', 'DCA', 'ORD', aircraft_type='A319', registration='N111AA', hex_id='ABC123')
+                    second = FlightMetadata('AAL', 'DCA', 'ORD', aircraft_type='B738', registration='N222AA', hex_id='DEF456')
                     now = time.time()
                     with patch.object(resolver._providers, 'flightradar', side_effect=[first, second]) as lookup:
                         with patch('feederboard.cache.time.time', return_value=now):
@@ -86,11 +86,13 @@ class FlightCacheTests(unittest.TestCase):
                     columns = {row[1] for row in database._connection.execute('PRAGMA table_info(flight_metadata)')}
                     self.assertFalse(columns & {'registration', 'lookup_icao', 'hex_id'})
                     self.assertIn('aircraft_type', columns)
+                    self.assertIn('route_retry_after', columns)
                     flight = database.get_flight('AAL123')
                     self.assertEqual((flight.destination, flight.aircraft_type, flight.flight_id), ('LAX', 'B738', 'leg2'))
                     self.assertIsNone(flight.registration)
                     self.assertIsNone(flight.hex_id)
                     self.assertEqual(database._connection.execute("SELECT expires_at FROM flight_metadata WHERE callsign='AAL123'").fetchone()[0], expires + 1)
+                    self.assertEqual(database._connection.execute("SELECT route_retry_after FROM flight_metadata WHERE callsign='AAL123'").fetchone()[0], 0)
                     self.assertEqual(database.get_aircraft('ABC123'), ('A319', 'N111AA'))
                     self.assertEqual(database.get_aircraft('DEF456'), ('B738', 'N222AA'))
                     self.assertIsNone(database.get_aircraft('ABC999'))

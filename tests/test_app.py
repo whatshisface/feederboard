@@ -326,7 +326,7 @@ class NearbyFlightTests(unittest.TestCase):
             "FLT5", "FLT6", "FLT7", "FLT8", "FLT9",
         ])
         self.assertEqual([row[0].callsign for row in snapshot.page(108)], [
-            "FLT10", "FLT11",
+            "FLT7", "FLT8", "FLT9", "FLT10", "FLT11",
         ])
         self.assertIsNone(snapshot.next_page_at(108))
         self.assertEqual(snapshot.page(120), snapshot.page(108))
@@ -340,6 +340,7 @@ class NearbyFlightTests(unittest.TestCase):
 
         self.assertEqual(list(snapshot.prefetch_indices(100)), list(range(10)))
         self.assertEqual(list(snapshot.prefetch_indices(104)), list(range(5, 12)))
+        self.assertEqual(list(snapshot.prefetch_indices(108)), list(range(7, 12)))
 
 
 if __name__ == "__main__":

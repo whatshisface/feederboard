@@ -2,6 +2,7 @@
 feederboard.json
 marketed_carriers.json
 airport_codes.json
+!feederboard/assets/airport_codes.json
 feederboard-cache.sqlite3
 feederboard-cache.sqlite3-*
 feederboard.log

@@ -141,6 +141,13 @@ class CacheDatabase:
                     (CACHE_VERSION, time.time()))
                 self._connection.execute('DROP TABLE flight_metadata')
                 self._connection.execute('ALTER TABLE flight_metadata_new RENAME TO flight_metadata')
+            # Serialize additive migrations too, without invalidating the 30-day cache.
+            columns = {row[1] for row in self._connection.execute('PRAGMA table_info(flight_metadata)')}
+            for name in ('marketed_ident', 'identity_basis', 'codeshares'):
+                if name not in columns:
+                    self._connection.execute(f'ALTER TABLE flight_metadata ADD COLUMN {name} TEXT')
+            if 'route_retry_after' not in columns:
+                self._connection.execute('ALTER TABLE flight_metadata ADD COLUMN route_retry_after REAL NOT NULL DEFAULT 0')
             self._connection.execute('CREATE INDEX IF NOT EXISTS idx_flight_metadata_expires_at ON flight_metadata (expires_at)')
 
     @staticmethod
@@ -187,23 +194,53 @@ class CacheDatabase:
 
     def get_flight(self, callsign: str) -> FlightMetadata | None:
         row = self._connection.execute(
-            """SELECT carrier, origin, destination, aircraft_type, flight_id, source
+            """SELECT carrier, origin, destination, aircraft_type, flight_id, source,
+                      marketed_ident, identity_basis, codeshares
                FROM flight_metadata WHERE callsign = ? AND version = ? AND expires_at > ?""",
             (callsign, CACHE_VERSION, time.time()),
         ).fetchone()
-        return FlightMetadata(*row[:4], flight_id=row[4], source=row[5]) if row else None
+        return FlightMetadata(*row[:4], flight_id=row[4], source=row[5],
+                              marketed_ident=row[6], identity_basis=row[7],
+                              codeshares=tuple(json.loads(row[8])) if row[8] else ()) if row else None
 
-    def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float) -> None:
+    def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
+                   *, route_retry_after: float = 0) -> None:
         with self._connection:
             self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (time.time(),))
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
                    (callsign, carrier, origin, destination, aircraft_type,
-                    flight_id, source, expires_at, version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    flight_id, source, expires_at, version, marketed_ident, identity_basis, codeshares,
+                    route_retry_after)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
-                 metadata.aircraft_type, metadata.flight_id, metadata.source, expires_at, CACHE_VERSION),
+                 metadata.aircraft_type, metadata.flight_id, metadata.source, expires_at, CACHE_VERSION,
+                 metadata.marketed_ident, metadata.identity_basis, json.dumps(metadata.codeshares), route_retry_after),
             )
+
+    def claim_route_refresh(self, callsign: str, retry_seconds: float) -> float | None:
+        """Claim an incomplete cache generation; persist cooldown before I/O."""
+        now = time.time()
+        with self._connection:
+            self._connection.execute('BEGIN IMMEDIATE')
+            row = self._connection.execute('''SELECT expires_at FROM flight_metadata
+                WHERE callsign = ? AND version = ? AND expires_at > ?
+                AND (NULLIF(trim(origin), '') IS NULL OR NULLIF(trim(destination), '') IS NULL)
+                AND route_retry_after <= ?''', (callsign, CACHE_VERSION, now, now)).fetchone()
+            if not row:
+                return None
+            self._connection.execute('UPDATE flight_metadata SET route_retry_after = ? WHERE callsign = ?',
+                                     (now + retry_seconds, callsign))
+            return row[0]
+
+    def fill_missing_route(self, callsign: str, metadata: FlightMetadata, expires_at: float) -> None:
+        """Repair endpoints only, without renewing or replacing cached metadata."""
+        with self._connection:
+            self._connection.execute('''UPDATE flight_metadata
+                SET origin = COALESCE(NULLIF(trim(origin), ''), ?),
+                    destination = COALESCE(NULLIF(trim(destination), ''), ?)
+                WHERE callsign = ? AND expires_at = ? AND expires_at > ? AND version = ?''',
+                (metadata.origin, metadata.destination, callsign, expires_at, time.time(), CACHE_VERSION))
 
     def update_airports(self, callsign: str, metadata: FlightMetadata) -> None:
         # Normalizing airport labels must not extend a flight's original lifetime.
@@ -212,6 +249,63 @@ class CacheDatabase:
                 "UPDATE flight_metadata SET origin = ?, destination = ? WHERE callsign = ?",
                 (metadata.origin, metadata.destination, callsign),
             )
+
+    def prepare_identity_backfill(self) -> None:
+        """Persist explicit one-shot attempts, never scheduled by the app."""
+        with self._connection:
+            self._connection.execute('''CREATE TABLE IF NOT EXISTS identity_backfill_attempts (
+                callsign TEXT NOT NULL, expires_at REAL NOT NULL, attempted_at REAL NOT NULL,
+                outcome TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY(callsign, expires_at))''')
+
+    def claim_identity_backfill(self, callsign: str, expires_at: float, *, retry_rate_limited=False) -> bool:
+        """Claim this cache generation atomically before making a paid request."""
+        with self._connection:
+            self._connection.execute('BEGIN IMMEDIATE')
+            valid = self._connection.execute('''SELECT 1 FROM flight_metadata
+                WHERE callsign = ? AND expires_at = ? AND expires_at > ? AND version = ?
+                AND (marketed_ident IS NULL OR trim(marketed_ident) = '')''',
+                (callsign, expires_at, time.time(), CACHE_VERSION)).fetchone()
+            if not valid:
+                return False
+            if retry_rate_limited:
+                self._connection.execute('''UPDATE identity_backfill_attempts
+                    SET outcome = 'pending', attempted_at = ?
+                    WHERE callsign = ? AND expires_at = ? AND outcome = 'rate_limited'
+                    AND attempted_at <= ?''', (time.time(), callsign, expires_at, time.time() - 60))
+                if self._connection.execute('SELECT changes()').fetchone()[0]:
+                    return True
+            return bool(self._connection.execute('''INSERT OR IGNORE INTO identity_backfill_attempts
+                (callsign, expires_at, attempted_at) VALUES (?, ?, ?)''',
+                (callsign, expires_at, time.time())).rowcount)
+
+    def finish_identity_backfill(
+        self, callsign: str, expires_at: float, outcome: str, metadata: FlightMetadata | None = None,
+    ) -> bool:
+        """Change only identity fields, leaving expiry and all other data intact."""
+        with self._connection:
+            self._connection.execute('BEGIN IMMEDIATE')
+            updated = False
+            if metadata and metadata.marketed_ident:
+                previous = self.get_flight(callsign)
+                aliases = tuple(dict.fromkeys((*(previous.codeshares if previous else ()),
+                                               *metadata.codeshares)))
+                updated = bool(self._connection.execute('''UPDATE flight_metadata
+                    SET carrier = ?, marketed_ident = ?, identity_basis = 'fr24_backfill', codeshares = ?
+                    WHERE callsign = ? AND expires_at = ? AND expires_at > ? AND version = ?
+                    AND (marketed_ident IS NULL OR trim(marketed_ident) = '')''',
+                    (metadata.marketing_icao, metadata.marketed_ident, json.dumps(aliases),
+                     callsign, expires_at, time.time(), CACHE_VERSION)).rowcount)
+                outcome = 'updated' if updated else 'changed'
+            self._connection.execute('''UPDATE identity_backfill_attempts SET outcome = ?
+                WHERE callsign = ? AND expires_at = ?''', (outcome, callsign, expires_at))
+            return updated
+
+    def release_identity_backfill(self, callsign: str, expires_at: float) -> None:
+        """A denied request consumed no lookup, so a later manual run may try it."""
+        with self._connection:
+            self._connection.execute('''DELETE FROM identity_backfill_attempts
+                WHERE callsign = ? AND expires_at = ? AND outcome = 'pending' ''',
+                (callsign, expires_at))
 
     def get_airport(self, icao: str) -> str | None:
         metadata = self.get_airport_metadata(icao)

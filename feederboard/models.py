@@ -37,6 +37,7 @@ class DisplayFrame:
     destination: Optional[str] = None
     aircraft_type: Optional[str] = None
     registration: Optional[str] = None
+    marketed_ident: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,9 @@ class FlightMetadata:
     flight_id: Optional[str] = None
     hex_id: Optional[str] = None
     source: Optional[str] = None
+    marketed_ident: Optional[str] = None
+    identity_basis: Optional[str] = None
+    codeshares: tuple[str, ...] = ()
 
 
 def utcnow() -> datetime:

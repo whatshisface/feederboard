@@ -13,17 +13,19 @@ class AirlineBrand:
     wordmark: str
     primary: RGB
     accent: RGB
+    iata: str = ''
+    display_color: RGB | None = None
 
 # ICAO operator designators; the regional carriers are especially common near DC.
 AIRLINES: dict[str, AirlineBrand] = {
-    "AAL": AirlineBrand("American Airlines", "AMERICAN", (0, 82, 155), (196, 36, 47)),
-    "DAL": AirlineBrand("Delta Air Lines", "DELTA", (210, 32, 48), (40, 45, 70)),
-    "UAL": AirlineBrand("United Airlines", "UNITED", (0, 95, 180), (0, 150, 195)),
-    "SWA": AirlineBrand("Southwest Airlines", "SOUTHWEST", (48, 90, 170), (255, 195, 0)),
-    "ASA": AirlineBrand("Alaska Airlines", "ALASKA", (0, 58, 112), (0, 160, 145)),
-    "JBU": AirlineBrand("JetBlue", "JETBLUE", (0, 68, 145), (85, 160, 220)),
-    "FFT": AirlineBrand("Frontier Airlines", "FRONTIER", (0, 122, 76), (120, 186, 70)),
-    "NKS": AirlineBrand("Spirit Airlines", "SPIRIT", (255, 216, 0), (35, 35, 35)),
+    "AAL": AirlineBrand("American Airlines", "AMERICAN", (0, 82, 155), (196, 36, 47), 'AA'),
+    "DAL": AirlineBrand("Delta Air Lines", "DELTA", (210, 32, 48), (40, 45, 70), 'DL', (155, 110, 255)),
+    "UAL": AirlineBrand("United Airlines", "UNITED", (0, 95, 180), (0, 150, 195), 'UA'),
+    "SWA": AirlineBrand("Southwest Airlines", "SOUTHWEST", (48, 90, 170), (255, 195, 0), 'WN'),
+    "ASA": AirlineBrand("Alaska Airlines", "ALASKA", (0, 58, 112), (0, 160, 145), 'AS'),
+    "JBU": AirlineBrand("JetBlue", "JETBLUE", (0, 68, 145), (85, 160, 220), 'B6'),
+    "FFT": AirlineBrand("Frontier Airlines", "FRONTIER", (0, 122, 76), (120, 186, 70), 'F9'),
+    "NKS": AirlineBrand("Spirit Airlines", "SPIRIT", (255, 216, 0), (35, 35, 35), 'NK', (255, 216, 0)),
     "RPA": AirlineBrand("Republic Airways", "REPUBLIC", (16, 63, 119), (92, 150, 205)),
     "ENY": AirlineBrand("Envoy Air", "ENVOY", (0, 82, 155), (196, 36, 47)),
     "PDT": AirlineBrand("Piedmont Airlines", "PIEDMONT", (11, 63, 126), (194, 35, 46)),
@@ -31,10 +33,17 @@ AIRLINES: dict[str, AirlineBrand] = {
     "ASH": AirlineBrand("Mesa Airlines", "MESA", (25, 60, 115), (210, 35, 50)),
     "SKW": AirlineBrand("SkyWest Airlines", "SKYWEST", (26, 66, 120), (90, 154, 210)),
     "EDV": AirlineBrand("Endeavor Air", "ENDEAVOR", (210, 32, 48), (40, 45, 70)),
-    "FDX": AirlineBrand("FedEx", "FEDEX", (75, 35, 125), (255, 95, 30)),
+    "FDX": AirlineBrand("FedEx", "FEDEX", (75, 35, 125), (255, 95, 30), 'FX'),
     "UPS": AirlineBrand("UPS", "UPS", (104, 69, 34), (255, 197, 65)),
     "GTI": AirlineBrand("Atlas Air", "ATLAS", (24, 77, 146), (235, 180, 35)),
     "CKS": AirlineBrand("Kalitta Air", "KALITTA", (193, 35, 43), (235, 235, 235)),
+    "BAW": AirlineBrand("British Airways", "BRITISH", (30, 65, 130), (235, 105, 145), 'BA'),
+    "AFR": AirlineBrand("Air France", "AIRFRANCE", (30, 60, 115), (245, 248, 250), 'AF'),
+    "DLH": AirlineBrand("Lufthansa", "LUFTHANSA", (25, 55, 100), (255, 170, 0), 'LH'),
+    "ACA": AirlineBrand("Air Canada", "AIRCANADA", (190, 20, 35), (255, 95, 60), 'AC'),
+    "JZA": AirlineBrand("Jazz Aviation", "JAZZ", (190, 20, 35), (255, 140, 0), 'QK'),
+    "KLM": AirlineBrand("KLM", "KLM", (0, 160, 220), (0, 200, 255), 'KL'),
+    "VIR": AirlineBrand("Virgin Atlantic", "VIRGIN", (200, 20, 70), (220, 80, 210), 'VS'),
 }
 UNKNOWN_AIRLINE = AirlineBrand("Unknown operator", "FLIGHT", (90, 150, 205), (150, 190, 220))
 LOGO_ROOT = Path(__file__).with_name("assets") / "airline-logos"
@@ -47,7 +56,7 @@ STATE_BOUNDARIES_PATH = (
 MAJOR_AIRPORT_RUNWAYS_PATH = Path(__file__).with_name("assets") / "major_airport_runways.json"
 
 # SBS/BaseStation callsigns identify the operating airline. These operators
-# exclusively advertise under the following major-carrier regional brands.
+# use the following major-carrier brands for scheduled regional services.
 # Multi-partner operators (notably RPA and SKW) stay unmodified: the feed has
 # no marketing-carrier field with which to choose their individual flight brand.
 MARKETING_CARRIERS = {
@@ -56,6 +65,7 @@ MARKETING_CARRIERS = {
     "JIA": "AAL",  # PSA Airlines -> American Eagle
     "EDV": "DAL",  # Endeavor Air -> Delta Connection
     "ASH": "UAL",  # Mesa Airlines -> United Express
+    "JZA": "ACA",  # Jazz Aviation -> Air Canada Express (not Jazz charters)
 }
 
 
@@ -171,7 +181,16 @@ def airline_for_callsign(callsign: str | None) -> AirlineBrand:
 
 def marketing_icao(operating_icao: str) -> str:
     """Return the advertised carrier code when the operator has one parent."""
+    operating_icao = operating_icao.strip().upper()
     return MARKETING_CARRIERS.get(operating_icao, operating_icao)
+
+
+def airline_display_color(carrier: str, overrides=None) -> RGB:
+    carrier = (carrier or '').strip().upper()
+    if overrides and carrier in overrides:
+        return tuple(overrides[carrier])
+    brand = airline_for_callsign(carrier)
+    return brand.display_color or brand.accent
 
 
 @lru_cache(maxsize=None)

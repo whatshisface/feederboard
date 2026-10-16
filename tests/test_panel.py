@@ -39,7 +39,10 @@ class PanelTests(unittest.TestCase):
         )
         with patch.dict(sys.modules, {"adafruit_blinka_raspberry_pi5_piomatter": driver}):
             display = PanelDisplay()
-        driver.Geometry.assert_called_once_with(width=128, height=64, n_addr_lines=5, rotation="normal")
+        driver.Geometry.assert_called_once_with(
+            width=128, height=64, n_addr_lines=5, n_planes=10,
+            n_temporal_planes=4, rotation="normal",
+        )
         kwargs = driver.PioMatter.call_args.kwargs
         self.assertEqual(kwargs["pinout"], "active3-bgr")
         self.assertEqual(kwargs["colorspace"], "rgb888")
