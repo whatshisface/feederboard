@@ -25,6 +25,7 @@ function table(id,rows){$(id).replaceChildren();for(const values of rows){const 
 const groups={
 'Hours and priority flights':['schedule_enabled','schedule_start','schedule_end','screen_enabled','gathering_enabled','priority_flights'],
 'Web access':['web_enabled','web_host','web_port','web_token'],
+'LED driver':['led_hardware_mapping','led_rgb_sequence','led_gpio_slowdown','led_pwm_bits','led_pwm_dither_bits','led_rp1_pio','led_show_refresh_rate'],
 'Display and scenes':['display','brightness','night_enabled','night_brightness','night_start','night_end','scene','pin','closest_count','single_dwell_seconds','single_duration_seconds','map_duration_seconds','list_duration_seconds','list_page_count','map_radius_miles','map_zoom_levels','map_details','trail_points','trail_duration_seconds','airport_overrides','airline_color_overrides'],
 'Feed and aircraft filters':['host','port','latitude','longitude','stale_seconds','position_stale_seconds','airborne_only','min_altitude_ft','max_altitude_ft','max_distance_nm'],
 'APIs and cache':['flightradar_enabled','flightaware_enabled','flightradar_api_key','flightaware_api_key','list_api_lookups','map_api_lookups','api_hourly_limit','api_daily_limit','cache_database_file','flight_cache_seconds','metadata_retry_seconds'],
