@@ -33,7 +33,7 @@ from .identity import (
     military_logo, flight_number,
     airline_display_color,
 )
-from .presentation import display_carrier, passenger_ident, route_label, single_flight_ident
+from .presentation import display_carrier, list_flight_ident, route_label, single_flight_ident
 
 
 log = logging.getLogger(__name__)
@@ -354,7 +354,7 @@ def draw_major_airport_markers(
 
 
 def flight_list_identifier(aircraft: Aircraft, metadata: FlightMetadata) -> str:
-    return passenger_ident(aircraft, metadata)
+    return list_flight_ident(aircraft, metadata)
 
 
 def flight_list_values(

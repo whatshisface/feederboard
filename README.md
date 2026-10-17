@@ -220,7 +220,7 @@ a 20-second north-up map of all currently tracked aircraft. Dots are colored by 
 simplified Natural Earth coastline and US state outlines are drawn beneath
 them. The map is followed by a 20-second table of the five closest current
 flights. Its `IDENT`, `ROUTE`, `NM`, and `KFT` columns show the flight number with
-the known marketed carrier's IATA prefix (or ICAO when no IATA alias is known).
+the known marketed carrier's readable list prefix (or ICAO when no IATA alias is known).
 The operating prefix is retained only when no translation is known; registration
 or Mode S hex is used when a callsign is unavailable. Other columns show the known IATA
 route, distance from the configured center in nautical miles, and altitude in
@@ -235,6 +235,18 @@ visible; manufacturer/service logos do not conceal the flight's identity. A
 known marketed-carrier logo also hides the translated prefix for carrier-only
 cache entries. The list keeps its marketed airline prefixes because it has no
 per-row logos. These display translations do not refetch or rewrite the cache.
+The local [airline list-code table](feederboard/assets/airline_list_codes.json)
+maps less intuitive IATA prefixes to custom two-letter labels: Southwest
+`WN` → `SW`, JetBlue `B6` → `JB`, Frontier `F9` → `FR`, Spirit `NK` → `SP`,
+Lufthansa `LH` → `LU`, Virgin Atlantic `VS` → `VA`, and Jazz `QK` → `JZ`.
+Unlisted codes, including `AA`, `UA`, `DL`, `FX`, and `AC`, remain unchanged.
+List labels are unique across the app's known IATA-coded airlines; they are not
+official IATA codes and may match codes used by airlines elsewhere. Edit this
+JSON asset and restart to adjust them. The translation affects only LED list
+text: airline logos/colors, single-flight formatting, web/API diagnostics, and
+cached/provider identities retain their normal behavior. Pins and priorities
+accept both list labels and official IATA/ICAO identities. Flight-number digits
+and suffixes are never changed by this table.
 Partial routes retain their known endpoint (`DCA-???`); unmapped routes retain
 four-letter ICAO codes, using compact text where necessary to fit the columns.
 The table only reads cached metadata; it never starts a paid API
@@ -399,7 +411,7 @@ LED options work in JSON, CLI, and the web configuration editor:
 | `led_gpio_slowdown` | `2` | GPIO timing adjustment, 0–60; tune for the Pi/panel combination. |
 | `led_pwm_bits` | `10` | Color depth, 1–11; lower values can improve scan rate. |
 | `led_pwm_dither_bits` | `2` | Temporal dithering, 0–2; not equivalent to PioMatter's temporal-plane count. |
-| `led_rp1_pio` | `false` | Pi 5: `false` selects upstream's default RIO backend; `true` selects PIO. |
+| `led_rp1_pio` | `true` | Pi 5: PIO by default; `false` selects the RIO backend. |
 | `led_show_refresh_rate` | `false` | Print the native driver's measured scan rate for tuning. |
 
 For example, measure scan rate while experimenting with color depth:
@@ -408,7 +420,8 @@ For example, measure scan rate while experimenting with color depth:
 .venv/bin/python -m feederboard --display panel --led-show-refresh-rate --led-pwm-bits 8
 ```
 
-PIO uses less CPU on Pi 5; RIO favors speed. Actual refresh rate and visual
+PIO is the app's default on Pi 5 and uses less CPU; RIO favors speed. Use
+`--no-led-rp1-pio` (or `led_rp1_pio: false` in JSON) to opt into RIO. Actual refresh rate and visual
 quality must be tested on the installed panels; these defaults are a starting
 point, not a measured refresh-rate guarantee. Upstream documents the Pi 5
 backends and tuning in its [README](https://github.com/hzeller/rpi-rgb-led-matrix).
