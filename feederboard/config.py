@@ -13,7 +13,11 @@ from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
 INTEGER_KEYS = {'port', 'web_port', 'closest_count', 'list_page_count',
                 'api_hourly_limit', 'api_daily_limit', 'trail_points',
-                'min_altitude_ft', 'max_altitude_ft'}
+                'min_altitude_ft', 'max_altitude_ft', 'led_gpio_slowdown',
+                'led_pwm_bits', 'led_pwm_dither_bits'}
+
+PANEL_CONFIG_KEYS = ('led_hardware_mapping', 'led_rgb_sequence', 'led_gpio_slowdown',
+                     'led_pwm_bits', 'led_pwm_dither_bits', 'led_rp1_pio', 'led_show_refresh_rate')
 
 
 def parse_overrides(value, *, colors=False):
@@ -76,6 +80,13 @@ class AppConfig:
     schedule_end: str = '22:00'
     priority_flights: tuple[str, ...] = ()
     display: str = 'terminal'
+    led_hardware_mapping: str = 'regular'
+    led_rgb_sequence: str = 'RGB'
+    led_gpio_slowdown: int = 2
+    led_pwm_bits: int = 10
+    led_pwm_dither_bits: int = 2
+    led_rp1_pio: bool = True
+    led_show_refresh_rate: bool = False
     latitude: float = 38.8512
     longitude: float = -77.0402
     host: str = '127.0.0.1'
@@ -155,6 +166,14 @@ class AppConfig:
                 raise ValueError(f'{field.name} must be a string')
         if self.display not in {'terminal', 'panel'}:
             raise ValueError('display must be terminal or panel')
+        if self.led_hardware_mapping not in {'regular', 'adafruit-hat', 'adafruit-hat-pwm', 'classic'}:
+            raise ValueError('led_hardware_mapping must be regular, adafruit-hat, adafruit-hat-pwm, or classic')
+        if sorted(self.led_rgb_sequence) != ['B', 'G', 'R']:
+            raise ValueError('led_rgb_sequence must be a permutation of RGB')
+        for name, low, high in [('led_gpio_slowdown', 0, 60), ('led_pwm_bits', 1, 11),
+                                ('led_pwm_dither_bits', 0, 2)]:
+            if not low <= getattr(self, name) <= high:
+                raise ValueError(f'{name} must be within {low}..{high}')
         object.__setattr__(self, 'scene', {'flight': 'single', 'overview': 'map'}.get(self.scene, self.scene))
         if self.scene not in {'auto', 'single', 'map', 'list'}:
             raise ValueError('scene must be auto, single, map, or list')
