@@ -5,7 +5,7 @@
   "led_gpio_slowdown": 2,
   "led_pwm_bits": 10,
   "led_pwm_dither_bits": 2,
-  "led_rp1_pio": false,
+  "led_rp1_pio": true,
   "led_show_refresh_rate": false,
   "latitude": 38.8512,
   "longitude": -77.0402,
