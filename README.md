@@ -26,7 +26,7 @@ optional API checks have networking available.
 Before enabling it, configure `feederboard.json` for the installed panel. In
 particular, use `"display": "panel"` for the LED hardware. Install panel
 dependencies into the existing virtual environment if they are not already
-present:
+present (see [panel mode](#raspberry-pi-panel-mode) for native build prerequisites):
 
 ```sh
 cd /home/adamp/src/myfeederboard
@@ -220,7 +220,7 @@ a 20-second north-up map of all currently tracked aircraft. Dots are colored by 
 simplified Natural Earth coastline and US state outlines are drawn beneath
 them. The map is followed by a 20-second table of the five closest current
 flights. Its `IDENT`, `ROUTE`, `NM`, and `KFT` columns show the flight number with
-the known marketed carrier's IATA prefix (or ICAO when no IATA alias is known).
+the known marketed carrier's readable list prefix (or ICAO when no IATA alias is known).
 The operating prefix is retained only when no translation is known; registration
 or Mode S hex is used when a callsign is unavailable. Other columns show the known IATA
 route, distance from the configured center in nautical miles, and altitude in
@@ -235,6 +235,18 @@ visible; manufacturer/service logos do not conceal the flight's identity. A
 known marketed-carrier logo also hides the translated prefix for carrier-only
 cache entries. The list keeps its marketed airline prefixes because it has no
 per-row logos. These display translations do not refetch or rewrite the cache.
+The local [airline list-code table](feederboard/assets/airline_list_codes.json)
+maps less intuitive IATA prefixes to custom two-letter labels: Southwest
+`WN` → `SW`, JetBlue `B6` → `JB`, Frontier `F9` → `FR`, Spirit `NK` → `SP`,
+Lufthansa `LH` → `LU`, Virgin Atlantic `VS` → `VA`, and Jazz `QK` → `JZ`.
+Unlisted codes, including `AA`, `UA`, `DL`, `FX`, and `AC`, remain unchanged.
+List labels are unique across the app's known IATA-coded airlines; they are not
+official IATA codes and may match codes used by airlines elsewhere. Edit this
+JSON asset and restart to adjust them. The translation affects only LED list
+text: airline logos/colors, single-flight formatting, web/API diagnostics, and
+cached/provider identities retain their normal behavior. Pins and priorities
+accept both list labels and official IATA/ICAO identities. Flight-number digits
+and suffixes are never changed by this table.
 Partial routes retain their known endpoint (`DCA-???`); unmapped routes retain
 four-letter ICAO codes, using compact text where necessary to fit the columns.
 The table only reads cached metadata; it never starts a paid API
@@ -355,23 +367,75 @@ seconds until aircraft positions resume.
 
 ### Raspberry Pi panel mode
 
-On the Raspberry Pi 5, install the optional hardware dependencies into a virtual
-environment (or use the environment already running your working panel test):
+Panel mode uses the Python bindings from
+[hzeller/rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix), not
+PioMatter/Blinka. The dependency is pinned to upstream commit
+`14464b3ad8974665f75a3c82355cf872311fec21`, which includes Raspberry Pi 5 support.
+Install its native build prerequisites and optional dependencies on the Pi:
 
 ```sh
+sudo apt-get install git build-essential cmake python3-dev python3-venv
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-panel.txt
 .venv/bin/python -m feederboard --display panel
 ```
 
-The hardware configuration matches `/home/adamp/src/sign/test.py`: two 64×64
-panels daisy-chained horizontally on the Adafruit Triple LED Matrix Bonnet,
-128×64 geometry, five address lines, normal orientation, and `RGB888Packed`
-colors. The physical panels swap red and blue, so panel mode uses PioMatter's
-`Active3BGR` pinout variant to correct them; terminal RGB output is unchanged.
-Keep the same wiring and hardware access permissions as
-the working test. This uses the framebuffer API documented in
-[Adafruit's panel initialization guide](https://learn.adafruit.com/adafruit-triple-led-matrix-bonnet-for-raspberry-pi-with-hub75/initialization-config).
+The bindings compile from source using upstream's isolated CMake/Cython build.
+`pip install '.[panel]'` installs the same pinned driver; `requirements-panel.txt`
+additionally constrains Pillow. No NumPy, Blinka, or PioMatter packages are needed.
+Existing installations may leave those packages installed to allow switching
+back to the original branch; this app no longer imports them.
+
+The default wiring remains two 64×64 panels daisy-chained horizontally from the
+first output of the Adafruit Triple LED Matrix Bonnet: `rows=64`, `cols=64`,
+`chain_length=2`, `parallel=1`, direct ABCDE addressing, and normal orientation.
+This board uses the driver's `regular` GPIO mapping, **not** `adafruit-hat` (which
+is for the single-panel HAT/Bonnet). The tested channel order with this driver
+is `RGB`; carrying over PioMatter's BGR correction swaps red and blue. See
+[Adafruit's mapping guidance](https://learn.adafruit.com/adafruit-triple-led-matrix-bonnet-for-raspberry-pi-with-hub75/testing-install).
+
+Rendered frames are bulk-copied through Pillow into an offscreen canvas and
+presented with `SwapOnVSync`; the returned canvas is reused for the next frame.
+The native driver continuously scans the LEDs independently of the app's scene
+update rate. Brightness/night schedules remain in the shared renderer, so driver
+brightness stays at 100% and dimming is not applied twice. Shutdown blanks both
+buffers and releases the native refresh thread/GPIO. Mode or LED-setting changes
+close the old adapter before creating a new one; other settings reuse it.
+
+LED options work in JSON, CLI, and the web configuration editor:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `led_hardware_mapping` | `"regular"` | GPIO layout: `regular`, `adafruit-hat`, `adafruit-hat-pwm`, or `classic`. |
+| `led_rgb_sequence` | `"RGB"` | Any permutation of `RGB`; corrects physical channel order. |
+| `led_gpio_slowdown` | `2` | GPIO timing adjustment, 0–60; tune for the Pi/panel combination. |
+| `led_pwm_bits` | `10` | Color depth, 1–11; lower values can improve scan rate. |
+| `led_pwm_dither_bits` | `2` | Temporal dithering, 0–2; not equivalent to PioMatter's temporal-plane count. |
+| `led_rp1_pio` | `true` | Pi 5: PIO by default; `false` selects the RIO backend. |
+| `led_show_refresh_rate` | `false` | Print the native driver's measured scan rate for tuning. |
+
+For example, measure scan rate while experimenting with color depth:
+
+```sh
+.venv/bin/python -m feederboard --display panel --led-show-refresh-rate --led-pwm-bits 8
+```
+
+PIO is the app's default on Pi 5 and uses less CPU; RIO favors speed. Use
+`--no-led-rp1-pio` (or `led_rp1_pio: false` in JSON) to opt into RIO. Actual refresh rate and visual
+quality must be tested on the installed panels; these defaults are a starting
+point, not a measured refresh-rate guarantee. Upstream documents the Pi 5
+backends and tuning in its [README](https://github.com/hzeller/rpi-rgb-led-matrix).
+
+Do not run two panel processes at once: stop the existing service before running
+diagnostics or a second instance. Hardware access permissions and real-time
+scheduling requirements differ from PioMatter. Keep the service's existing
+`User=adamp`; this change does not install a root service or modify device access.
+If initialization reports insufficient permissions, check upstream's setup notes
+and device permissions before restarting it. An interactive `sudo` invocation
+may be needed on some systems, but **Feederboard retains the launching user's
+privileges** (`drop_privileges=False`) to keep cache/config access intact. Thus
+launching the full app as root also runs its web/API/file operations as root;
+prefer a suitably configured unprivileged service account.
 
 To persist the mode, add `"display": "panel"` to `feederboard.json`.
 Terminal remains the default, and the CLI overrides the config:
@@ -388,7 +452,7 @@ To inspect color-pin ordering and full-panel color uniformity, run the panel
 test sequence:
 
 ```sh
-.venv/bin/python -m feederboard.panel_color_test
+.venv/bin/python -m feederboard.panel_color_test --config feederboard.json --led-show-refresh-rate
 ```
 
 It shows the labeled `RED`, `BLUE`, and `GREEN` channel swatches, followed by
@@ -396,6 +460,9 @@ full-screen, full-intensity red, blue, green, and white. Each scene remains on
 the panels for five seconds. The labels describe the framebuffer channel being
 energized, so a `RED` section that physically appears blue means the red and
 blue channels are swapped. The panels clear after the sequence or on Ctrl+C.
+The diagnostic reads the same LED settings as the app, including CLI overrides;
+it does not start the receiver, web server, or API workers. Its swatches remain
+full-intensity regardless of configured brightness/night schedules.
 
 ## Airline-logo assets
 

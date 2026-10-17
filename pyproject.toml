@@ -11,8 +11,8 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-panel = ["adafruit-blinka", "pillow", "numpy", "click", "Adafruit-Blinka-Raspberry-Pi5-Piomatter"]
-test = ["numpy==2.2.4"]
+panel = ["pillow>=10", "rgbmatrix @ git+https://github.com/hzeller/rpi-rgb-led-matrix.git@14464b3ad8974665f75a3c82355cf872311fec21"]
+test = ["pillow>=10"]
 
 [project.scripts]
 feederboard = "feederboard.app:main"

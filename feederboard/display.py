@@ -10,6 +10,7 @@ import sys
 import time
 from typing import Protocol
 
+from .config import AppConfig
 from .models import Aircraft, DisplayFrame, FlightMetadata, utcnow
 
 RGB = tuple[int, int, int]
@@ -32,7 +33,7 @@ from .identity import (
     military_logo, flight_number,
     airline_display_color,
 )
-from .presentation import display_carrier, passenger_ident, route_label, single_flight_ident
+from .presentation import display_carrier, list_flight_ident, route_label, single_flight_ident
 
 
 log = logging.getLogger(__name__)
@@ -353,7 +354,7 @@ def draw_major_airport_markers(
 
 
 def flight_list_identifier(aircraft: Aircraft, metadata: FlightMetadata) -> str:
-    return passenger_ident(aircraft, metadata)
+    return list_flight_ident(aircraft, metadata)
 
 
 def flight_list_values(
@@ -627,39 +628,60 @@ class TerminalDisplay(MatrixDisplay):
 
 
 class PanelDisplay(MatrixDisplay):
-    """Two daisy-chained 64×64 panels on the Adafruit Triple Matrix Bonnet."""
+    """VSync-swapped rgbmatrix output for two chained 64×64 panels."""
 
-    def __init__(self) -> None:
+    def __init__(self, config: AppConfig | None = None) -> None:
         # Keep terminal mode usable without Raspberry Pi packages installed.
         try:
-            import numpy as np
-            import adafruit_blinka_raspberry_pi5_piomatter as piomatter
+            from PIL import Image
+            from rgbmatrix import RGBMatrix, RGBMatrixOptions
         except ImportError as error:
             raise RuntimeError(
-                "Panel mode requires hardware dependencies: "
-                "python3 -m pip install -r requirements-panel.txt"
+                "Panel mode requires hzeller's rgbmatrix Python bindings and Pillow: "
+                "python3 -m pip install -r requirements-panel.txt (see README for build prerequisites)"
             ) from error
-        geometry = piomatter.Geometry(
-            width=Matrix.width, height=Matrix.height, n_addr_lines=5,
-            n_planes=10, n_temporal_planes=4,
-            rotation=piomatter.Orientation.Normal,
-        )
-        self.framebuffer = np.zeros((Matrix.height, Matrix.width, 3), dtype=np.uint8)
-        self.matrix = piomatter.PioMatter(
-            colorspace=piomatter.Colorspace.RGB888Packed,
-            pinout=piomatter.Pinout.Active3BGR,
-            framebuffer=self.framebuffer, geometry=geometry,
-        )
+        config = config or AppConfig()
+        options = RGBMatrixOptions()
+        options.rows = 64
+        options.cols = 64
+        options.chain_length = 2
+        options.parallel = 1
+        options.hardware_mapping = config.led_hardware_mapping
+        options.led_rgb_sequence = config.led_rgb_sequence
+        options.gpio_slowdown = config.led_gpio_slowdown
+        options.pwm_bits = config.led_pwm_bits
+        options.pwm_dither_bits = config.led_pwm_dither_bits
+        options.rp1_pio = int(config.led_rp1_pio)
+        options.show_refresh_rate = config.led_show_refresh_rate
+        # Brightness/schedules are applied once by MatrixDisplay to every scene.
+        options.brightness = 100
+        # Keep the explicitly chosen service user and its cache/config access.
+        # Upstream otherwise switches a sudo-launched process to 'daemon'.
+        options.drop_privileges = False
+        self.image = Image.new('RGB', (Matrix.width, Matrix.height))
+        self.matrix = RGBMatrix(options=options)
+        self.canvas = self.matrix.CreateFrameCanvas()
         log.debug(
-            'Panel display initialized (geometry=%sx%s, address_lines=%s, planes=%s/%s, pinout=Active3BGR)',
-            Matrix.width, Matrix.height, 5, 10, 4,
+            'Panel display initialized (driver=rgbmatrix, geometry=%sx%s, mapping=%s, colors=%s, '
+            'pwm_bits=%s, dither_bits=%s, gpio_slowdown=%s, rp1_pio=%s)',
+            Matrix.width, Matrix.height, config.led_hardware_mapping, config.led_rgb_sequence,
+            config.led_pwm_bits, config.led_pwm_dither_bits, config.led_gpio_slowdown, config.led_rp1_pio,
         )
 
     def _render_matrix(self, matrix: Matrix) -> None:
-        # Preserve the writable, contiguous buffer retained by PioMatter.
-        self.framebuffer[:] = matrix.pixels
-        self.matrix.show()
+        if self.matrix is None:
+            raise RuntimeError('Panel display is closed')
+        self.image.putdata([pixel for row in matrix.pixels for pixel in row])
+        # Bulk-copy RGB pixels in native code rather than 8192 Python SetPixel calls.
+        self.canvas.SetImage(self.image)
+        self.canvas = self.matrix.SwapOnVSync(self.canvas)
 
     def close(self) -> None:
-        self.framebuffer[:] = 0
-        self.matrix.show()
+        if self.matrix is not None:
+            self.canvas.Clear()
+            self.canvas = self.matrix.SwapOnVSync(self.canvas)
+            self.canvas.Clear()
+            self.matrix.Clear()
+            # Releasing the native matrix stops its refresh thread and frees GPIO.
+            self.canvas = None
+            self.matrix = None
