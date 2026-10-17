@@ -1,23 +1,3 @@
-# Versions from this Raspberry Pi panel virtual environment.
-# Validate hardware on the target Pi after dependency upgrades.
-Adafruit-Blinka==9.2.0
-Adafruit-Blinka-Raspberry-Pi5-Neopixel==1.0.0rc2
-Adafruit-Blinka-Raspberry-Pi5-Piomatter==1.0.0
-Adafruit-PlatformDetect==3.89.1
-Adafruit-PureIO==1.1.11
-RPi.GPIO==0.7.1
-adafruit-circuitpython-busdevice==5.2.17
-adafruit-circuitpython-connectionmanager==3.1.8
-adafruit-circuitpython-requests==4.1.17
-adafruit-circuitpython-typing==1.12.3
-binho-host-adapter==0.1.6
-click==8.5.0
-lgpio==0.2.2.0
-numpy==2.5.3
+# rgbmatrix itself is pinned by Git commit in requirements-panel.txt and
+# pyproject.toml. Build tools are managed by upstream's isolated PEP 517 build.
 pillow==12.3.0
-pyftdi==0.57.2
-pyserial==3.5
-pyusb==1.3.1
-rpi_ws281x==5.0.0
-sysv_ipc==1.2.0
-typing_extensions==4.16.0
