@@ -1,6 +1,3 @@
 -c constraints-panel.txt
-adafruit-blinka
 pillow
-numpy
-click
-Adafruit-Blinka-Raspberry-Pi5-Piomatter
+rgbmatrix @ git+https://github.com/hzeller/rpi-rgb-led-matrix.git@14464b3ad8974665f75a3c82355cf872311fec21
