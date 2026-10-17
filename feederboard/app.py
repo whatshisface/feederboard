@@ -15,7 +15,7 @@ import time
 
 from .control import ControlState
 from .web import ControlServer
-from .config import AppConfig, build_parser, load_config
+from .config import AppConfig, PANEL_CONFIG_KEYS, build_parser, load_config
 from .diagnostics import diagnose, write_status
 from .display import PanelDisplay, TerminalDisplay, build_frame, flight_list_color, marketing_icao
 from .enrichment import MetadataLoader, REGISTRATION_CALLSIGN
@@ -86,7 +86,7 @@ def run(args: AppConfig) -> int:
     shutdown = threading.Event()
     server = display = None
     web_settings = display_kind = None
-    displays = {}
+    display_settings = None
     bound_web_config = None
     with ExitStack() as cleanup:
         if threading.current_thread() is threading.main_thread():
@@ -118,15 +118,17 @@ def run(args: AppConfig) -> int:
                             'Web controls %s',
                             f'enabled on {args.web_host}:{args.web_port}' if server else 'disabled',
                         )
-                    if args.display != display_kind:
+                    desired_display = (args.display, *(getattr(args, key) for key in PANEL_CONFIG_KEYS)) if args.display == 'panel' else ('terminal',)
+                    if desired_display != display_settings:
                         if display:
                             log.debug('Closing %s display before switching modes', display_kind)
                             display.close()
-                        if args.display not in displays:
-                            log.debug('Initializing %s display backend', args.display)
-                            displays[args.display] = PanelDisplay() if args.display == 'panel' else TerminalDisplay()
-                        display = displays[args.display]
+                            display = None
+                        display_settings = None
+                        log.debug('Initializing %s display backend', args.display)
+                        display = PanelDisplay(args) if args.display == 'panel' else TerminalDisplay()
                         display_kind = args.display
+                        display_settings = desired_display
                         if args.display == 'terminal' and not sys.stdout.isatty():
                             log.info(
                                 'Terminal display selected but stdout is not a TTY; frames are ANSI output in the log, not a visible screen. '
@@ -147,8 +149,8 @@ def run(args: AppConfig) -> int:
         finally:
             if server:
                 server.close()
-            for active_display in displays.values():
-                active_display.close()
+            if display:
+                display.close()
     return 0
 
 
