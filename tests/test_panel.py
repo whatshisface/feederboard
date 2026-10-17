@@ -66,6 +66,9 @@ class ModeTests(unittest.TestCase):
             display.close()
 
     def test_panel_settings_validate_and_round_trip_json_cli(self):
+        self.assertTrue(AppConfig().led_rp1_pio)
+        self.assertTrue(build_parser().parse_args([]).led_rp1_pio)
+        self.assertFalse(build_parser().parse_args(['--no-led-rp1-pio']).led_rp1_pio)
         config = AppConfig(**vars(build_parser({'led_gpio_slowdown': 3}).parse_args([
             '--led-pwm-bits', '8', '--led-pwm-dither-bits', '1', '--led-rp1-pio',
             '--led-show-refresh-rate', '--led-rgb-sequence', 'RGB'])))
@@ -112,7 +115,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(options.hardware_mapping, 'regular')
         self.assertEqual(options.led_rgb_sequence, 'RGB')
         self.assertEqual((options.pwm_bits, options.pwm_dither_bits, options.gpio_slowdown), (10, 2, 2))
-        self.assertEqual(options.rp1_pio, 0)
+        self.assertEqual(options.rp1_pio, 1)
         self.assertEqual(options.brightness, 100)
         self.assertFalse(options.drop_privileges)
         aircraft = Aircraft('ABC123', utcnow(), callsign='AAL100', latitude=38, longitude=-77)
@@ -166,11 +169,11 @@ class PanelTests(unittest.TestCase):
     def test_configured_tuning_reaches_driver(self):
         self.display(AppConfig(led_hardware_mapping='adafruit-hat', led_rgb_sequence='BGR',
                               led_gpio_slowdown=4, led_pwm_bits=8, led_pwm_dither_bits=1,
-                              led_rp1_pio=True, led_show_refresh_rate=True))
+                              led_rp1_pio=False, led_show_refresh_rate=True))
         options = self.driver.RGBMatrix.call_args.kwargs['options']
         self.assertEqual((options.hardware_mapping, options.led_rgb_sequence), ('adafruit-hat', 'BGR'))
         self.assertEqual((options.gpio_slowdown, options.pwm_bits, options.pwm_dither_bits), (4, 8, 1))
-        self.assertEqual(options.rp1_pio, 1)
+        self.assertEqual(options.rp1_pio, 0)
         self.assertTrue(options.show_refresh_rate)
 
 

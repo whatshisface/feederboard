@@ -27,4 +27,4 @@ jobs:
           --status-file /tmp/feederboard-ci-status.json > /tmp/feederboard-ci-output.txt
       - name: Check installed assets outside checkout
         working-directory: /tmp
-        run: python -c "from feederboard.identity import operator_logo; from feederboard.airports import airport_label; assert operator_logo('AAL') is not None; assert airport_label('EGLL') == 'LHR'"
+        run: python -c "from feederboard.identity import operator_logo; from feederboard.airports import airport_label; from feederboard.presentation import airline_list_codes; assert operator_logo('AAL') is not None; assert airport_label('EGLL') == 'LHR'; assert airline_list_codes()['WN'] == 'SW'"

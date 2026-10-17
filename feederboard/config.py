@@ -85,7 +85,7 @@ class AppConfig:
     led_gpio_slowdown: int = 2
     led_pwm_bits: int = 10
     led_pwm_dither_bits: int = 2
-    led_rp1_pio: bool = False
+    led_rp1_pio: bool = True
     led_show_refresh_rate: bool = False
     latitude: float = 38.85644
     longitude: float = -77.18697

@@ -1,5 +1,14 @@
 # Bundled data assets
 
+`airline_list_codes.json` is a local IATA-to-display abbreviation table for the
+LED flight list. It replaces less intuitive codes with recognizable two-letter
+labels, for example Southwest `WN` → `SW` and JetBlue `B6` → `JB`. Unlisted
+airlines retain their IATA code (or ICAO fallback). Values must be two uppercase
+letters and unique across the app's known airlines, including unchanged IATA
+codes. These are custom display labels, not replacements for official IATA
+identities. Changes take effect after restarting the app. No API calls or cache
+rewrites are required.
+
 `airport_codes.json` is an offline ICAO-to-IATA/name reference derived from
 [OurAirports data](https://ourairports.com/data/), which is public domain.
 It includes airports with a four-letter ICAO and three-letter IATA code, plus
