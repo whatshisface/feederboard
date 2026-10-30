@@ -2,7 +2,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from feederboard.display import (
+from feederboard.led.display import (
     AIRLINES, AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_OUTLINE,
     MILITARY_SERVICES, Matrix, WHITE,
     airline_for_callsign,
@@ -13,7 +13,7 @@ from feederboard.display import (
     military_logo, military_service_for_flight, operator_logo,
     state_boundary_polylines,
 )
-from feederboard.models import Aircraft, FlightMetadata, utcnow
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 
 
 class DisplayTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class DisplayTests(unittest.TestCase):
 
     def test_single_view_retains_prefix_without_an_airline_logo(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='JZA539')
-        with patch('feederboard.display.operator_logo', return_value=None):
+        with patch('feederboard.led.display.operator_logo', return_value=None):
             matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='ACA', marketed_ident='ACA8539'))
         number = Matrix()
         number.text(46, 4, 'AC8539', WHITE)

@@ -18,7 +18,7 @@ recognizable labels and names without runtime network requests.
 
 To refresh the reference, download the upstream `airports.csv` and run
 `python3 scripts/build_airport_reference.py /path/to/airports.csv`, saving its
-JSON output as `feederboard/assets/airport_codes.json`. Review the data diff
+JSON output as `feederboard/core/assets/airport_codes.json`. Review the data diff
 before replacing the bundled reference.
 
 `ne_50m_coastline.geojson` is the 1:50m coastline dataset from

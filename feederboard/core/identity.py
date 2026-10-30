@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 import struct
 import zlib
-from .canvas import RGB
+RGB = tuple[int, int, int]
 
 @dataclass(frozen=True)
 class AirlineBrand:

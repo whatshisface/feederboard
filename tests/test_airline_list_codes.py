@@ -5,16 +5,14 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from feederboard.config import AppConfig
-from feederboard.display import draw_flight_list, flight_list_color, flight_list_values, Matrix
-from feederboard.identity import AIRLINES
-from feederboard.models import Aircraft, FlightMetadata, utcnow
-from feederboard.presentation import (
-    airline_list_codes, flight_aliases, flight_summary, list_flight_ident,
-    normalize_flight, passenger_ident, single_flight_ident,
-)
-from feederboard.selection import FilteredTracker
-from feederboard.tracker import AircraftTracker
+from feederboard.core.config import AppConfig
+from feederboard.led.display import draw_flight_list, flight_list_color, flight_list_values, Matrix
+from feederboard.core.identity import AIRLINES
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
+from feederboard.core.presentation import airline_list_codes, flight_aliases, flight_summary, list_flight_ident, normalize_flight, passenger_ident
+from feederboard.led.presentation import single_flight_ident
+from feederboard.core.selection import FilteredTracker
+from feederboard.core.tracker import AircraftTracker
 
 
 class AirlineListCodeTests(unittest.TestCase):
@@ -59,7 +57,7 @@ class AirlineListCodeTests(unittest.TestCase):
         metadata = FlightMetadata('SWA', 'DCA', 'IAD', 'B738', marketed_ident='SWA456',
                                   identity_basis='commercial_number', codeshares=('UAL567',))
         before = asdict(metadata)
-        with patch('feederboard.providers.urlopen') as network:
+        with patch('feederboard.core.providers.urlopen') as network:
             self.assertEqual(list_flight_ident(aircraft, metadata), 'SW456')
             self.assertEqual(flight_summary(aircraft, metadata)['flight'], 'WN456')
             self.assertEqual(single_flight_ident(aircraft, metadata), 'WN456')

@@ -1,34 +1,8 @@
 """Scene timing and stable list paging, independent of I/O and rendering."""
 from __future__ import annotations
 from dataclasses import dataclass, replace
-from .models import Aircraft, FlightMetadata
-from .tracker import AircraftTracker, distance_nm
-
-@dataclass
-class EmptyFeedReconnect:
-    """Request receiver resets when a previously active feed becomes empty."""
-
-    retry_seconds: float = 60.0
-    saw_aircraft: bool = False
-    next_retry: float | None = None
-
-    def update(self, has_aircraft: bool, now: float) -> bool:
-        if has_aircraft:
-            self.saw_aircraft = True
-            self.next_retry = None
-            return False
-        if not self.saw_aircraft:
-            return False
-        if self.next_retry is None or now >= self.next_retry:
-            self.next_retry = now + self.retry_seconds
-            return True
-        return False
-
-    def limit_deadline(self, deadline: float) -> float:
-        if self.next_retry is None:
-            return deadline
-        return min(deadline, self.next_retry)
-
+from ..core.models import Aircraft, FlightMetadata
+from ..core.tracker import AircraftTracker, distance_nm
 
 @dataclass
 class FlightRotation:

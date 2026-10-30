@@ -10,8 +10,9 @@ import sys
 import time
 from typing import Protocol
 
-from .config import AppConfig
-from .models import Aircraft, DisplayFrame, FlightMetadata, utcnow
+from ..core.config import AppConfig
+from ..core.models import Aircraft, FlightMetadata, utcnow
+from .models import DisplayFrame
 
 RGB = tuple[int, int, int]
 BLACK: RGB = (0, 0, 0)
@@ -24,7 +25,7 @@ AIRPORT_RUNWAY_SCALE = 1.6
 
 
 from .canvas import Matrix, FONT
-from .identity import (
+from ..core.identity import (
     AIRLINES, UNKNOWN_AIRLINE, LOGO_ROOT, ASSET_DIRECTORY, COASTLINE_PATH,
     STATE_BOUNDARIES_PATH, MAJOR_AIRPORT_RUNWAYS_PATH, MARKETING_CARRIERS,
     MANUFACTURERS, MILITARY_SERVICES, AirlineBrand, ManufacturerBrand, MilitaryService,
@@ -33,7 +34,8 @@ from .identity import (
     military_logo, flight_number,
     airline_display_color,
 )
-from .presentation import display_carrier, list_flight_ident, route_label, single_flight_ident
+from ..core.presentation import display_carrier, list_flight_ident, route_label
+from .presentation import single_flight_ident
 
 
 log = logging.getLogger(__name__)

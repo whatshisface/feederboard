@@ -8,13 +8,13 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from feederboard.app import _run_session, run
-from feederboard.config import AppConfig, build_parser
-from feederboard.control import ControlState, scheduled_on
-from feederboard.models import Aircraft, utcnow
-from feederboard.selection import FilteredTracker
-from feederboard.tracker import AircraftTracker
-from feederboard.web import ControlServer
+from feederboard.led.app import _run_session, run
+from feederboard.core.config import AppConfig, build_parser
+from feederboard.core.control import ControlState, scheduled_on
+from feederboard.core.models import Aircraft, utcnow
+from feederboard.core.selection import FilteredTracker
+from feederboard.core.tracker import AircraftTracker
+from feederboard.led.web import ControlServer
 from test_features import CaptureDisplay
 
 
@@ -47,10 +47,10 @@ class ControlTests(unittest.TestCase):
                     if clock[0] >= 40:
                         shutdown.set()
                     return generation
-                with patch('feederboard.app.AircraftTracker', return_value=tracker), \
-                     patch('feederboard.app.time.monotonic', side_effect=lambda: clock[0]), \
+                with patch('feederboard.core.runtime.AircraftTracker', return_value=tracker), \
+                     patch('feederboard.led.app.time.monotonic', side_effect=lambda: clock[0]), \
                      patch.object(tracker, 'wait_for_change', side_effect=advance_clock), \
-                     patch('feederboard.providers.urlopen') as network:
+                     patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(_run_session(config, ControlState(config), 0, shutdown, display), 0)
                     network.assert_not_called()
                 # t=0 and t=10: first single phase; t=20: map; t=30: next single phase.
@@ -100,7 +100,7 @@ class ControlTests(unittest.TestCase):
                 control.update_config(dict(brightness=1), 0)
             with self.assertRaises(ValueError):
                 control.update_config(dict(brightness=101), 1)
-            with patch('feederboard.control.os.replace', side_effect=OSError):
+            with patch('feederboard.core.control.os.replace', side_effect=OSError):
                 with self.assertRaises(OSError):
                     control.update_config(dict(brightness=2), 1)
             self.assertEqual(control.config.brightness, 42)
@@ -115,14 +115,14 @@ class ControlTests(unittest.TestCase):
         rows = selected.closest(0, 0, 1)
         self.assertEqual([row[0].callsign for row in rows], ['AAL123', 'DAL9'])
         self.assertGreater(rows[0][1], 50)
-        with patch('feederboard.tracker.utcnow', return_value=now + timedelta(seconds=61)):
+        with patch('feederboard.core.tracker.utcnow', return_value=now + timedelta(seconds=61)):
             self.assertEqual(selected.closest(0, 0, None), [])
 
     def test_paused_transport_does_not_reserve_budget_or_request(self):
-        from feederboard.providers import ApiTransport
+        from feederboard.core.providers import ApiTransport
         database = Mock()
         transport = ApiTransport(database, request_allowed=lambda: False)
-        with patch('feederboard.providers.urlopen') as network:
+        with patch('feederboard.core.providers.urlopen') as network:
             self.assertIsNone(transport.get(None, 'fr24', 'flight'))
         database.reserve_request.assert_not_called()
         network.assert_not_called()
@@ -143,8 +143,8 @@ class ControlTests(unittest.TestCase):
             config = AppConfig(gathering_enabled=False, screen_enabled=False, scene='list', once=True,
                                cache_database_file=str(Path(folder) / 'cache.db'), status_file='')
             control, display = ControlState(config), CaptureDisplay()
-            with patch('feederboard.app.receive_forever') as receiver, \
-                 patch('feederboard.providers.urlopen') as network:
+            with patch('feederboard.core.runtime.receive_forever') as receiver, \
+                 patch('feederboard.core.providers.urlopen') as network:
                 self.assertEqual(_run_session(config, control, 0, threading.Event(), display), 0)
             receiver.assert_not_called()
             network.assert_not_called()
@@ -161,12 +161,12 @@ class ControlTests(unittest.TestCase):
                 publish(status)
                 if status.get('error'):
                     control.update_config({'brightness': 42}, control.revision)
-            with patch('feederboard.app.ControlState', return_value=control), \
-                 patch('feederboard.app.ControlServer') as server, \
-                 patch('feederboard.app.TerminalDisplay', return_value=CaptureDisplay()), \
-                 patch('feederboard.app._run_session', side_effect=[OSError('bad cache path'), 0]) as session, \
+            with patch('feederboard.led.app.ControlState', return_value=control), \
+                 patch('feederboard.led.app.ControlServer') as server, \
+                 patch('feederboard.led.app.TerminalDisplay', return_value=CaptureDisplay()), \
+                 patch('feederboard.led.app._run_session', side_effect=[OSError('bad cache path'), 0]) as session, \
                  patch.object(control, 'publish', side_effect=correct_error), \
-                 self.assertLogs('feederboard.app', 'ERROR'):
+                 self.assertLogs('feederboard.led.app', 'ERROR'):
                 self.assertEqual(run(config), 0)
             self.assertEqual(session.call_count, 2)
             self.assertEqual(session.call_args.args[0].brightness, 42)
@@ -183,7 +183,7 @@ class ControlTests(unittest.TestCase):
                 stop.wait(2)
                 if stop.is_set():
                     stopped.set()
-            with patch('feederboard.app.receive_forever', side_effect=receiver):
+            with patch('feederboard.core.runtime.receive_forever', side_effect=receiver):
                 self.assertEqual(_run_session(config, control, 0, threading.Event(), display), -1)
             self.assertTrue(stopped.is_set())
 

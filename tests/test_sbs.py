@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import unittest
 
-from feederboard.sbs import parse_message
+from feederboard.core.sbs import parse_message
 
 
 class SbsTests(unittest.TestCase):

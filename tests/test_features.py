@@ -5,15 +5,15 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from feederboard.app import run
-from feederboard.config import AppConfig
-from feederboard.diagnostics import diagnose, write_status
-from feederboard.display import Matrix, MatrixDisplay, draw_overview
-from feederboard.models import Aircraft, utcnow
-from feederboard.preferences import brightness_at
-from feederboard.receiver import FeedHealth, replay_forever, replay_records
-from feederboard.selection import FilteredTracker
-from feederboard.tracker import AircraftTracker
+from feederboard.led.app import run
+from feederboard.core.config import AppConfig
+from feederboard.core.diagnostics import diagnose, write_status
+from feederboard.led.display import Matrix, MatrixDisplay, draw_overview
+from feederboard.core.models import Aircraft, utcnow
+from feederboard.led.preferences import brightness_at
+from feederboard.core.receiver import FeedHealth, replay_forever, replay_records
+from feederboard.core.selection import FilteredTracker
+from feederboard.core.tracker import AircraftTracker
 from test_reliability import message
 import threading
 
@@ -110,7 +110,7 @@ class DisplayPreferenceTests(unittest.TestCase):
         started = utcnow()
         for index in range(8):
             now = started + timedelta(seconds=index * 60)
-            with patch('feederboard.tracker.utcnow', return_value=now):
+            with patch('feederboard.core.tracker.utcnow', return_value=now):
                 tracker.update(Aircraft('ABC123', now, latitude=index, longitude=0))
         self.assertEqual(tracker.aircraft('ABC123').trail, ((5, 0), (6, 0), (7, 0)))
 
@@ -125,7 +125,7 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
             waits = []
             stop = threading.Event()
             stop.wait = lambda delay: waits.append(delay) or False
-            with patch('feederboard.receiver.time.monotonic', return_value=100):
+            with patch('feederboard.core.receiver.time.monotonic', return_value=100):
                 replay_forever(tracker, path, stop, health, speed=2)
             self.assertEqual(waits, [0, 5])
             self.assertEqual(tracker.aircraft('ABC123').altitude_ft, 20000)
@@ -154,9 +154,9 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
             config = AppConfig(replay=str(path), replay_interval=.001,
                 cache_database_file=str(Path(directory) / 'cache.db'),
                 status_file=str(Path(directory) / 'status.json'), flightradar_api_key='EXAMPLE')
-            with patch('feederboard.app.TerminalDisplay', return_value=display), \
-                 patch('feederboard.providers.urlopen', side_effect=AssertionError('offline replay used network')) as network, \
-                 patch('feederboard.receiver.socket.create_connection', side_effect=AssertionError('offline replay used receiver')) as receiver:
+            with patch('feederboard.led.app.TerminalDisplay', return_value=display), \
+                 patch('feederboard.core.providers.urlopen', side_effect=AssertionError('offline replay used network')) as network, \
+                 patch('feederboard.core.receiver.socket.create_connection', side_effect=AssertionError('offline replay used receiver')) as receiver:
                 self.assertEqual(run(config), 0)
             network.assert_not_called()
             receiver.assert_not_called()
@@ -178,7 +178,7 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
             for scene in ('single', 'map', 'list'):
                 with self.subTest(scene=scene):
                     display = CaptureDisplay()
-                    with patch('feederboard.app.TerminalDisplay', return_value=display):
+                    with patch('feederboard.led.app.TerminalDisplay', return_value=display):
                         code = run(AppConfig(replay=str(path), scene=scene, cache_database_file=str(Path(directory) / 'cache.db'), status_file=''))
                     self.assertEqual(code, 0)
                     self.assertTrue(display.frames)
@@ -191,7 +191,7 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
             display = CaptureDisplay()
             config = AppConfig(replay=str(path), replay_interval=.001, pin='DEF456',
                                cache_database_file=str(Path(directory) / 'cache.db'), status_file='')
-            with patch('feederboard.app.TerminalDisplay', return_value=display):
+            with patch('feederboard.led.app.TerminalDisplay', return_value=display):
                 self.assertEqual(run(config), 0)
             self.assertEqual(display.flight_ids[-1], 'DEF456')
 
@@ -201,7 +201,7 @@ class ReplayAndDiagnosticTests(unittest.TestCase):
             config = AppConfig(replay=str(Path(directory) / 'missing.sbs'),
                 cache_database_file=str(Path(directory) / 'cache.db'),
                 status_file=str(Path(directory) / 'status.json'))
-            with patch('feederboard.app.TerminalDisplay', return_value=display), self.assertLogs('feederboard.receiver', 'ERROR'):
+            with patch('feederboard.led.app.TerminalDisplay', return_value=display), self.assertLogs('feederboard.core.receiver', 'ERROR'):
                 self.assertEqual(run(config), 1)
             status = json.loads(Path(config.status_file).read_text())
             self.assertFalse(status['running'])

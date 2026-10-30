@@ -9,9 +9,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from feederboard.cache import CacheDatabase
-from feederboard.marketing import INCOMPLETE_ROUTE_RETRY_SECONDS, MarketingCarrierResolver
-from feederboard.models import FlightMetadata
+from feederboard.core.cache import CacheDatabase
+from feederboard.core.marketing import INCOMPLETE_ROUTE_RETRY_SECONDS, MarketingCarrierResolver
+from feederboard.core.models import FlightMetadata
 
 
 class RouteRefreshTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class RouteRefreshTests(unittest.TestCase):
                 resolver._database.put_flight('UAL8183', cached, time.time() + 86400)
                 now = time.time()
                 before = self.saved(resolver)
-                with patch('feederboard.marketing.time.time', return_value=now), \
+                with patch('feederboard.core.marketing.time.time', return_value=now), \
                      patch.object(resolver._providers, 'flightradar', return_value=result) as lookup:
                     self.assertEqual(resolver.resolve('UAL8183', 'UAL', 'ABC123'), cached)
                     self.assertEqual(resolver.resolve('UAL8183', 'UAL', 'DIFFERENT'), cached)
@@ -65,7 +65,7 @@ class RouteRefreshTests(unittest.TestCase):
                 self.assertEqual(after['route_retry_after'], now + INCOMPLETE_ROUTE_RETRY_SECONDS)
                 for field in before.keys() - {'route_retry_after'}:
                     self.assertEqual(before[field], after[field], field)
-                with patch('feederboard.marketing.time.time', return_value=now + INCOMPLETE_ROUTE_RETRY_SECONDS), \
+                with patch('feederboard.core.marketing.time.time', return_value=now + INCOMPLETE_ROUTE_RETRY_SECONDS), \
                      patch.object(resolver._providers, 'flightradar', return_value=FlightMetadata('UAL', 'IAH', 'IAD')) as lookup:
                     self.assertEqual(resolver.resolve('UAL8183', 'UAL').destination, 'IAD')
                     lookup.assert_called_once()
@@ -76,7 +76,7 @@ class RouteRefreshTests(unittest.TestCase):
                 resolver = self.resolver(flightradar_enabled=not disabled)
                 cached = FlightMetadata('UAL', 'IAH')
                 resolver._database.put_flight('UAL8183', cached, time.time() + 86400)
-                with patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(resolver.cached_or_fallback('UAL8183', 'UAL'), cached)
                     if disabled:
                         self.assertEqual(resolver.resolve('UAL8183', 'UAL'), cached)
@@ -95,7 +95,7 @@ class RouteRefreshTests(unittest.TestCase):
         resolver = self.resolver()
         partial = FlightMetadata('UAL', 'IAH', aircraft_type='A319')
         now = time.time()
-        with patch('feederboard.marketing.time.time', return_value=now), \
+        with patch('feederboard.core.marketing.time.time', return_value=now), \
              patch.object(resolver._providers, 'flightradar', return_value=partial) as lookup:
             self.assertEqual(resolver.resolve('UAL8183', 'UAL'), partial)
             self.assertEqual(resolver.resolve('UAL8183', 'UAL'), partial)
@@ -150,7 +150,7 @@ class RouteRefreshTests(unittest.TestCase):
         resolver._database.put_flight('UAL8183', FlightMetadata('UAL', 'IAH'), time.time() + 86400)
         payload = {'data': [{'flight': 'UA8183', 'orig_icao': 'KIAH', 'dest_icao': 'KIAD',
                              'hex': 'ABC123', 'flight_ended': False}]}
-        with patch('feederboard.providers.urlopen', return_value=StringIO(json.dumps(payload))) as network:
+        with patch('feederboard.core.providers.urlopen', return_value=StringIO(json.dumps(payload))) as network:
             self.assertEqual(resolver.resolve('UAL8183', 'UAL', 'ABC123').destination, 'IAD')
             network.assert_called_once()
         self.assertEqual(resolver.usage()[0]['requests'], 1)
@@ -165,7 +165,7 @@ class RouteRefreshTests(unittest.TestCase):
                     hour = int(time.time() // 3600)
                     resolver._database.reserve_request('flightradar24', 'flights', 0, 1)
                     resolver._database.record_response('flightradar24', 'flights', True, hour, 1, 1)
-                with patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(resolver.resolve('UAL8183', 'UAL'), cached)
                     self.assertEqual(resolver.resolve('UAL8183', 'UAL'), cached)
                     network.assert_not_called()

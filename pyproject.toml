@@ -15,12 +15,15 @@ panel = ["pillow>=10", "rgbmatrix @ git+https://github.com/hzeller/rpi-rgb-led-m
 test = ["pillow>=10"]
 
 [project.scripts]
-feederboard = "feederboard.app:main"
-feederboard-panel-test = "feederboard.panel_color_test:main"
+feederboard = "feederboard.led.app:main"
+feederboard-panel-test = "feederboard.led.panel_color_test:main"
 
 [tool.setuptools]
-packages = ["feederboard"]
 include-package-data = false
 
+[tool.setuptools.packages.find]
+include = ["feederboard*"]
+
 [tool.setuptools.package-data]
-feederboard = ["web.html", "assets/*.json", "assets/*.geojson", "assets/README.md", "assets/airline-logos/flightaware_logos/*.png", "assets/airline-logos/radarbox_logos/AIB.png", "assets/airline-logos/radarbox_logos/RCH.png", "assets/airline-logos/radarbox_banners/BBA.png", "assets/airline-logos/fr24_banners/EMB.png", "assets/airline-logos/fr24_banners/GLF.png"]
+"feederboard.led" = ["web.html"]
+"feederboard.core" = ["assets/*.json", "assets/*.geojson", "assets/README.md", "assets/airline-logos/flightaware_logos/*.png", "assets/airline-logos/radarbox_logos/AIB.png", "assets/airline-logos/radarbox_logos/RCH.png", "assets/airline-logos/radarbox_banners/BBA.png", "assets/airline-logos/fr24_banners/EMB.png", "assets/airline-logos/fr24_banners/GLF.png"]

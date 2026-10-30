@@ -5,13 +5,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from feederboard.app import build_parser, run
-from feederboard.config import AppConfig, PANEL_CONFIG_KEYS, load_config
-from feederboard.control import ControlState
-from feederboard.display import (
+from feederboard.led.app import build_parser, run
+from feederboard.core.config import AppConfig, PANEL_CONFIG_KEYS, load_config
+from feederboard.core.control import ControlState
+from feederboard.led.display import (
     Matrix, PanelDisplay, TerminalDisplay, build_frame, draw_flight_list, draw_matrix, draw_overview,
 )
-from feederboard.models import Aircraft, FlightMetadata, utcnow
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 
 
 class FakeCanvas:
@@ -194,12 +194,12 @@ class DisplayLifecycleTests(unittest.TestCase):
             if status.get('error'):
                 control.config = AppConfig(display='panel', web_enabled=True)
                 control.revision += 1
-        with patch('feederboard.app.ControlState', return_value=control), \
-             patch('feederboard.app.ControlServer'), \
-             patch('feederboard.app.PanelDisplay', side_effect=[first, RuntimeError('init failed'), replacement]) as panels, \
-             patch('feederboard.app._run_session', side_effect=session), \
+        with patch('feederboard.led.app.ControlState', return_value=control), \
+             patch('feederboard.led.app.ControlServer'), \
+             patch('feederboard.led.app.PanelDisplay', side_effect=[first, RuntimeError('init failed'), replacement]) as panels, \
+             patch('feederboard.led.app._run_session', side_effect=session), \
              patch.object(control, 'publish', side_effect=restore), \
-             self.assertLogs('feederboard.app', 'ERROR'):
+             self.assertLogs('feederboard.led.app', 'ERROR'):
             self.assertEqual(run(control.config), 0)
         self.assertEqual(sessions, 2)
         self.assertEqual(panels.call_count, 3)
@@ -220,10 +220,10 @@ class DisplayLifecycleTests(unittest.TestCase):
                 return 0
             control.revision += 1
             return -1
-        with patch('feederboard.app.ControlState', return_value=control), \
-             patch('feederboard.app.PanelDisplay', side_effect=[first, second]) as panels, \
-             patch('feederboard.app.TerminalDisplay', return_value=terminal), \
-             patch('feederboard.app._run_session', side_effect=session):
+        with patch('feederboard.led.app.ControlState', return_value=control), \
+             patch('feederboard.led.app.PanelDisplay', side_effect=[first, second]) as panels, \
+             patch('feederboard.led.app.TerminalDisplay', return_value=terminal), \
+             patch('feederboard.led.app._run_session', side_effect=session):
             self.assertEqual(run(control.config), 0)
         self.assertEqual(panels.call_count, 2)
         first.close.assert_called_once()
@@ -244,9 +244,9 @@ class DisplayLifecycleTests(unittest.TestCase):
                 return 0
             control.revision += 1
             return -1
-        with patch('feederboard.app.ControlState', return_value=control), \
-             patch('feederboard.app.PanelDisplay', side_effect=[first, second]) as panels, \
-             patch('feederboard.app._run_session', side_effect=session):
+        with patch('feederboard.led.app.ControlState', return_value=control), \
+             patch('feederboard.led.app.PanelDisplay', side_effect=[first, second]) as panels, \
+             patch('feederboard.led.app._run_session', side_effect=session):
             self.assertEqual(run(control.config), 0)
         self.assertEqual(panels.call_count, 2)
         self.assertEqual(panels.call_args.args[0].led_gpio_slowdown, 4)
