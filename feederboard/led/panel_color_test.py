@@ -67,7 +67,7 @@ def run_color_test(display: PanelDisplay) -> None:
 def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     preliminary = argparse.ArgumentParser(add_help=False)
-    preliminary.add_argument('--config', default='feederboard.json')
+    preliminary.add_argument('--config', default='feederboard.yaml')
     selected, _ = preliminary.parse_known_args(argv)
     required = any(arg == '--config' or arg.startswith('--config=') for arg in argv)
     parser = build_parser(load_config(selected.config, required=required), selected.config)

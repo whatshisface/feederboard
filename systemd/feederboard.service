@@ -9,7 +9,7 @@ User=boarduser
 Group=boarduser
 WorkingDirectory=/path/to/feederboard
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/path/to/feederboard/.venv/bin/python -m feederboard --config /path/to/feederboard/feederboard.json
+ExecStart=/path/to/feederboard/.venv/bin/python -m feederboard --config /path/to/feederboard/feederboard.yaml
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30

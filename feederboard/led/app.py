@@ -347,7 +347,7 @@ def _render_session(session, control, revision, shutdown, display):
 
 def main() -> None:
     config_parser = argparse.ArgumentParser(add_help=False)
-    config_parser.add_argument('--config', default='feederboard.json')
+    config_parser.add_argument('--config', default='feederboard.yaml')
     preliminary, _ = config_parser.parse_known_args()
     required = any(arg == '--config' or arg.startswith('--config=') for arg in sys.argv[1:])
     parser = build_parser(load_config(preliminary.config, required=required), preliminary.config)

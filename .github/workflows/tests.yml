@@ -21,7 +21,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Replay smoke test without receiver or API access
         run: >-
-          python -m feederboard --config feederboard.example.json
+          python -m feederboard --config feederboard.example.yaml
           --replay examples/demo.sbs --replay-speed 10
           --display terminal --cache-database-file /tmp/feederboard-ci.sqlite3
           --status-file /tmp/feederboard-ci-status.json > /tmp/feederboard-ci-output.txt
