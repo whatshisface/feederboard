@@ -99,6 +99,10 @@ class AppConfig:
     flightaware_api_key: str = ''
     flightradar_enabled: bool = True
     flightaware_enabled: bool = True
+    flightaware_daily_limit_usd: float = 1.0
+    flightaware_monthly_limit_usd: float = 9.5
+    flightaware_usage_check_seconds: float = 600
+    flightaware_request_cost_usd: float = .005
     cache_database_file: str = 'feederboard-cache.sqlite3'
     flight_cache_seconds: float = DEFAULT_FLIGHT_CACHE_SECONDS
     metadata_retry_seconds: float = 30
@@ -112,6 +116,7 @@ class AppConfig:
     map_api_lookups: bool = False
     airport_overrides: dict[str, str] = field(default_factory=dict)
     airline_color_overrides: dict[str, tuple[int, int, int]] = field(default_factory=dict)
+    map_background_brightness: float = 100
     map_radius_miles: float = 200
     map_zoom_levels: tuple[float, ...] = (1.0, 2.0, 3.0)
     brightness: float = 100
@@ -140,7 +145,7 @@ class AppConfig:
 
     def __post_init__(self) -> None:
         optional = {'min_altitude_ft', 'max_altitude_ft', 'max_distance_nm'}
-        float_keys = {'latitude', 'longitude', 'max_distance_nm', 'brightness',
+        float_keys = {'map_background_brightness', 'latitude', 'longitude', 'max_distance_nm', 'brightness',
                       'night_brightness', 'replay_interval', 'replay_speed'}
         for field in fields(self):
             value = getattr(self, field.name)
@@ -156,7 +161,7 @@ class AppConfig:
             elif field.name in INTEGER_KEYS:
                 if type(value) is not int:
                     raise ValueError(f'{field.name} must be an integer')
-            elif field.name in float_keys or field.name.endswith('_seconds') or field.name == 'map_radius_miles':
+            elif field.name in float_keys or field.name.endswith(('_seconds', '_usd')) or field.name == 'map_radius_miles':
                 if type(value) not in (int, float) or not math.isfinite(value):
                     raise ValueError(f'{field.name} must be a finite number')
             elif type(field.default) is bool:
@@ -166,6 +171,13 @@ class AppConfig:
                 raise ValueError(f'{field.name} must be a string')
         if self.display not in {'terminal', 'panel'}:
             raise ValueError('display must be terminal or panel')
+        for name in ('flightaware_daily_limit_usd', 'flightaware_monthly_limit_usd'):
+            if not 0 <= getattr(self, name) <= 1_000_000:
+                raise ValueError(f'{name} must be within 0..1000000; zero blocks paid calls')
+        if not 0 < self.flightaware_request_cost_usd <= 1_000_000:
+            raise ValueError('flightaware_request_cost_usd must be positive and at most 1000000')
+        if not 60 <= self.flightaware_usage_check_seconds <= 3600:
+            raise ValueError('flightaware_usage_check_seconds must be within 60..3600')
         if self.led_hardware_mapping not in {'regular', 'adafruit-hat', 'adafruit-hat-pwm', 'classic'}:
             raise ValueError('led_hardware_mapping must be regular, adafruit-hat, adafruit-hat-pwm, or classic')
         if sorted(self.led_rgb_sequence) != ['B', 'G', 'R']:
@@ -207,6 +219,8 @@ class AppConfig:
             raise ValueError('max_distance_nm must be positive')
         if self.min_altitude_ft is not None and self.max_altitude_ft is not None and self.min_altitude_ft > self.max_altitude_ft:
             raise ValueError('min_altitude_ft must not exceed max_altitude_ft')
+        if not 0 <= self.map_background_brightness <= 1000:
+            raise ValueError('map_background_brightness must be within 0..1000')
         for name in ('brightness', 'night_brightness'):
             if not 0 <= getattr(self, name) <= 100:
                 raise ValueError(f'{name} must be within 0..100')
@@ -276,6 +290,9 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.jso
                     flightaware_api_key=os.getenv('FLIGHTAWARE_API_KEY', ''), config=config_path)
     for field in fields(AppConfig):
         name = field.name
+        if name == 'map_background_brightness':
+            parser.set_defaults(**{name: defaults[name]})
+            continue
         kwargs = {'default': defaults[name]}
         if type(field.default) is bool:
             kwargs['action'] = argparse.BooleanOptionalAction
@@ -285,7 +302,7 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.jso
             kwargs['type'] = parse_map_zoom_levels
         elif name in INTEGER_KEYS:
             kwargs['type'] = int
-        elif name.endswith('_seconds') or name in {'latitude', 'longitude', 'map_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
+        elif name.endswith(('_seconds', '_usd')) or name in {'latitude', 'longitude', 'map_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
             kwargs['type'] = float
         else:
             kwargs['type'] = str

@@ -366,6 +366,25 @@ class DisplayTests(unittest.TestCase):
         }
         self.assertEqual(runway_pixels, {AIRPORT_RUNWAY})
 
+    def test_map_background_brightness_changes_only_outlines(self):
+        normal = draw_overview([], 38.8512, -77.0402, 200)
+        brighter = draw_overview([], 38.8512, -77.0402, 200,
+                                 background_brightness=200)
+        hidden = draw_overview([], 38.8512, -77.0402, 200,
+                               background_brightness=0)
+        changed = 0
+        for original_row, bright_row, hidden_row in zip(normal.pixels, brighter.pixels, hidden.pixels):
+            for original, bright, dark in zip(original_row, bright_row, hidden_row):
+                if original not in {WHITE, AIRPORT_MARKER}:
+                    changed += 1
+                    for before, after in zip(original, bright):
+                        self.assertLessEqual(abs(after - before * 2), 1)
+                    self.assertEqual(dark, BLACK)
+                else:
+                    self.assertEqual(bright, original)
+                    self.assertEqual(dark, original)
+        self.assertGreater(changed, 0)
+
     def test_overview_draws_coastline_beneath_markers(self):
         matrix = draw_overview([], 38.8512, -77.0402, 200)
         coast_pixels = [

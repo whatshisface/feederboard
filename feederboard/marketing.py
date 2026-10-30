@@ -9,6 +9,7 @@ from .cache import CACHE_VERSION, DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_S
 from .models import FlightMetadata
 from .airports import airport_override
 from .credit_usage import CreditUsage
+from .flightaware_usage import FlightAwareUsage, SPEND_LIMIT_REASONS
 from .providers import (
     AirportCodeResolver, ApiTransport, FlightProviders,
     marketed_icao_from_response, metadata_from_flightradar_response, metadata_from_response,
@@ -29,12 +30,18 @@ class MarketingCarrierResolver:
                  flight_cache_seconds: float = DISK_CACHE_SECONDS,
                  api_hourly_limit: int = 0, api_daily_limit: int = 0, request_allowed=None,
                  check_credit_usage: bool = False, credit_check_session: str = "",
-                 airport_overrides=None) -> None:
+                 airport_overrides=None, flightaware_daily_limit_usd=1.0,
+                 flightaware_monthly_limit_usd=9.5, flightaware_usage_check_seconds=600,
+                 flightaware_request_cost_usd=.005) -> None:
         self._database = CacheDatabase(cache_database_path, legacy_metadata_path, legacy_airport_path)
         fr24 = flightradar_api_key if flightradar_enabled else None
         fa = flightaware_api_key if flightaware_enabled else None
         self._credit_usage = CreditUsage(self._database, fr24, api_daily_limit, request_allowed, credit_check_session) if fr24 and check_credit_usage else None
-        self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed, self._credit_usage)
+        self._flightaware_usage = FlightAwareUsage(
+            self._database, fa, flightaware_daily_limit_usd, flightaware_monthly_limit_usd,
+            flightaware_usage_check_seconds, flightaware_request_cost_usd, request_allowed) if fa else None
+        self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed,
+                                       self._credit_usage, self._flightaware_usage)
         self._airport_overrides = airport_overrides or {}
         self._airports = AirportCodeResolver(fr24, self._database, self._transport)
         self._providers = FlightProviders(fr24, fa, self._airports, self._transport)
@@ -48,6 +55,10 @@ class MarketingCarrierResolver:
         self.last_lookup_success = False
 
     def refresh_usage(self):
+        if self._flightaware_usage:
+            self._flightaware_usage.refresh()
+            if not self.spend_status()['blocked'] and (self._transport.last_error or '').startswith('FlightAware'):
+                self._transport.last_error = None
         if self._credit_usage:
             self._credit_usage.refresh()
             if not self._credit_usage.snapshot()['blocked'] and (self._transport.last_error or '').startswith(
@@ -57,10 +68,17 @@ class MarketingCarrierResolver:
     def credit_status(self):
         return self._credit_usage.snapshot() if self._credit_usage else {'enabled': False, 'blocked': False}
 
+    def spend_status(self):
+        return self._flightaware_usage.snapshot() if self._flightaware_usage else {'enabled': False, 'blocked': False}
+
     @property
     def last_error(self):
-        status = self.credit_status()
-        return status.get('error') or self._transport.last_error
+        # Spending ceilings are intentional pauses, not display faults. Keep
+        # their reasons in spend_status, but do not light the API-error pixel
+        # or hide a genuine error from the other provider behind that pause.
+        errors = (self.credit_status().get('error'), self.spend_status().get('error'),
+                  self._transport.last_error)
+        return next((error for error in errors if error and error not in SPEND_LIMIT_REASONS), None)
 
     def with_aircraft_cache(self, icao: str, metadata: FlightMetadata,
                             observed_registration: str | None = None) -> FlightMetadata:
