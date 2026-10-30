@@ -3,8 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
-from feederboard.display import BLACK
-from feederboard.panel_color_test import (
+from feederboard.led.display import BLACK
+from feederboard.led.panel_color_test import (
     FULL_SCREEN_COLORS, SCENE_DURATION_SECONDS, SWATCHES,
     build_color_test_pattern, color_test_scenes, run_color_test,
     main,
@@ -50,8 +50,8 @@ class PanelColorTestPatternTests(unittest.TestCase):
         scenes = color_test_scenes()
 
         with (
-            patch("feederboard.panel_color_test.color_test_scenes", return_value=scenes),
-            patch("feederboard.panel_color_test.time.sleep") as sleep,
+            patch("feederboard.led.panel_color_test.color_test_scenes", return_value=scenes),
+            patch("feederboard.led.panel_color_test.time.sleep") as sleep,
             patch("builtins.print"),
         ):
             run_color_test(display)
@@ -67,9 +67,9 @@ class PanelColorTestPatternTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'panel.json'
             path.write_text('{"led_rgb_sequence":"RGB","led_gpio_slowdown":3}', encoding='utf-8')
-            with patch('feederboard.panel_color_test.PanelDisplay') as display, \
-                 patch('feederboard.panel_color_test.run_color_test') as run, \
-                 patch('feederboard.providers.urlopen') as network:
+            with patch('feederboard.led.panel_color_test.PanelDisplay') as display, \
+                 patch('feederboard.led.panel_color_test.run_color_test') as run, \
+                 patch('feederboard.core.providers.urlopen') as network:
                 main(['--config', str(path), '--led-gpio-slowdown', '4', '--led-show-refresh-rate'])
                 config = display.call_args.args[0]
                 self.assertEqual(config.led_rgb_sequence, 'RGB')
@@ -80,9 +80,9 @@ class PanelColorTestPatternTests(unittest.TestCase):
                 network.assert_not_called()
 
     def test_interrupt_still_clears_panel(self):
-        with patch('feederboard.panel_color_test.PanelDisplay') as display, \
-             patch('feederboard.panel_color_test.load_config', return_value={}), \
-             patch('feederboard.panel_color_test.run_color_test', side_effect=KeyboardInterrupt):
+        with patch('feederboard.led.panel_color_test.PanelDisplay') as display, \
+             patch('feederboard.led.panel_color_test.load_config', return_value={}), \
+             patch('feederboard.led.panel_color_test.run_color_test', side_effect=KeyboardInterrupt):
             main([])
             display.return_value.close.assert_called_once()
 

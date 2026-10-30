@@ -2,8 +2,8 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from feederboard.marketing import MarketingCarrierResolver
-from feederboard.providers import FlightProviders
+from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.providers import FlightProviders
 
 
 class FlightQueryTests(unittest.TestCase):

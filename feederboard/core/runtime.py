@@ -1,0 +1,204 @@
+"""UI-independent flight tracking lifecycle and read/query API.
+
+Create and use a session on one owner thread. Receiver and metadata I/O run in
+background workers; cached queries never make HTTP requests. Front ends decide
+which flights to enrich and when to redraw. Each process owns its live tracker,
+but may use the same on-disk configuration, assets and SQLite cache.
+"""
+from __future__ import annotations
+
+from contextlib import ExitStack
+from dataclasses import dataclass, replace
+import threading
+import time
+
+from .config import AppConfig
+from .control import ControlState
+from .enrichment import MetadataLoader, REGISTRATION_CALLSIGN
+from .identity import marketing_icao
+from .marketing import MarketingCarrierResolver
+from .models import Aircraft, FlightMetadata
+from .receiver import EmptyFeedReconnect, FeedHealth, receive_forever, replay_forever
+from .selection import FilteredTracker
+from .tracker import AircraftTracker, bearing_deg
+
+
+def cached_flight_metadata(aircraft, resolver):
+    operating = (aircraft.callsign or '').strip().upper()[:3]
+    return resolver.cached_or_fallback(aircraft.callsign, marketing_icao(operating), aircraft.hex_id)
+
+
+def cache_aircraft_metadata(aircraft, metadata, resolver):
+    callsign = (aircraft.callsign or '').strip().upper().replace(' ', '')
+    registration = callsign if REGISTRATION_CALLSIGN.fullmatch(callsign) else None
+    return resolver.with_aircraft_cache(aircraft.hex_id, metadata, registration)
+
+
+def submit_aircraft(loader, aircraft):
+    for flight in aircraft:
+        fallback = marketing_icao((flight.callsign or '').strip().upper()[:3])
+        loader.submit(flight.callsign, fallback, flight.hex_id)
+
+
+def build_nearby_flights(tracker, resolver, latitude, longitude, count=None):
+    return [(aircraft, distance, cached_flight_metadata(aircraft, resolver))
+            for aircraft, distance in tracker.closest(latitude, longitude, count)]
+
+
+@dataclass(frozen=True)
+class TrackedFlight:
+    """A positioned flight with cached identity and observer-relative geometry."""
+    aircraft: Aircraft
+    metadata: FlightMetadata
+    distance_nm: float
+    bearing_deg: float
+    priority: bool
+
+
+class FlightTrackingSession:
+    """Own one generation of receiver, tracker, filtering and API workers.
+
+    Configuration and gathering changes require a new session. ``needs_restart``
+    lets a front end detect those changes without duplicating that policy.
+    Screen controls do not stop data collection. Use as a context manager so
+    workers and SQLite connections are closed even when rendering fails.
+    """
+
+    def __init__(self, config: AppConfig, control: ControlState | None = None,
+                 revision: int | None = None, shutdown: threading.Event | None = None):
+        self.control = control if control is not None else ControlState(config)
+        self.revision = self.control.settings()[1] if revision is None else revision
+        self.shutdown = shutdown if shutdown is not None else threading.Event()
+        self.config = replace(config, flightradar_enabled=False, flightaware_enabled=False,
+                              list_api_lookups=False, map_api_lookups=False) if config.replay else config
+        self.stop = threading.Event()
+        self.reconnect = threading.Event()
+        self.gathering = self.control.effective()['gathering']
+        self._cleanup = None
+        self._started = False
+        self._ready = False
+        self._final_snapshot = None
+
+    def __enter__(self):
+        if self._started:
+            raise RuntimeError('A tracking session can only be started once')
+        self._started = True
+        cleanup = self._cleanup = ExitStack()
+        args = self.config
+        try:
+            self.tracker = AircraftTracker(args.stale_seconds, args.position_stale_seconds,
+                                           args.trail_points, args.trail_duration_seconds)
+            self.tracker.observer = self.control.observe
+            self._feed_reconnect = EmptyFeedReconnect()
+            self.health = FeedHealth(mode='replay' if args.replay else 'live')
+            options = dict(
+                flightradar_api_key=args.flightradar_api_key, flightaware_api_key=args.flightaware_api_key,
+                cache_database_path=args.cache_database_file,
+                flightradar_enabled=args.flightradar_enabled, flightaware_enabled=args.flightaware_enabled,
+                flight_cache_seconds=args.flight_cache_seconds, cache_seconds=args.metadata_retry_seconds,
+                api_hourly_limit=args.api_hourly_limit, api_daily_limit=args.api_daily_limit,
+                flightaware_daily_limit_usd=args.flightaware_daily_limit_usd,
+                flightaware_monthly_limit_usd=args.flightaware_monthly_limit_usd,
+                flightaware_usage_check_seconds=args.flightaware_usage_check_seconds,
+                flightaware_request_cost_usd=args.flightaware_request_cost_usd,
+                airport_overrides=args.airport_overrides,
+                check_credit_usage=True, credit_check_session=self.control.credit_check_session,
+                request_allowed=self.requests_allowed,
+            )
+            self.resolver = MarketingCarrierResolver(**options)
+            cleanup.callback(self.resolver.close)
+            cleanup.callback(self._capture_final_snapshot)
+            self.selected = FilteredTracker(self.tracker, args, self.metadata)
+            self.loader = MetadataLoader(
+                lambda: MarketingCarrierResolver(**options, legacy_metadata_path=None, legacy_airport_path=None),
+                retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
+                maintenance=True,
+            )
+            cleanup.callback(self.loader.close)
+            if args.replay:
+                target = replay_forever
+                worker_args = (self.tracker, args.replay, self.stop, self.health)
+                worker_options = dict(interval=args.replay_interval, speed=args.replay_speed, loop=args.replay_loop)
+            else:
+                target = receive_forever
+                worker_args = (self.tracker, args.host, args.port, self.stop, self.reconnect, self.health)
+                worker_options = {}
+            self.receiver = threading.Thread(target=target, args=worker_args, kwargs=worker_options,
+                                             daemon=True, name='replay' if args.replay else 'receiver')
+            # Signal both workers before waiting for either of them.
+            cleanup.callback(lambda: self.receiver.join(timeout=6) if self.receiver.ident is not None else None)
+            cleanup.callback(self._stop_workers)
+            if self.gathering:
+                self.receiver.start()
+            self._ready = True
+            return self
+        except BaseException:
+            self.close()
+            raise
+
+    def _stop_workers(self):
+        self.stop.set()
+        self.loader.stop()
+
+    def _capture_final_snapshot(self):
+        # Registered before workers: run after they finish, while the owner
+        # resolver is still open, so final usage includes in-flight requests.
+        if self._ready:
+            self._final_snapshot = self.snapshot()
+
+    def close(self):
+        if self._cleanup is not None:
+            cleanup = self._cleanup
+            try:
+                cleanup.close()
+            finally:
+                self._cleanup = None
+
+    def __exit__(self, *_):
+        self.close()
+
+    def needs_restart(self):
+        return (self.control.settings()[1] != self.revision
+                or self.control.effective()['gathering'] != self.gathering)
+
+    def requests_allowed(self):
+        return (not self.stop.is_set() and not self.shutdown.is_set()
+                and not self.needs_restart() and self.control.effective()['gathering'])
+
+    def metadata(self, aircraft):
+        """Resolve identity from the shared cache, without initiating a lookup."""
+        return cache_aircraft_metadata(
+            aircraft, cached_flight_metadata(aircraft, self.resolver), self.resolver)
+
+    def enrich(self, aircraft):
+        """Queue optional paid enrichment, subject to controls and API budgets."""
+        if self.requests_allowed():
+            submit_aircraft(self.loader, aircraft)
+
+    def flights(self, count=None):
+        """Return fresh eligible flights, priorities first then nearest first."""
+        args = self.config
+        return tuple(TrackedFlight(
+            aircraft=aircraft, metadata=self.metadata(aircraft), distance_nm=distance,
+            bearing_deg=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
+            priority=self.selected.priority(aircraft),
+        ) for aircraft, distance in self.selected.closest(args.latitude, args.longitude, count))
+
+    def poll(self):
+        """Drain completed enrichment; return whether cached presentation changed."""
+        if self.gathering and not self.config.replay and self._feed_reconnect.update(
+                bool(self.tracker.closest(self.config.latitude, self.config.longitude, 1)), time.monotonic()):
+            self.reconnect.set()
+        return bool(self.loader.drain())
+
+    def wait_for_change(self, generation, timeout=0.5):
+        return self.tracker.wait_for_change(generation, timeout)
+
+    def snapshot(self):
+        """Return transport/worker health and usage, independent of UI scenes."""
+        if self._cleanup is None and self._final_snapshot is not None:
+            return dict(self._final_snapshot)
+        return dict(feed=self.health.snapshot(), metadata=self.loader.snapshot(),
+                    tracked=len(self.tracker.all_aircraft()), visible=len(self.selected.all_aircraft()),
+                    api_usage_today_utc=self.resolver.usage(), effective=self.control.effective(),
+                    applied_revision=self.revision)

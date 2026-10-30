@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from feederboard.config import AppConfig, build_parser, load_config
+from feederboard.core.config import AppConfig, build_parser, load_config
 
 
 class ConfigTests(unittest.TestCase):

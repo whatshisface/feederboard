@@ -235,7 +235,7 @@ visible; manufacturer/service logos do not conceal the flight's identity. A
 known marketed-carrier logo also hides the translated prefix for carrier-only
 cache entries. The list keeps its marketed airline prefixes because it has no
 per-row logos. These display translations do not refetch or rewrite the cache.
-The local [airline list-code table](feederboard/assets/airline_list_codes.json)
+The local [airline list-code table](feederboard/core/assets/airline_list_codes.json)
 maps less intuitive IATA prefixes to custom two-letter labels: Southwest
 `WN` → `SW`, JetBlue `B6` → `JB`, Frontier `F9` → `FR`, Spirit `NK` → `SP`,
 Lufthansa `LH` → `LU`, Virgin Atlantic `VS` → `VA`, and Jazz `QK` → `JZ`.
@@ -312,7 +312,7 @@ the effective map radius is greater than 60 miles. At 60 miles or less, those
 pixels are replaced by subdued runway layouts. Runway centerlines use their real
 positions and orientations but are rendered at 1.6× geographic length for
 visibility on the LED matrix. The airport and runway data is stored in
-`feederboard/assets/major_airport_runways.json`, so this layer does not make API
+`feederboard/core/assets/major_airport_runways.json`, so this layer does not make API
 requests.
 
 Map dots use the same airline accent chosen for list rows. Before age fading, each color is scaled
@@ -470,7 +470,7 @@ full-intensity regardless of configured brightness/night schedules.
 ## Airline-logo assets
 
 The complete `Jxck-S/airline-logos` repository is vendored in
-`feederboard/assets/airline-logos/`. The renderer uses all ICAO-named PNGs in
+`feederboard/core/assets/airline-logos/`. The renderer uses all ICAO-named PNGs in
 its `flightaware_logos/` directory, not just operators in the local registry.
 When a flight has no airline logo, the renderer derives the aircraft
 manufacturer from its ICAO type designator and shows a bundled corporate logo
@@ -729,16 +729,76 @@ verify wiring, brightness, or driver timing on real hardware.
 
 Code responsibilities:
 
-- `app.py`: application composition and display loop.
-- `config.py`: typed configuration and CLI validation.
-- `receiver.py`: bounded SBS transport, health, and replay.
-- `tracker.py`, `selection.py`, `scenes.py`: freshness, filters, and scene scheduling.
-- `enrichment.py`: background requests, retries, and shutdown.
-- `marketing.py`, `providers.py`, `cache.py`: enrichment policy, provider adapters, and persistence/budgets.
-- `backfill.py`: explicit, one-time FR24 repair of legacy Jazz flight identities.
-- `presentation.py`, `airports.py`: passenger identities, shared route labels, and offline airport reference.
-- `canvas.py`, `identity.py`, `display.py`: pixel primitives, identities/assets, and scene/output rendering.
-- `preferences.py`, `diagnostics.py`: brightness schedules and operational reports.
+- `core/`: shared tracking, geometry, filtering, airline/airport identities,
+  enrichment, API budgets, SQLite persistence, configuration and controls.
+- `core/runtime.py`: `FlightTrackingSession`, the UI-independent worker lifecycle
+  and cached flight query API.
+- `core/assets/`: shared airport/geographic references and original logo assets.
+- `led/`: 128×64 canvas, frame models, scene rotation, paging, LED-specific label
+  formatting, terminal/panel adapters, brightness policy and browser controls.
+- `led/app.py`: LED application composition and scene-specific enrichment policy.
+- `core/backfill.py`: explicit, one-time FR24 repair of legacy Jazz flight identities.
+
+### Building another front end
+
+The distribution includes two Python packages: `feederboard.core` and
+`feederboard.led`. The core has no dependency on the LED package, `rgbmatrix`,
+Pillow, or a UI toolkit. The existing `feederboard` and `feederboard-panel-test`
+commands and `python -m feederboard` still launch the LED front end. You can also
+run it explicitly with `python -m feederboard.led`. The old backfill and panel-test
+module commands remain available as compatibility entry points; Python imports
+of implementation modules now use their `core` or `led` paths.
+
+A front end creates a tracking session on its own owner thread:
+
+```python
+from feederboard.core import AppConfig, FlightTrackingSession, load_config
+
+config = AppConfig(**load_config("feederboard.json"))
+with FlightTrackingSession(config) as tracking:
+    generation = tracking.tracker.generation()
+    while True:  # Replace with the front end's shutdown/event loop.
+        tracking.poll()
+        flights = tracking.flights()  # Fresh, filtered, priority-first snapshots.
+        for flight in flights:
+            print(flight.aircraft.label, flight.distance_nm, flight.bearing_deg)
+        # Optional: tracking.enrich([flight.aircraft for flight in flights])
+        # Enrichment can incur API charges and is bounded by shared budgets.
+        generation = tracking.wait_for_change(generation, timeout=0.5)
+```
+
+`TrackedFlight` includes an aircraft snapshot, cached metadata, distance in
+nautical miles, bearing clockwise from true north, and priority status. Metadata
+queries use cached/fallback airline identities and permanent aircraft details;
+only explicit `enrich()` queues external lookups. The session owns SBS/replay,
+tracking, enrichment, feed reconnect policy and cleanup. `poll()` drains completed
+lookups and checks feed recovery; `snapshot()` reports feed/worker health and
+API usage. Rendering, touch input, selection dwell, map viewports and pagination
+belong to each front end. The 1200×1920 touchscreen UI is not implemented yet.
+
+Pass a shared `ControlState` to a session for runtime controls. Screen changes do
+not interrupt collection. If `needs_restart()` becomes true after configuration
+or gathering changes, close the session and create another from
+`control.settings()`. Use `shutdown` to inhibit new requests during shutdown.
+Exit the context to stop and join workers and close database connections,
+including when rendering raises an exception. The LED app follows this lifecycle;
+its web server remains part of the LED front end.
+
+Both front ends can read the existing flat JSON file and use the same
+`cache_database_file`; no JSON or cache schema migration is required by this
+refactor. Keep frontend settings in that shared configuration even when a front
+end does not use them. Shared SQLite caches, API result counters and spending
+reservations coordinate through the database. Original assets live in one place;
+front ends can reuse those with suitable resolution, or provide their own.
+
+Separate processes have independent live trackers, enrichment queues, runtime
+control overrides and configuration revisions. Sharing a cache does not make
+them one tracking service or eliminate every duplicate API request. A JSON save
+is atomic but does not notify other processes to reload, and concurrent saves
+can overwrite one another; use one configuration editor and restart/reload the
+other process after edits. Give each process a different `status_file` and,
+if applicable, web port. A later daemon/IPC layer could share a single live
+tracking session without changing the tracking/rendering boundary.
 
 ## Web control panel
 

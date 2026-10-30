@@ -8,10 +8,10 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import Request
 
-from feederboard.cache import CacheDatabase
-from feederboard.credit_usage import CreditUsage, parse_usage_credits
-from feederboard.enrichment import MetadataLoader
-from feederboard.providers import ApiTransport
+from feederboard.core.cache import CacheDatabase
+from feederboard.core.credit_usage import CreditUsage, parse_usage_credits
+from feederboard.core.enrichment import MetadataLoader
+from feederboard.core.providers import ApiTransport
 
 
 class CreditUsageTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class CreditUsageTests(unittest.TestCase):
         ]}
         self.assertEqual(parse_usage_credits(payload), 4596)
         usage = CreditUsage(self.db, 'token', 2000)
-        with patch('feederboard.credit_usage.urlopen', return_value=StringIO(json.dumps(payload))):
+        with patch('feederboard.core.credit_usage.urlopen', return_value=StringIO(json.dumps(payload))):
             usage.refresh()
         status = usage.snapshot()
         self.assertEqual(status['credits_24h'], 4596)
@@ -42,17 +42,17 @@ class CreditUsageTests(unittest.TestCase):
         now = time.time()
         responses = [StringIO('{"data":[{"credits":1500},{"credits":500}]}'),
                      StringIO('{"data":[{"credits":1000}]}')]
-        with patch('feederboard.credit_usage.urlopen', side_effect=responses) as network:
-            with patch('feederboard.credit_usage.time.time', return_value=now):
+        with patch('feederboard.core.credit_usage.urlopen', side_effect=responses) as network:
+            with patch('feederboard.core.credit_usage.time.time', return_value=now):
                 self.assertFalse(usage.allowed())
                 self.assertEqual(usage.snapshot()['credits_24h'], 2000)
                 self.assertEqual(network.call_args.args[0].full_url,
                                  'https://fr24api.flightradar24.com/api/usage?period=24h')
                 self.assertNotIn('private-token', json.dumps(usage.snapshot()))
-            with patch('feederboard.credit_usage.time.time', return_value=now + 3599):
+            with patch('feederboard.core.credit_usage.time.time', return_value=now + 3599):
                 usage.refresh()
                 self.assertEqual(network.call_count, 1)
-            with patch('feederboard.credit_usage.time.time', return_value=now + 3600):
+            with patch('feederboard.core.credit_usage.time.time', return_value=now + 3600):
                 self.assertTrue(usage.allowed())
                 self.assertEqual(network.call_count, 2)
 
@@ -60,7 +60,7 @@ class CreditUsageTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = str(Path(folder) / 'cache.db')
             db = CacheDatabase(path, None, None)
-            with patch('feederboard.credit_usage.urlopen', return_value=StringIO('{"data":[]}')) as network:
+            with patch('feederboard.core.credit_usage.urlopen', return_value=StringIO('{"data":[]}')) as network:
                 CreditUsage(db, 'token', 2000).refresh()
                 db.close()
                 db = CacheDatabase(path, None, None)
@@ -74,14 +74,14 @@ class CreditUsageTests(unittest.TestCase):
         now = time.time()
         old = CreditUsage(self.db, 'token', 2000, session='old-process')
         new = CreditUsage(self.db, 'token', 2000, session='new-process')
-        with patch('feederboard.credit_usage.urlopen', side_effect=[StringIO('{"data":[]}'), StringIO('{"data":[]}')]) as network:
-            with patch('feederboard.credit_usage.time.time', return_value=now):
+        with patch('feederboard.core.credit_usage.urlopen', side_effect=[StringIO('{"data":[]}'), StringIO('{"data":[]}')]) as network:
+            with patch('feederboard.core.credit_usage.time.time', return_value=now):
                 self.assertTrue(old.allowed())
-            with patch('feederboard.credit_usage.time.time', return_value=now + 30):
+            with patch('feederboard.core.credit_usage.time.time', return_value=now + 30):
                 self.assertFalse(new.allowed())
                 self.assertEqual(network.call_count, 1)
                 self.assertEqual(new.snapshot()['next_check_at'], now + 60)
-            with patch('feederboard.credit_usage.time.time', return_value=now + 60):
+            with patch('feederboard.core.credit_usage.time.time', return_value=now + 60):
                 self.assertTrue(new.allowed())
                 self.assertEqual(network.call_count, 2)
 
@@ -89,16 +89,16 @@ class CreditUsageTests(unittest.TestCase):
         usage = CreditUsage(self.db, 'token', 2000)
         transport = ApiTransport(self.db, daily_limit=2000, credit_usage=usage)
         now = time.time()
-        with patch('feederboard.credit_usage.urlopen', side_effect=[OSError('do not expose'), StringIO('{"data":[]}')]) as report, \
-             patch('feederboard.providers.urlopen', return_value=StringIO('{"data":[]}')) as data:
-            with patch('feederboard.credit_usage.time.time', return_value=now):
+        with patch('feederboard.core.credit_usage.urlopen', side_effect=[OSError('do not expose'), StringIO('{"data":[]}')]) as report, \
+             patch('feederboard.core.providers.urlopen', return_value=StringIO('{"data":[]}')) as data:
+            with patch('feederboard.core.credit_usage.time.time', return_value=now):
                 self.assertIsNone(transport.get(Request('https://example.test?limit=1'), 'flightradar24', 'flights'))
                 self.assertTrue(usage.snapshot()['blocked'])
                 self.assertNotIn('do not expose', usage.snapshot()['error'])
                 data.assert_not_called()
                 usage.refresh()
                 self.assertEqual(report.call_count, 1)
-            with patch('feederboard.credit_usage.time.time', return_value=now + 3600):
+            with patch('feederboard.core.credit_usage.time.time', return_value=now + 3600):
                 self.assertEqual(transport.get(Request('https://example.test?limit=1'), 'flightradar24', 'flights'), {'data': []})
                 self.assertEqual(report.call_count, 2)
                 self.assertEqual(data.call_count, 1)
@@ -110,13 +110,13 @@ class CreditUsageTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 # A distinct key avoids hourly throttling from previous test cases.
                 usage = CreditUsage(self.db, json.dumps(payload), 2000)
-                with patch('feederboard.credit_usage.urlopen', return_value=StringIO(json.dumps(payload))):
+                with patch('feederboard.core.credit_usage.urlopen', return_value=StringIO(json.dumps(payload))):
                     self.assertFalse(usage.allowed())
                     self.assertIsNone(usage.snapshot()['credits_24h'])
 
     def test_paused_requests_do_not_poll_and_new_credentials_do_not_reuse_old_usage(self):
         usage = CreditUsage(self.db, 'token', 2000, request_allowed=lambda: False)
-        with patch('feederboard.credit_usage.urlopen') as network:
+        with patch('feederboard.core.credit_usage.urlopen') as network:
             usage.refresh()
             network.assert_not_called()
         now = time.time()
@@ -141,7 +141,7 @@ class CreditUsageTests(unittest.TestCase):
     def test_credit_check_bypasses_exhausted_local_result_budget(self):
         self.db.reserve_request('flightradar24', 'flights', 1, 1)
         usage = CreditUsage(self.db, 'token', 1)
-        with patch('feederboard.credit_usage.urlopen', return_value=StringIO('{"data":[{"credits":1}]}')) as network:
+        with patch('feederboard.core.credit_usage.urlopen', return_value=StringIO('{"data":[{"credits":1}]}')) as network:
             usage.refresh()
         network.assert_called_once()
         self.assertTrue(usage.snapshot()['blocked'])

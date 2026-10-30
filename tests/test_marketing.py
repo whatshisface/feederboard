@@ -9,17 +9,17 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from feederboard.marketing import (
+from feederboard.core.marketing import (
     CACHE_VERSION, AirportCodeResolver, CacheDatabase, MarketingCarrierResolver,
     marketed_icao_from_response, metadata_from_flightradar_response, metadata_from_response,
 )
-from feederboard.models import FlightMetadata
+from feederboard.core.models import FlightMetadata
 
 
 class MarketingTests(unittest.TestCase):
     def setUp(self):
         # Free account verification is separate from paid flight endpoint mocks.
-        usage = patch('feederboard.flightaware_usage.urlopen',
+        usage = patch('feederboard.core.flightaware_usage.urlopen',
                       side_effect=lambda *_args, **_kwargs: StringIO('{"total_cost": 0}'))
         usage.start()
         self.addCleanup(usage.stop)
@@ -65,7 +65,7 @@ class MarketingTests(unittest.TestCase):
             legacy_metadata_path=None, legacy_airport_path=None,
             flightradar_enabled=False, flightaware_enabled=False,
         )
-        with patch("feederboard.providers.urlopen") as open_url:
+        with patch("feederboard.core.providers.urlopen") as open_url:
             metadata = resolver.resolve("AAL100", "AAL")
         resolver.close()
 
@@ -83,7 +83,7 @@ class MarketingTests(unittest.TestCase):
             flightradar_enabled=False,
         )
         with patch(
-            "feederboard.providers.urlopen",
+            "feederboard.core.providers.urlopen",
             return_value=StringIO(json.dumps(flightaware_payload)),
         ) as open_url:
             metadata = resolver.resolve("AAL100", "AAL")
@@ -120,7 +120,7 @@ class MarketingTests(unittest.TestCase):
                 "fr24-token", "flightaware-key", str(Path(directory) / "cache.sqlite3"),
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
-            with patch("feederboard.providers.urlopen", side_effect=responses) as open_url:
+            with patch("feederboard.core.providers.urlopen", side_effect=responses) as open_url:
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
@@ -143,7 +143,7 @@ class MarketingTests(unittest.TestCase):
             )
             resolver = AirportCodeResolver("fr24-token", database)
             with patch(
-                "feederboard.providers.urlopen",
+                "feederboard.core.providers.urlopen",
                 return_value=StringIO(json.dumps(payload)),
             ) as open_url:
                 self.assertEqual(resolver.refresh("KDCA"), "DCA")
@@ -198,7 +198,7 @@ class MarketingTests(unittest.TestCase):
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
             with patch(
-                "feederboard.providers.urlopen",
+                "feederboard.core.providers.urlopen",
                 return_value=StringIO(json.dumps(airport_payload)),
             ) as open_url:
                 metadata = resolver.resolve("N152TA", "")
@@ -223,7 +223,7 @@ class MarketingTests(unittest.TestCase):
                 "fr24-token", "flightaware-key", str(Path(directory) / "cache.sqlite3"),
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
-            with patch("feederboard.providers.urlopen", side_effect=responses) as open_url:
+            with patch("feederboard.core.providers.urlopen", side_effect=responses) as open_url:
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
@@ -249,7 +249,7 @@ class MarketingTests(unittest.TestCase):
                 str(Path(directory) / "cache.sqlite3"),
                 legacy_metadata_path=None, legacy_airport_path=None,
             )
-            with patch("feederboard.providers.urlopen", side_effect=responses):
+            with patch("feederboard.core.providers.urlopen", side_effect=responses):
                 metadata = resolver.resolve("N152TA", "")
             resolver.close()
 
@@ -344,7 +344,7 @@ class MarketingTests(unittest.TestCase):
         database.put_airport("KLGA", "LGA", "LaGuardia")
         resolver = AirportCodeResolver("fr24-token", database)
         with patch(
-            "feederboard.providers.urlopen",
+            "feederboard.core.providers.urlopen",
             return_value=StringIO(json.dumps({
                 "icao": "KDCA", "iata": "DCA", "name": "Reagan National",
             })),
