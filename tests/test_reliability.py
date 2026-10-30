@@ -44,7 +44,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_unknown_keys_and_missing_explicit_file_are_errors(self):
         with TemporaryDirectory() as directory:
-            path = Path(directory) / 'config.json'
+            path = Path(directory) / 'config.yaml'
             self.assertEqual(load_config(str(path)), {})
             with self.assertRaises(SystemExit):
                 load_config(str(path), required=True)

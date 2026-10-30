@@ -1,13 +1,17 @@
-"""One validated configuration shared by JSON, CLI, and the runtime."""
+"""One validated configuration shared by YAML, CLI, and the runtime."""
 from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, dataclass, field, fields
 import json
+from io import StringIO
+
 import math
 import os
 from pathlib import Path
 import re
+
+from ruamel.yaml import YAML, YAMLError
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
@@ -141,7 +145,7 @@ class AppConfig:
     replay_loop: bool = False
     once: bool = False
     diagnose: bool = False
-    config: str = 'feederboard.json'
+    config: str = 'feederboard.yaml'
 
     def __post_init__(self) -> None:
         optional = {'min_altitude_ft', 'max_altitude_ft', 'max_distance_nm'}
@@ -270,20 +274,76 @@ def validate_values(values: dict) -> dict:
     return {key: normalized[key] for key in values}
 
 
+def config_yaml():
+    """Use YAML 1.2 round-trip parsing to retain user comments on saves."""
+    parser = YAML(typ='rt')
+    parser.preserve_quotes = True
+    parser.allow_duplicate_keys = False
+    return parser
+
+
+def plain_values(value):
+    """Remove round-trip scalar/container wrappers before strict validation."""
+    if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError('configuration keys must be strings')
+        return {str(key): plain_values(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [plain_values(item) for item in value]
+    if isinstance(value, str):
+        return str(value)
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return float(value)
+    raise ValueError('unsupported YAML value; use plain configuration values')
+
+
 def load_config(path: str, *, required: bool = False) -> dict:
     config_path = Path(path)
     if not config_path.exists() and not required:
         return {}
     try:
-        contents = json.loads(config_path.read_text(encoding='utf-8'))
+        contents = config_yaml().load(config_path.read_text(encoding='utf-8'))
         if not isinstance(contents, dict):
-            raise ValueError('must contain a JSON object')
-        return validate_values(contents)
-    except (OSError, ValueError, argparse.ArgumentTypeError) as error:
-        raise SystemExit(f'Unable to read configuration {config_path}: {error}') from error
+            raise ValueError('must contain a YAML mapping')
+        return validate_values(plain_values(contents))
+    except (OSError, ValueError, YAMLError, argparse.ArgumentTypeError) as error:
+        # YAML parser diagnostics can include source lines containing API keys.
+        message = 'invalid YAML syntax or duplicate keys' if isinstance(error, YAMLError) else str(error)
+        raise SystemExit(f'Unable to read configuration {config_path}: {message}') from error
 
 
-def build_parser(config: dict | None = None, config_path: str = 'feederboard.json') -> argparse.ArgumentParser:
+def serialize_config(config) -> str:
+    """Render effective settings while keeping existing YAML comments/order."""
+    path = Path(config.config)
+    parser = config_yaml()
+    try:
+        existing = parser.load(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if not isinstance(existing, dict):
+            raise ValueError('configuration must contain a YAML mapping')
+        # Validate the existing file before replacing it; malformed external edits
+        # must not be silently overwritten by a browser save.
+        validate_values(plain_values(existing))
+    except YAMLError as error:
+        raise ValueError('invalid YAML syntax or duplicate keys') from error
+    for key in list(existing):
+        if key not in CONFIG_KEYS:
+            del existing[key]  # Remove normalized legacy setting names.
+    values = asdict(config)
+    # Convert tuples to ordinary YAML sequences, without Python-specific tags.
+    values = json.loads(json.dumps(values))
+    for key, value in values.items():
+        if key not in existing or plain_values(existing[key]) != value:
+            existing[key] = value
+    output = StringIO()
+    parser.dump(existing, output)
+    return output.getvalue()
+
+
+def build_parser(config: dict | None = None, config_path: str = 'feederboard.yaml') -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Display nearby SBS aircraft. Use --diagnose for health and API usage.')
     defaults = asdict(AppConfig())
     defaults.update(flightradar_api_key=os.getenv('FR24_API_TOKEN', ''),

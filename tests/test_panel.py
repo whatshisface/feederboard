@@ -76,7 +76,7 @@ class ModeTests(unittest.TestCase):
         self.assertEqual((config.led_pwm_bits, config.led_pwm_dither_bits), (8, 1))
         self.assertTrue(config.led_rp1_pio and config.led_show_refresh_rate)
         with TemporaryDirectory() as folder:
-            control = ControlState(AppConfig(config=str(Path(folder) / 'config.json')))
+            control = ControlState(AppConfig(config=str(Path(folder) / 'config.yaml')))
             values = {name: getattr(config, name) for name in PANEL_CONFIG_KEYS}
             control.update_config(values, 0)
             self.assertEqual({key: value for key, value in load_config(control.config.config).items()

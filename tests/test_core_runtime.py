@@ -61,7 +61,7 @@ assert 'rgbmatrix' not in sys.modules
     def test_independent_sessions_read_same_config_and_cache(self):
         with TemporaryDirectory() as folder:
             config = self.config(folder, map_background_brightness=250)
-            path = Path(folder) / 'config.json'
+            path = Path(folder) / 'config.yaml'
             path.write_text(json.dumps({'map_background_brightness': 250,
                                         'cache_database_file': config.cache_database_file}))
             self.assertEqual(load_config(str(path))['map_background_brightness'], 250)
@@ -80,7 +80,7 @@ assert 'rgbmatrix' not in sys.modules
 
     def test_restart_controls_and_shutdown_gate_enrichment(self):
         with TemporaryDirectory() as folder:
-            config = self.config(folder, config=str(Path(folder) / 'config.json'))
+            config = self.config(folder, config=str(Path(folder) / 'config.yaml'))
             control = ControlState(config)
             with FlightTrackingSession(config, control) as session:
                 self.assertFalse(session.needs_restart())

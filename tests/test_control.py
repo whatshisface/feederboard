@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from feederboard.led.app import _run_session, run
-from feederboard.core.config import AppConfig, build_parser
+from feederboard.core.config import AppConfig, build_parser, load_config, config_yaml
 from feederboard.core.control import ControlState, scheduled_on
 from feederboard.core.models import Aircraft, utcnow
 from feederboard.core.selection import FilteredTracker
@@ -90,8 +90,8 @@ class ControlTests(unittest.TestCase):
             path = Path(folder) / 'settings.json'
             control = ControlState(AppConfig(config=str(path), flightradar_api_key='secret'))
             control.update_config(dict(brightness=42, priority_flights=['aa123']), 0)
-            self.assertEqual(json.loads(path.read_text())['brightness'], 42)
-            self.assertEqual(json.loads(path.read_text())['flightradar_api_key'], 'secret')
+            self.assertEqual(load_config(str(path))['brightness'], 42)
+            self.assertEqual(load_config(str(path))['flightradar_api_key'], 'secret')
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             snapshot = control.snapshot()
             self.assertNotIn('secret', json.dumps(snapshot['config']))
@@ -154,7 +154,7 @@ class ControlTests(unittest.TestCase):
 
     def test_runtime_error_keeps_panel_available_for_correction(self):
         with TemporaryDirectory() as folder:
-            config = AppConfig(web_enabled=True, config=str(Path(folder) / 'config.json'))
+            config = AppConfig(web_enabled=True, config=str(Path(folder) / 'config.yaml'))
             control = ControlState(config)
             publish = control.publish
             def correct_error(status):
@@ -256,7 +256,7 @@ class WebTests(unittest.TestCase):
         code, body = self.request('/api/state')
         self.assertEqual(code, 200)
         current = json.loads(body)['config']
-        saved = json.loads(Path(self.control.config.config).read_text())
+        saved = config_yaml().load(Path(self.control.config.config).read_text())
         for name, value in settings.items():
             self.assertEqual(current[name], value)
             self.assertEqual(saved[name], value)
