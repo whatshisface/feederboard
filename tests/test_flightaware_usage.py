@@ -11,12 +11,12 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
-from feederboard.cache import CacheDatabase
-from feederboard.config import AppConfig, build_parser
-from feederboard.flightaware_usage import FlightAwareUsage, usd_units
-from feederboard.marketing import MarketingCarrierResolver
-from feederboard.models import FlightMetadata
-from feederboard.providers import ApiTransport
+from feederboard.core.cache import CacheDatabase
+from feederboard.core.config import AppConfig, build_parser
+from feederboard.core.flightaware_usage import FlightAwareUsage, usd_units
+from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.models import FlightMetadata
+from feederboard.core.providers import ApiTransport
 
 
 class FlightAwareUsageTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class FlightAwareUsageTests(unittest.TestCase):
         self.db = CacheDatabase(':memory:', None, None)
         self.addCleanup(self.db.close)
         self.now = datetime(2026, 10, 17, 12, tzinfo=timezone.utc).timestamp()
-        clock = patch('feederboard.flightaware_usage.time.time', return_value=self.now)
+        clock = patch('feederboard.core.flightaware_usage.time.time', return_value=self.now)
         clock.start()
         self.addCleanup(clock.stop)
 
@@ -32,7 +32,7 @@ class FlightAwareUsageTests(unittest.TestCase):
         return FlightAwareUsage(self.db, 'private-token', **options)
 
     def reports(self, day=0, month=0):
-        return patch('feederboard.flightaware_usage.urlopen', side_effect=lambda request, **_: StringIO(
+        return patch('feederboard.core.flightaware_usage.urlopen', side_effect=lambda request, **_: StringIO(
             json.dumps({'total_cost': day if parse_qs(urlsplit(request.full_url).query)['start'][0].startswith('2026-10-17') else month})))
 
     def test_exact_fractional_dollar_parsing_and_invalid_costs(self):
@@ -87,11 +87,11 @@ class FlightAwareUsageTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 usage = self.usage()
                 usage.key += repr(payload)
-                with patch('feederboard.flightaware_usage.urlopen', return_value=StringIO(json.dumps(payload))):
+                with patch('feederboard.core.flightaware_usage.urlopen', return_value=StringIO(json.dumps(payload))):
                     self.assertFalse(usage.reserve())
                     self.assertTrue(usage.snapshot()['blocked'])
         usage = self.usage()
-        with patch('feederboard.flightaware_usage.urlopen', side_effect=HTTPError('secret', 401, 'private-token', {}, None)):
+        with patch('feederboard.core.flightaware_usage.urlopen', side_effect=HTTPError('secret', 401, 'private-token', {}, None)):
             self.assertFalse(usage.reserve())
         self.assertIn('HTTP 401', usage.snapshot()['error'])
         self.assertNotIn('private-token', usage.snapshot()['error'])
@@ -100,8 +100,8 @@ class FlightAwareUsageTests(unittest.TestCase):
         usage = self.usage()
         with self.reports(.1, .5):
             usage.refresh()
-        with patch('feederboard.flightaware_usage.time.time', return_value=self.now + 600), \
-             patch('feederboard.flightaware_usage.urlopen', side_effect=[StringIO('{"total_cost":0.2}'), OSError('secret')]):
+        with patch('feederboard.core.flightaware_usage.time.time', return_value=self.now + 600), \
+             patch('feederboard.core.flightaware_usage.urlopen', side_effect=[StringIO('{"total_cost":0.2}'), OSError('secret')]):
             self.assertFalse(usage.reserve())
             self.assertEqual(usage._row()[4:6], (100000, 500000))
             self.assertNotIn('secret', usage.snapshot()['error'])
@@ -110,11 +110,11 @@ class FlightAwareUsageTests(unittest.TestCase):
         usage = self.usage(daily_limit=.01)
         with self.reports(0, 0) as network:
             self.assertTrue(usage.reserve())
-            with patch('feederboard.flightaware_usage.time.time', return_value=self.now + 300):
+            with patch('feederboard.core.flightaware_usage.time.time', return_value=self.now + 300):
                 self.assertTrue(usage.reserve())
                 self.assertFalse(usage.reserve())
                 self.assertEqual(network.call_count, 2)
-            with patch('feederboard.flightaware_usage.time.time', return_value=self.now + 600):
+            with patch('feederboard.core.flightaware_usage.time.time', return_value=self.now + 600):
                 usage.refresh()
                 self.assertEqual(network.call_count, 4)
                 self.assertFalse(usage.reserve())
@@ -143,7 +143,7 @@ class FlightAwareUsageTests(unittest.TestCase):
             with self.subTest(later=later):
                 with self.reports():
                     usage.refresh()
-                with patch('feederboard.flightaware_usage.time.time', return_value=later):
+                with patch('feederboard.core.flightaware_usage.time.time', return_value=later):
                     self.assertTrue(usage.snapshot()['blocked'])
                     with self.reports() as network:
                         self.assertTrue(usage.reserve())
@@ -155,8 +155,8 @@ class FlightAwareUsageTests(unittest.TestCase):
         with self.reports(0, 9.5):
             self.assertFalse(usage.reserve())
         tomorrow = self.now + 86400
-        with patch('feederboard.flightaware_usage.time.time', return_value=tomorrow), \
-             patch('feederboard.flightaware_usage.urlopen', side_effect=lambda *_a, **_k: StringIO('{"total_cost":9.5}')):
+        with patch('feederboard.core.flightaware_usage.time.time', return_value=tomorrow), \
+             patch('feederboard.core.flightaware_usage.urlopen', side_effect=lambda *_a, **_k: StringIO('{"total_cost":9.5}')):
             # A new daily period must not clear the independently checked monthly stop.
             self.assertFalse(usage.reserve())
             self.assertIn('monthly', usage.snapshot()['error'])
@@ -165,17 +165,17 @@ class FlightAwareUsageTests(unittest.TestCase):
         usage = self.usage()
         with self.reports():
             usage.refresh()
-        with patch('feederboard.flightaware_usage.time.time', return_value=self.now + 600), \
-             patch('feederboard.flightaware_usage.urlopen', side_effect=OSError('unavailable')):
+        with patch('feederboard.core.flightaware_usage.time.time', return_value=self.now + 600), \
+             patch('feederboard.core.flightaware_usage.urlopen', side_effect=OSError('unavailable')):
             usage.refresh()
             self.assertTrue(usage.snapshot()['blocked'])
-        with patch('feederboard.flightaware_usage.time.time', return_value=self.now + 1200), self.reports():
+        with patch('feederboard.core.flightaware_usage.time.time', return_value=self.now + 1200), self.reports():
             usage.refresh()
             self.assertFalse(usage.snapshot()['blocked'])
 
     def test_disabled_or_paused_provider_never_polls_or_makes_paid_requests(self):
-        with patch('feederboard.flightaware_usage.urlopen') as usage_network, \
-             patch('feederboard.providers.urlopen') as flights:
+        with patch('feederboard.core.flightaware_usage.urlopen') as usage_network, \
+             patch('feederboard.core.providers.urlopen') as flights:
             resolver = MarketingCarrierResolver(flightaware_api_key='token', flightaware_enabled=False,
                                                 cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
             self.addCleanup(resolver.close)
@@ -191,11 +191,11 @@ class FlightAwareUsageTests(unittest.TestCase):
         usage = self.usage(daily_limit=.005)
         transport = ApiTransport(self.db, flightaware_usage=usage)
         request = Request('https://example.test/flights/UAL123?max_pages=1')
-        with self.reports(), patch('feederboard.providers.urlopen', side_effect=OSError('timeout')) as network:
+        with self.reports(), patch('feederboard.core.providers.urlopen', side_effect=OSError('timeout')) as network:
             self.assertIsNone(transport.get(request, 'flightaware', 'flights'))
             self.assertIsNone(transport.get(request, 'flightaware', 'flights'))
             self.assertEqual(network.call_count, 1)
-        with patch('feederboard.providers.urlopen', return_value=StringIO('{"data":[]}')) as network:
+        with patch('feederboard.core.providers.urlopen', return_value=StringIO('{"data":[]}')) as network:
             self.assertEqual(transport.get(request, 'flightradar24', 'flights'), {'data': []})
             network.assert_called_once()
 
@@ -203,7 +203,7 @@ class FlightAwareUsageTests(unittest.TestCase):
         usage = self.usage()
         self.db.reserve_request('flightradar24', 'flights', 1, 1)
         transport = ApiTransport(self.db, hourly_limit=1, flightaware_usage=usage)
-        with self.reports(), patch('feederboard.providers.urlopen') as network:
+        with self.reports(), patch('feederboard.core.providers.urlopen') as network:
             self.assertIsNone(transport.get(Request('https://example.test'), 'flightaware', 'flights'))
             network.assert_not_called()
         self.assertEqual(usage.snapshot()['daily_estimated_usd'], 0)
@@ -213,7 +213,7 @@ class FlightAwareUsageTests(unittest.TestCase):
             flightaware_api_key='token', cache_database_path=':memory:',
             legacy_metadata_path=None, legacy_airport_path=None)
         self.addCleanup(resolver.close)
-        with self.reports(0, 9.5) as usage_network, patch('feederboard.providers.urlopen') as flights:
+        with self.reports(0, 9.5) as usage_network, patch('feederboard.core.providers.urlopen') as flights:
             resolver.refresh_usage()
             self.assertEqual(usage_network.call_count, 2)
             self.assertTrue(resolver.spend_status()['blocked'])
@@ -229,7 +229,7 @@ class FlightAwareUsageTests(unittest.TestCase):
                     flightaware_api_key='token', cache_database_path=':memory:',
                     legacy_metadata_path=None, legacy_airport_path=None)
                 self.addCleanup(resolver.close)
-                with self.reports(day, month), patch('feederboard.providers.urlopen') as flights:
+                with self.reports(day, month), patch('feederboard.core.providers.urlopen') as flights:
                     resolver.refresh_usage()
                     self.assertTrue(resolver.spend_status()['blocked'])
                     self.assertIn('limit reached', resolver.spend_status()['error'])
@@ -253,8 +253,8 @@ class FlightAwareUsageTests(unittest.TestCase):
         with patch.object(resolver, 'credit_status', return_value={'error': 'FR24 usage check failed: HTTP 401'}):
             self.assertEqual(resolver.last_error, 'FR24 usage check failed: HTTP 401')
         resolver._transport.last_error = None
-        with patch('feederboard.flightaware_usage.time.time', return_value=self.now + 600), \
-             patch('feederboard.flightaware_usage.urlopen', side_effect=HTTPError('secret', 401, '', {}, None)):
+        with patch('feederboard.core.flightaware_usage.time.time', return_value=self.now + 600), \
+             patch('feederboard.core.flightaware_usage.urlopen', side_effect=HTTPError('secret', 401, '', {}, None)):
             resolver.refresh_usage()
             self.assertIn('FlightAware usage check failed: HTTP 401', resolver.last_error)
 
@@ -263,7 +263,7 @@ class FlightAwareUsageTests(unittest.TestCase):
             flightaware_api_key='token', cache_database_path=':memory:',
             legacy_metadata_path=None, legacy_airport_path=None)
         self.addCleanup(resolver.close)
-        with self.reports(), patch('feederboard.providers.urlopen', return_value=StringIO(json.dumps({
+        with self.reports(), patch('feederboard.core.providers.urlopen', return_value=StringIO(json.dumps({
                 'flights': [{'ident_icao': 'UAL123', 'origin_iata': 'DCA', 'destination_iata': 'IAD'}]}))) as flights:
             self.assertEqual(resolver.resolve('UAL123', 'UAL').destination, 'IAD')
             request = flights.call_args.args[0]
@@ -277,7 +277,7 @@ class FlightAwareUsageTests(unittest.TestCase):
         usage.snapshot.return_value = {'blocked': False, 'error': None}
         usage.reserve.return_value = False
         transport = ApiTransport(self.db, flightaware_usage=usage)
-        with patch('feederboard.providers.urlopen') as network:
+        with patch('feederboard.core.providers.urlopen') as network:
             self.assertIsNone(transport.get(Request('https://example.test'), 'flightaware', 'flights'))
             network.assert_not_called()
         row = self.db.usage()[0]

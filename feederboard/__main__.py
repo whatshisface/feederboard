@@ -1,3 +1,3 @@
-from .app import main
+from .led.app import main
 
 main()

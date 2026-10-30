@@ -7,10 +7,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from feederboard.cache import CacheDatabase, DEFAULT_FLIGHT_CACHE_SECONDS
-from feederboard.config import AppConfig, build_parser
-from feederboard.marketing import MarketingCarrierResolver
-from feederboard.models import FlightMetadata
+from feederboard.core.cache import CacheDatabase, DEFAULT_FLIGHT_CACHE_SECONDS
+from feederboard.core.config import AppConfig, build_parser
+from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.models import FlightMetadata
 
 
 class FlightCacheTests(unittest.TestCase):
@@ -27,9 +27,9 @@ class FlightCacheTests(unittest.TestCase):
                     second = FlightMetadata('AAL', 'DCA', 'ORD', aircraft_type='B738', registration='N222AA', hex_id='DEF456')
                     now = time.time()
                     with patch.object(resolver._providers, 'flightradar', side_effect=[first, second]) as lookup:
-                        with patch('feederboard.cache.time.time', return_value=now):
+                        with patch('feederboard.core.cache.time.time', return_value=now):
                             resolver.resolve('AAL123', 'AAL', 'ABC123')
-                        with patch('feederboard.cache.time.time', return_value=now + ttl - 1):
+                        with patch('feederboard.core.cache.time.time', return_value=now + ttl - 1):
                             reused = resolver.resolve('AAL123', 'AAL', 'DEF456')
                             self.assertEqual(reused.aircraft_type, 'A319')
                             self.assertIsNone(reused.registration)
@@ -38,7 +38,7 @@ class FlightCacheTests(unittest.TestCase):
                             displayed = resolver.with_aircraft_cache('DEF456', reused)
                             self.assertEqual(displayed.aircraft_type, 'A319')
                             self.assertIsNone(resolver._database.get_aircraft('DEF456'))
-                        with patch('feederboard.cache.time.time', return_value=now + ttl):
+                        with patch('feederboard.core.cache.time.time', return_value=now + ttl):
                             self.assertEqual(resolver.resolve('AAL123', 'AAL', 'DEF456').aircraft_type, 'B738')
                             self.assertEqual(lookup.call_count, 2)
                         self.assertEqual(resolver._database.get_aircraft('ABC123'), ('A319', 'N111AA'))

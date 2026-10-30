@@ -9,10 +9,10 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
-from feederboard.cache import CacheDatabase
-from feederboard.config import AppConfig
-from feederboard.diagnostics import diagnose
-from feederboard.providers import ApiTransport
+from feederboard.core.cache import CacheDatabase
+from feederboard.core.config import AppConfig
+from feederboard.core.diagnostics import diagnose
+from feederboard.core.providers import ApiTransport
 
 
 class ResultBudgetTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class ResultBudgetTests(unittest.TestCase):
                           headers={'Authorization': 'Bearer example'})
         replies = [StringIO(json.dumps({'data': [{'hex': 'WRONG'}, {'hex': 'ABC123'}]})),
                    StringIO(json.dumps({'data': [{'hex': 'ABC123'}]}))]
-        with patch('feederboard.providers.urlopen', side_effect=replies) as network:
+        with patch('feederboard.core.providers.urlopen', side_effect=replies) as network:
             transport.get(request, 'flightradar24', 'flights')
             self.assertEqual(self.database.usage()[0]['results'], 2)
             self.assertEqual(self.database.usage()[0]['reserved'], 0)
@@ -42,8 +42,8 @@ class ResultBudgetTests(unittest.TestCase):
 
     def test_empty_response_and_http_failure_consume_no_results(self):
         transport = ApiTransport(self.database, daily_limit=1)
-        with patch('feederboard.providers.urlopen', side_effect=[StringIO('{"data": []}'), OSError('offline'),
-                 StringIO('{"data": [{}]}')]) as network, self.assertLogs('feederboard.providers', 'WARNING'):
+        with patch('feederboard.core.providers.urlopen', side_effect=[StringIO('{"data": []}'), OSError('offline'),
+                 StringIO('{"data": [{}]}')]) as network, self.assertLogs('feederboard.core.providers', 'WARNING'):
             for _ in range(3):
                 transport.get(Request('https://example.test?limit=1'), 'flightradar24', 'flights')
         usage = self.database.usage()[0]
@@ -52,7 +52,7 @@ class ResultBudgetTests(unittest.TestCase):
 
     def test_flightaware_arrays_and_airport_record_counts(self):
         transport = ApiTransport(self.database, daily_limit=5)
-        with patch('feederboard.providers.urlopen', side_effect=[StringIO('{"flights": [{}, {}, {}]}'),
+        with patch('feederboard.core.providers.urlopen', side_effect=[StringIO('{"flights": [{}, {}, {}]}'),
                  StringIO('{"icao": "KDCA", "iata": "DCA"}')]):
             transport.get(Request('https://example.test/flights'), 'flightaware', 'flights')
             transport.get(Request('https://example.test/airport'), 'flightradar24', 'airports')

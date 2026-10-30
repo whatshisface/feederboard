@@ -2,15 +2,15 @@ import unittest
 from datetime import timedelta
 from unittest.mock import patch
 
-from feederboard.models import Aircraft, utcnow
-from feederboard.tracker import AircraftTracker, bearing_deg, distance_nm
+from feederboard.core.models import Aircraft, utcnow
+from feederboard.core.tracker import AircraftTracker, bearing_deg, distance_nm
 
 
 class TrackerTests(unittest.TestCase):
     def test_trail_preserves_two_minutes_despite_frequent_updates(self):
         tracker = AircraftTracker(trail_points=64, trail_duration_seconds=120)
         started = utcnow()
-        with patch('feederboard.tracker.utcnow') as clock:
+        with patch('feederboard.core.tracker.utcnow') as clock:
             for index in range(1801):
                 clock.return_value = started + timedelta(seconds=index / 10)
                 tracker.update(Aircraft('ABC123', clock.return_value,

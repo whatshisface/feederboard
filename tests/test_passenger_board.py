@@ -8,20 +8,20 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from feederboard.cache import CacheDatabase
-from feederboard.app import _run_session, build_nearby_flights, build_overview_aircraft, map_enrichment_candidates
-from feederboard.control import ControlState
-from feederboard.config import AppConfig, build_parser
-from feederboard.display import (
+from feederboard.core.cache import CacheDatabase
+from feederboard.led.app import _run_session, build_nearby_flights, build_overview_aircraft, map_enrichment_candidates
+from feederboard.core.control import ControlState
+from feederboard.core.config import AppConfig, build_parser
+from feederboard.led.display import (
     BLACK, build_frame, draw_flight_list, draw_matrix, flight_list_color, flight_list_values,
 )
-from feederboard.marketing import MarketingCarrierResolver
-from feederboard.models import Aircraft, FlightMetadata, utcnow
-from feederboard.presentation import airline_ident, display_carrier, flight_summary, normalize_flight, passenger_ident, route_label
-from feederboard.identity import AIRLINES, airline_display_color
-from feederboard.providers import AirportCodeResolver, metadata_from_response, metadata_from_flightradar_response
-from feederboard.selection import FilteredTracker
-from feederboard.tracker import AircraftTracker
+from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
+from feederboard.core.presentation import airline_ident, display_carrier, flight_summary, normalize_flight, passenger_ident, route_label
+from feederboard.core.identity import AIRLINES, airline_display_color
+from feederboard.core.providers import AirportCodeResolver, metadata_from_response, metadata_from_flightradar_response
+from feederboard.core.selection import FilteredTracker
+from feederboard.core.tracker import AircraftTracker
 from test_features import CaptureDisplay
 
 
@@ -103,7 +103,7 @@ class PassengerBoardTests(unittest.TestCase):
                 resolver._database.put_flight(aircraft.callsign, saved, expires)
                 tracker = AircraftTracker()
                 tracker.update(aircraft)
-                with patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.providers.urlopen') as network:
                     rows = build_nearby_flights(tracker, resolver, 39, -77)
                     metadata = rows[0][2]
                     self.assertEqual(flight_list_values(aircraft, 0, metadata)[0], prefix + number)
@@ -142,7 +142,7 @@ class PassengerBoardTests(unittest.TestCase):
         self.assertEqual(actual.pixels, expected.pixels)
 
     def test_offline_airport_labels_and_partial_routes(self):
-        with patch('feederboard.providers.urlopen') as network:
+        with patch('feederboard.core.providers.urlopen') as network:
             database = CacheDatabase(':memory:', None, None)
             self.addCleanup(database.close)
             resolver = AirportCodeResolver('token', database)
@@ -186,7 +186,7 @@ class PassengerBoardTests(unittest.TestCase):
         self.addCleanup(resolver.close)
         result = FlightMetadata('DAL', 'ZZZZ', 'EGLL')
         with patch.object(resolver._providers, 'flightradar', return_value=result), \
-             patch('feederboard.providers.urlopen') as network:
+             patch('feederboard.core.providers.urlopen') as network:
             metadata = resolver.resolve('RPA1234', 'RPA')
             network.assert_not_called()
         self.assertEqual(metadata.origin, 'ZZZZ')
@@ -219,10 +219,10 @@ class PassengerBoardTests(unittest.TestCase):
                 worker = Mock()
                 worker.snapshot.return_value = {'last_error': None, 'alive': False}
                 worker.drain.return_value = False
-                with patch('feederboard.app.AircraftTracker', return_value=tracker), \
-                     patch('feederboard.app.MetadataLoader', return_value=worker), \
-                     patch('feederboard.app.receive_forever'), \
-                     patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.runtime.AircraftTracker', return_value=tracker), \
+                     patch('feederboard.core.runtime.MetadataLoader', return_value=worker), \
+                     patch('feederboard.core.runtime.receive_forever'), \
+                     patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(_run_session(config, control, 0, threading.Event(), display), 0)
                     network.assert_not_called()
                 if lookups:
@@ -277,7 +277,7 @@ class PassengerBoardTests(unittest.TestCase):
             resolver = MarketingCarrierResolver('token', cache_database_path=path,
                                                 legacy_metadata_path=None, legacy_airport_path=None)
             try:
-                with patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(resolver.resolve('RPA1234', 'RPA'), metadata)
                     network.assert_not_called()
             finally:
@@ -296,7 +296,7 @@ class PassengerBoardTests(unittest.TestCase):
             resolver = MarketingCarrierResolver('token', cache_database_path=path,
                                                 legacy_metadata_path=None, legacy_airport_path=None)
             try:
-                with patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.providers.urlopen') as network:
                     metadata = resolver.resolve('RPA1234', 'RPA')
                     self.assertEqual((metadata.origin, metadata.destination), ('DCA', 'LGA'))
                     self.assertIsNone(metadata.marketed_ident)

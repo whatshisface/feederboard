@@ -10,16 +10,16 @@ import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from feederboard.cache import CacheDatabase
-from feederboard.config import AppConfig, build_parser, load_config
-from feederboard.enrichment import MetadataLoader
-from feederboard.marketing import MarketingCarrierResolver
-from feederboard.models import Aircraft, FlightMetadata, utcnow
-from feederboard.providers import ApiTransport, metadata_from_flightradar_response
-from feederboard.receiver import FeedHealth, SBSLineBuffer, receive_forever
-from feederboard.sbs import parse_message
-from feederboard.scenes import FlightRotation, FlightListSnapshot
-from feederboard.tracker import AircraftTracker
+from feederboard.core.cache import CacheDatabase
+from feederboard.core.config import AppConfig, build_parser, load_config
+from feederboard.core.enrichment import MetadataLoader
+from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
+from feederboard.core.providers import ApiTransport, metadata_from_flightradar_response
+from feederboard.core.receiver import FeedHealth, SBSLineBuffer, receive_forever
+from feederboard.core.sbs import parse_message
+from feederboard.led.scenes import FlightRotation, FlightListSnapshot
+from feederboard.core.tracker import AircraftTracker
 from urllib.request import Request
 
 
@@ -75,14 +75,14 @@ class FreshnessTests(unittest.TestCase):
     def test_sparse_updates_do_not_refresh_position_or_resurrect_it_in_scenes(self):
         now = utcnow()
         tracker = AircraftTracker(stale_seconds=120, position_stale_seconds=60)
-        with patch('feederboard.tracker.utcnow', return_value=now):
+        with patch('feederboard.core.tracker.utcnow', return_value=now):
             tracker.update(Aircraft('ABC123', now, latitude=38.9, longitude=-77.1))
             rotation = FlightRotation()
             first, distance = rotation.choose(tracker, 38.9, -77.1, 1, 1000, 0)
             snapshot = FlightListSnapshot(((first, distance, FlightMetadata('')),), 0, 5)
         for seconds in (30, 60, 90, 120, 150):
             at = now + timedelta(seconds=seconds)
-            with patch('feederboard.tracker.utcnow', return_value=at):
+            with patch('feederboard.core.tracker.utcnow', return_value=at):
                 tracker.update(Aircraft('ABC123', at, altitude_ft=10000))
                 if seconds > 60:
                     self.assertEqual(tracker.closest(38.9, -77.1, 1), [])
@@ -93,10 +93,10 @@ class FreshnessTests(unittest.TestCase):
     def test_expired_record_is_removed_before_sparse_merge(self):
         now = utcnow()
         tracker = AircraftTracker()
-        with patch('feederboard.tracker.utcnow', return_value=now):
+        with patch('feederboard.core.tracker.utcnow', return_value=now):
             tracker.update(Aircraft('ABC123', now, callsign='OLD123', latitude=1, longitude=1))
         later = now + timedelta(seconds=600)
-        with patch('feederboard.tracker.utcnow', return_value=later):
+        with patch('feederboard.core.tracker.utcnow', return_value=later):
             tracker.update(Aircraft('ABC123', later, altitude_ft=1000))
             self.assertIsNone(tracker.aircraft('ABC123').callsign)
             self.assertEqual(tracker.closest(0, 0, 1), [])
@@ -119,7 +119,7 @@ class TransportTests(unittest.TestCase):
             return result
         connection.recv.side_effect = recv
         health, tracker = FeedHealth(), AircraftTracker()
-        with patch('feederboard.receiver.socket.create_connection', return_value=connection) as connect:
+        with patch('feederboard.core.receiver.socket.create_connection', return_value=connection) as connect:
             receive_forever(tracker, 'test', 30003, stop, health=health)
         self.assertEqual(connect.call_count, 1)
         self.assertEqual(health.messages, 1)
@@ -137,7 +137,7 @@ class TransportTests(unittest.TestCase):
             return (message() + '\n').encode()
         second.recv.side_effect = end
         tracker = AircraftTracker()
-        with patch('feederboard.receiver.socket.create_connection', side_effect=[first, second]):
+        with patch('feederboard.core.receiver.socket.create_connection', side_effect=[first, second]):
             receive_forever(tracker, 'test', 30003, stop)
         stop.wait.assert_called_once_with(3)
         self.assertIsNotNone(tracker.aircraft('ABC123'))
@@ -187,7 +187,7 @@ class WorkerTests(unittest.TestCase):
         resolver = FakeResolver([ValueError('bad payload'), None, FlightMetadata('AAL'), FlightMetadata('DAL')])
         loader = MetadataLoader(lambda: resolver, retry_seconds=1, refresh_seconds=10, clock=lambda: now[0])
         try:
-            with self.assertLogs('feederboard.enrichment', 'WARNING'):
+            with self.assertLogs('feederboard.core.enrichment', 'WARNING'):
                 loader.submit('AAL123', 'AAL', 'ABC123')
                 complete(loader)
             self.assertTrue(loader.snapshot()['alive'])
@@ -210,7 +210,7 @@ class WorkerTests(unittest.TestCase):
         factory = Mock(side_effect=[sqlite3.OperationalError('locked'), resolver])
         loader = MetadataLoader(factory, retry_seconds=1, clock=lambda: now[0])
         try:
-            with self.assertLogs('feederboard.enrichment', 'WARNING'):
+            with self.assertLogs('feederboard.core.enrichment', 'WARNING'):
                 loader.submit('AAL123', 'AAL', 'ABC123')
                 complete(loader)
             now[0] = 2
@@ -270,10 +270,10 @@ class CacheIdentityTests(unittest.TestCase):
     def test_normalizing_airports_does_not_extend_expiry(self):
         db = CacheDatabase(':memory:', None, None)
         try:
-            with patch('feederboard.cache.time.time', return_value=100):
+            with patch('feederboard.core.cache.time.time', return_value=100):
                 db.put_flight('AAL123', FlightMetadata('AAL', 'KDCA', 'KORD'), 110)
                 db.update_airports('AAL123', FlightMetadata('AAL', 'DCA', 'ORD'))
-            with patch('feederboard.cache.time.time', return_value=111):
+            with patch('feederboard.core.cache.time.time', return_value=111):
                 self.assertIsNone(db.get_flight('AAL123'))
         finally:
             db.close()
@@ -288,7 +288,7 @@ class CacheIdentityTests(unittest.TestCase):
         try:
             response = {'data': [{'hex': 'ABC123', 'type': 'A319', 'fr24_id': 'wrong'},
                                  {'hex': 'DEF456', 'type': 'B738', 'fr24_id': 'right'}]}
-            with patch('feederboard.providers.urlopen', return_value=StringIO(json.dumps(response))):
+            with patch('feederboard.core.providers.urlopen', return_value=StringIO(json.dumps(response))):
                 result = resolver.resolve('AAL123', 'AAL', 'DEF456')
             self.assertEqual(result.flight_id, 'right')
             self.assertEqual(resolver.cached_or_fallback('AAL123', 'AAL', 'DEF456').aircraft_type, 'B738')
@@ -325,7 +325,7 @@ class BudgetTests(unittest.TestCase):
         db = CacheDatabase(':memory:', None, None)
         transport = ApiTransport(db, hourly_limit=1)
         try:
-            with patch('feederboard.providers.urlopen', return_value=StringIO('[]')) as network, self.assertLogs('feederboard.providers', 'WARNING'):
+            with patch('feederboard.core.providers.urlopen', return_value=StringIO('[]')) as network, self.assertLogs('feederboard.core.providers', 'WARNING'):
                 self.assertIsNone(transport.get(Request('https://example.test'), 'fr24', 'flights'))
                 self.assertIsNone(transport.get(Request('https://example.test'), 'fr24', 'flights'))
             self.assertEqual(network.call_count, 2)

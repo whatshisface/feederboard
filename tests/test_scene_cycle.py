@@ -4,9 +4,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from feederboard.app import _run_session
-from feederboard.config import AppConfig, build_parser, validate_values
-from feederboard.control import ControlState
+from feederboard.led.app import _run_session
+from feederboard.core.config import AppConfig, build_parser, validate_values
+from feederboard.core.control import ControlState
 from test_features import CaptureDisplay
 
 
@@ -58,13 +58,13 @@ class SceneCycleTests(unittest.TestCase):
                 config = AppConfig(gathering_enabled=False, single_duration_seconds=0,
                     map_duration_seconds=0, list_duration_seconds=2, list_page_count=page_count, once=True,
                     cache_database_file=str(Path(folder) / 'cache.db'), status_file='')
-                from feederboard.scenes import FlightListSnapshot
+                from feederboard.led.scenes import FlightListSnapshot
                 snapshots = []
                 def make_snapshot(flights, started_at, page_seconds):
                     snapshots.append((len(flights), page_seconds))
                     return FlightListSnapshot((), started_at, page_seconds)
-                with patch('feederboard.app.build_nearby_flights', return_value=[None] * aircraft_count), \
-                     patch('feederboard.app.FlightListSnapshot', side_effect=make_snapshot):
+                with patch('feederboard.led.app.build_nearby_flights', return_value=[None] * aircraft_count), \
+                     patch('feederboard.led.app.FlightListSnapshot', side_effect=make_snapshot):
                     _run_session(config, ControlState(config), 0, threading.Event(), CaptureDisplay())
                 self.assertEqual(snapshots, [(rows, seconds)])
 

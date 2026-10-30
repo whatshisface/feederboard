@@ -6,13 +6,13 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from feederboard.app import _run_session, build_nearby_flights
-from feederboard.config import AppConfig
-from feederboard.control import ControlState
-from feederboard.models import Aircraft, FlightMetadata, utcnow
-from feederboard.scenes import FlightListSnapshot
-from feederboard.selection import FilteredTracker
-from feederboard.tracker import AircraftTracker
+from feederboard.led.app import _run_session, build_nearby_flights
+from feederboard.core.config import AppConfig
+from feederboard.core.control import ControlState
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
+from feederboard.led.scenes import FlightListSnapshot
+from feederboard.core.selection import FilteredTracker
+from feederboard.core.tracker import AircraftTracker
 from test_features import CaptureDisplay
 
 
@@ -54,7 +54,7 @@ class ListPagingTests(unittest.TestCase):
             tracker.update(aircraft)
         snapshot = FlightListSnapshot(saved, 100, 4)
         later = now + timedelta(seconds=61)
-        with patch('feederboard.tracker.utcnow', return_value=later):
+        with patch('feederboard.core.tracker.utcnow', return_value=later):
             for aircraft, _, _ in saved[:5]:
                 tracker.update(Aircraft(aircraft.hex_id, later, latitude=aircraft.latitude, longitude=0))
             # The entire originally selected second page has lost its position.
@@ -135,9 +135,9 @@ class ListPagingTests(unittest.TestCase):
             timer = threading.Timer(3, shutdown.set)
             timer.start()
             try:
-                with patch('feederboard.app.AircraftTracker', return_value=tracker), \
-                     patch('feederboard.app.MetadataLoader', return_value=worker), \
-                     patch('feederboard.providers.urlopen') as network:
+                with patch('feederboard.core.runtime.AircraftTracker', return_value=tracker), \
+                     patch('feederboard.core.runtime.MetadataLoader', return_value=worker), \
+                     patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(_run_session(config, control, 0, shutdown, display), 0)
                     network.assert_not_called()
             finally:
@@ -163,11 +163,11 @@ class ListPagingTests(unittest.TestCase):
                 rows = build_nearby_flights(*args, **kwargs)
                 tracker.update(Aircraft('ABC001', utcnow(), on_ground=True))
                 return rows
-            with patch('feederboard.app.AircraftTracker', return_value=tracker), \
-                 patch('feederboard.app.MetadataLoader', return_value=worker), \
-                 patch('feederboard.app.receive_forever'), \
-                 patch('feederboard.app.build_nearby_flights', side_effect=snapshot_rows), \
-                 patch('feederboard.providers.urlopen') as network:
+            with patch('feederboard.core.runtime.AircraftTracker', return_value=tracker), \
+                 patch('feederboard.core.runtime.MetadataLoader', return_value=worker), \
+                 patch('feederboard.core.runtime.receive_forever'), \
+                 patch('feederboard.led.app.build_nearby_flights', side_effect=snapshot_rows), \
+                 patch('feederboard.core.providers.urlopen') as network:
                 self.assertEqual(_run_session(config, ControlState(config), 0, threading.Event(), CaptureDisplay()), 0)
                 network.assert_not_called()
             self.assertEqual([call.args[2] for call in worker.submit.call_args_list],

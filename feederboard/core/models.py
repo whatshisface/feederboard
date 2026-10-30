@@ -27,20 +27,6 @@ class Aircraft:
 
 
 @dataclass(frozen=True)
-class DisplayFrame:
-    aircraft: Aircraft
-    distance_nm: float
-    lines: tuple[str, ...]
-    bearing_deg: Optional[float] = None
-    marketing_icao: Optional[str] = None
-    origin: Optional[str] = None
-    destination: Optional[str] = None
-    aircraft_type: Optional[str] = None
-    registration: Optional[str] = None
-    marketed_ident: Optional[str] = None
-
-
-@dataclass(frozen=True)
 class FlightMetadata:
     marketing_icao: str
     origin: Optional[str] = None
