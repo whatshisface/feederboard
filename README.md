@@ -286,8 +286,11 @@ Automatic rotation follows **single → map → list → single**:
 Set any phase duration to `0` to skip it immediately. All three at zero blanks
 all display scenes while gathering and the web panel remain available. Phase
 boundaries take precedence over an individual aircraft's dwell. Configure map
-range/zoom with `map_radius_miles` and `map_zoom_levels`. Every setting has a
-corresponding CLI option and web form field. Old JSON `overview_*` names and
+range/zoom with `map_radius_miles` and `map_zoom_levels`. Set
+`"map_background_brightness": 100` in JSON to adjust state boundaries and
+coastlines: `100` keeps the current appearance, `0` hides them, and `1000`
+is ten times brighter. Aircraft, airports, and the location marker are unaffected.
+This setting has no CLI flag; other settings have corresponding CLI options. Old JSON `overview_*` names and
 `dwell_seconds` load as aliases; saving uses the new names. The old map interval
 value becomes the single-phase duration. Both supplied configuration files use
 the new names. Legacy `list_page_seconds` converts to a page count by dividing
@@ -620,6 +623,58 @@ The web panel and runtime status show credits over 24 hours, the configured
 ceiling, last/next check times, and verification errors. These are hourly snapshots,
 not a guarantee against crossing the credit ceiling between checks.
 
+### FlightAware USD spending limits
+
+When FlightAware is enabled with an API key and gathering is on, the background
+worker queries `/account/usage` at startup and periodically, even with no flights
+or when paid calls are blocked. It asks for `all_keys=true` for both the current
+UTC calendar day and UTC calendar month, using gross `total_cost` in USD (not
+discounts, free-credit deductions, or the local result count).
+Startup reuses a fresh persisted report for the same periods when one is available.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `flightaware_daily_limit_usd` | `1.0` | Daily spending ceiling; zero blocks paid calls. |
+| `flightaware_monthly_limit_usd` | `9.5` | Monthly spending ceiling, independent of daily headroom; zero blocks paid calls. |
+| `flightaware_usage_check_seconds` | `600` | Check interval, 60–3600 seconds. |
+| `flightaware_request_cost_usd` | `0.005` | Cost allowance reserved before each one-page `/flights/{ident}` request. Adjust upward if provider pricing changes. |
+
+These settings work in JSON, the web editor, and equivalent CLI flags such as
+`--flightaware-monthly-limit-usd 9.5`. No new monthly limit is added to FR24.
+FlightAware currently lists `/account/usage` as free and `/flights/{ident}` as
+$0.005 per result set; requests explicitly use `max_pages=1` and do not follow
+pagination. See [FlightAware pricing](https://www.flightaware.com/commercial/aeroapi/).
+
+Account usage is delayed by about ten minutes, according to
+[FlightAware's usage notes](https://support.flightaware.com/hc/en-us/articles/32551385660055-How-Do-I-Check-My-API-Usage).
+Before every paid call, the app atomically checks both ceilings against the
+reported costs **plus** locally reserved calls since ten minutes before that
+report. It reserves the next call's full configured allowance before sending it.
+This deliberately may double-count recent calls; it is safer than relying only
+on delayed account snapshots. Errors/timeouts keep their allowances because the
+provider may still bill the request. No USD allowance is consumed when an
+existing result budget or gathering pause prevents a request from being sent.
+
+Checks and reservations persist in SQLite across workers, restarts, and
+configuration changes. Reports are separated by hashed credentials; recent
+local reservations are shared, so switching keys does not reset that protection.
+Missing, stale, malformed, failed, or incomplete verification blocks FlightAware
+paid calls until both periods can be verified. Period rollover requires fresh
+reports. Usage checks bypass local result/credit limits so they can recover after
+a limit is hit; disabled FlightAware, gathering-off, and replay make no checks.
+The web panel and runtime status expose reported/guarded costs, limits, check
+times, and blocking reasons. FR24, SBS reception, and cached flights remain usable.
+Reaching a FlightAware spending limit is a normal pause and does not trigger the
+on-screen API-error indicator. The spend status still shows the reason; actual
+usage-verification, authentication, and network failures continue to report errors.
+
+This is an app-side spending guard, not a provider-enforced billing cap. It
+cannot stop other applications from spending on the account, guarantee the
+provider's reporting delay, control subscription minimums/taxes, or compensate
+for an incorrect request-cost allowance. For a strict account-wide billing
+guarantee, also use any available provider-side spending controls. Usage reports
+exclude subscription minimums; this guard limits API usage cost, not the final bill.
+
 
 The cache migrates automatically. Old callsign-only flight entries are discarded
 because they cannot identify the current aircraft. Existing aircraft rows are
@@ -765,7 +820,10 @@ Fresh, positioned priority flights sort ahead of ordinary aircraft in single
 flight rotation and list mode, with real distance still displayed. Single rotation includes all eligible
 priority flights even when there are more than `closest_count`; the list still
 respects its `list_page_count` cap.
-Multiple priorities sort by actual distance. Altitude/airborne/distance filters
+At the start of each single-flight phase, if any eligible priority flights are
+present, the rotation restarts at the front of that priority-first ranking.
+Without eligible priorities, the rotation cursor continues from the preceding
+phase. Multiple priorities sort by actual distance. Altitude/airborne/distance filters
 still apply, and stale flights disappear normally. A new priority sighting
 refreshes the list ranking; flight rotation keeps the current dwell before
 advancing. Explicit `pin` selects that aircraft during the single phase without interrupting the map/list cycle. Map positions and

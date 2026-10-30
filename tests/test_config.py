@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from feederboard.config import load_config
+from feederboard.config import AppConfig, build_parser, load_config
 
 
 class ConfigTests(unittest.TestCase):
@@ -32,3 +32,14 @@ class ConfigTests(unittest.TestCase):
                 "flightaware_enabled": True,
                 "cache_database_file": "custom.sqlite3",
             })
+
+    def test_map_background_brightness_from_json(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            path.write_text(json.dumps({'map_background_brightness': 250}))
+            args = build_parser(load_config(str(path))).parse_args([])
+            self.assertEqual(args.map_background_brightness, 250)
+        self.assertNotIn('--map-background-brightness', build_parser().format_help())
+        for value in (-1, 1001, float('nan'), True, '50'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                AppConfig(map_background_brightness=value)

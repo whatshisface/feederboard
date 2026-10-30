@@ -17,6 +17,13 @@ from feederboard.models import FlightMetadata
 
 
 class MarketingTests(unittest.TestCase):
+    def setUp(self):
+        # Free account verification is separate from paid flight endpoint mocks.
+        usage = patch('feederboard.flightaware_usage.urlopen',
+                      side_effect=lambda *_args, **_kwargs: StringIO('{"total_cost": 0}'))
+        usage.start()
+        self.addCleanup(usage.stop)
+
     def test_uses_marketing_ident_over_operating_callsign(self):
         payload = {"flights": [{"ident_icao": "UAL1234", "actual_ident_icao": "SKW1234"}]}
         self.assertEqual(marketed_icao_from_response(payload), "UAL")

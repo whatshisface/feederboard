@@ -79,6 +79,7 @@ class MetadataLoader:
                         resolver.refresh_usage()
                         with self._lock:
                             self._stats['fr24_credit_usage'] = resolver.credit_status()
+                            self._stats['flightaware_spend_usage'] = resolver.spend_status()
                             self._stats['last_error'] = resolver.last_error
                     except Exception as exception:
                         log.warning('Usage maintenance recovered from %s', type(exception).__name__)

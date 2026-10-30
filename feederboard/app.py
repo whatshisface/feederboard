@@ -188,6 +188,10 @@ def _run_session(args, control, revision, shutdown, display):
         flightradar_enabled=args.flightradar_enabled, flightaware_enabled=args.flightaware_enabled,
         flight_cache_seconds=args.flight_cache_seconds, cache_seconds=args.metadata_retry_seconds,
         api_hourly_limit=args.api_hourly_limit, api_daily_limit=args.api_daily_limit,
+        flightaware_daily_limit_usd=args.flightaware_daily_limit_usd,
+        flightaware_monthly_limit_usd=args.flightaware_monthly_limit_usd,
+        flightaware_usage_check_seconds=args.flightaware_usage_check_seconds,
+        flightaware_request_cost_usd=args.flightaware_request_cost_usd,
         airport_overrides=args.airport_overrides,
         check_credit_usage=True, credit_check_session=control.credit_check_session,
         request_allowed=lambda: not stop.is_set() and not shutdown.is_set()
@@ -197,6 +201,7 @@ def _run_session(args, control, revision, shutdown, display):
         marketing = MarketingCarrierResolver(**resolver_options)
         cleanup.callback(marketing.close)
         selected = FilteredTracker(tracker, args, lambda aircraft: cached_flight_metadata(aircraft, marketing))
+        display.map_background_brightness = args.map_background_brightness
         display.map_details = args.map_details
         display.position_stale_seconds = args.position_stale_seconds
         display.airline_color_overrides = args.airline_color_overrides
@@ -269,6 +274,10 @@ def _run_session(args, control, revision, shutdown, display):
                 if scene == 'single':
                     rotation.current = None
                     rotation.deadline = 0
+                    if any(selected.priority(aircraft) for aircraft in selected.all_aircraft()):
+                        # Each single-flight phase starts at the front of the
+                        # priority-first ranking, not a previous phase's cursor.
+                        rotation.index = 0
                 if scene == 'map' and (args.scene != 'map' or previous_phase is None):
                     _, active_radius = zooms.next(args.map_radius_miles)
                 previous_phase = phase
