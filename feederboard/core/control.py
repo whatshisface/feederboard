@@ -2,13 +2,14 @@
 import argparse
 from dataclasses import asdict, replace
 from datetime import datetime
-import json
 import os
 import secrets
 from pathlib import Path
 import tempfile
 import threading
 import time
+
+from .config import serialize_config
 
 SECRET_FIELDS = {'flightradar_api_key', 'flightaware_api_key', 'web_token'}
 
@@ -72,11 +73,11 @@ class ControlState:
             # Save the complete effective configuration, including CLI settings.
             # Publish it to the runtime only after the atomic write succeeds.
             path = Path(updated.config)
+            contents = serialize_config(updated)
             descriptor, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
             try:
                 with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
-                    json.dump(asdict(updated), stream, indent=2)
-                    stream.write('\n')
+                    stream.write(contents)
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(temporary, path)

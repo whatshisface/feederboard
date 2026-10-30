@@ -1,5 +1,7 @@
 # Local installation settings and live lookup results may contain credentials.
 feederboard.json
+feederboard.yaml
+feederboard.yml
 marketed_carriers.json
 airport_codes.json
 !feederboard/core/assets/airport_codes.json

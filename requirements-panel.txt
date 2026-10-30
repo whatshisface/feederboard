@@ -1,3 +1,2 @@
 -c constraints-panel.txt
-pillow
-rgbmatrix @ git+https://github.com/hzeller/rpi-rgb-led-matrix.git@14464b3ad8974665f75a3c82355cf872311fec21
+-e .[panel]

@@ -1,0 +1,150 @@
+# Feederboard configuration. Copy to feederboard.yaml and edit.
+# Use --config PATH to select another file. Quote times and strings that look numeric.
+# API keys are optional; API lookups can incur charges. Browser saves retain comments.
+# Enable the browser control panel.
+web_enabled: false
+# Browser bind address; non-loopback addresses require web_token.
+web_host: 127.0.0.1
+# Browser control port (1-65535), separate from the SBS receiver port.
+web_port: 8080
+# Browser access token; empty permits token-free localhost access only.
+web_token: ''
+# Enable display output during operating hours; gathering is independent.
+screen_enabled: true
+# Enable SBS/replay reception and optional API lookups during operating hours.
+gathering_enabled: true
+# Restrict display and gathering to daily operating hours in local time.
+schedule_enabled: false
+# Operating-hours start, quoted 24-hour HH:MM; overnight windows work.
+schedule_start: "07:00"
+# Operating-hours end, quoted HH:MM; equal start/end means all day.
+schedule_end: "22:00"
+# Callsigns or cached commercial/codeshare numbers to show before other flights.
+priority_flights: []
+# Output backend: terminal preview or panel hardware (128x64).
+display: terminal
+# GPIO layout: regular, adafruit-hat, adafruit-hat-pwm, or classic.
+led_hardware_mapping: regular
+# Physical channel order: any permutation of RGB.
+led_rgb_sequence: RGB
+# GPIO timing slowdown (0-60); tune for the Pi and panel wiring.
+led_gpio_slowdown: 2
+# LED color depth (1-11); fewer bits can improve refresh rate.
+led_pwm_bits: 10
+# Temporal PWM dithering (0-2).
+led_pwm_dither_bits: 2
+# Pi 5 backend: true uses PIO; false uses RIO.
+led_rp1_pio: true
+# Print the panel driver refresh rate for hardware tuning.
+led_show_refresh_rate: false
+# Display location latitude in decimal degrees (-90 to 90).
+latitude: 38.85644
+# Display location longitude in decimal degrees (-180 to 180).
+longitude: -77.18697
+# Hostname or IP address of the BaseStation/SBS-1 receiver.
+host: 10.0.1.230
+# SBS TCP receiver port (1-65535), commonly 30003.
+port: 30003
+# Number of nearest flights in single-flight rotation; priorities may exceed it.
+closest_count: 5
+# Seconds per aircraft within the single-flight phase (positive).
+single_dwell_seconds: 10
+# Expire aircraft after this many seconds without any valid update.
+stale_seconds: 120
+# Expire positions independently after this many seconds without a position.
+position_stale_seconds: 60
+# Optional FR24 key; empty also allows FR24_API_TOKEN from the environment.
+flightradar_api_key: ''
+# Optional fallback AeroAPI key; empty allows FLIGHTAWARE_API_KEY.
+flightaware_api_key: ''
+# Allow FR24 flight/airport lookups and usage checks when a key is available.
+flightradar_enabled: true
+# Allow FlightAware fallback lookups and usage checks when a key is available.
+flightaware_enabled: true
+# FlightAware UTC-day API spending ceiling in USD; zero blocks paid calls.
+flightaware_daily_limit_usd: 1.0
+# FlightAware UTC-month API spending ceiling in USD; zero blocks paid calls.
+flightaware_monthly_limit_usd: 9.5
+# Account-spend verification interval in seconds (60-3600).
+flightaware_usage_check_seconds: 600
+# USD reserved per one-page flight request; keep aligned with provider pricing.
+flightaware_request_cost_usd: 0.005
+# SQLite cache path; can be shared by multiple front ends.
+cache_database_file: feederboard-cache.sqlite3
+# Lifetime for new flight-metadata cache entries (2592000 = 30 days).
+flight_cache_seconds: 2592000
+# Initial failed-lookup retry delay; exponential backoff caps at 300 seconds.
+metadata_retry_seconds: 30
+# Returned-result budget per UTC hour across providers; zero is unlimited.
+api_hourly_limit: 0
+# UTC-day result budget AND rolling 24h FR24 credit ceiling; zero disables both.
+api_daily_limit: 0
+# Total single-flight phase seconds; zero skips it, including fixed mode.
+single_duration_seconds: 60
+# Total map phase seconds; zero skips it, including fixed mode.
+map_duration_seconds: 20
+# Total list phase seconds across all pages; zero skips it.
+list_duration_seconds: 20
+# Maximum number of five-flight list pages (positive).
+list_page_count: 4
+# Allow optional paid enrichment for current/following list pages.
+list_api_lookups: false
+# Allow optional paid enrichment for visible map flights, up to closest_count.
+map_api_lookups: false
+# Local airport labels, e.g. {KDCA: DCA}; does not rewrite cached data.
+airport_overrides: {}
+# Airline ICAO colors, e.g. {DAL: [230, 55, 80]}; RGB channels are 0-255.
+airline_color_overrides: {}
+# Outline intensity (0-1000): 100 is normal, 0 hides, 1000 is ten times brighter.
+map_background_brightness: 100
+# Horizontal map radius in statute miles (positive); vertical extent follows aspect ratio.
+map_radius_miles: 200
+# Positive zoom multipliers; [1, 2, 3] cycles full, half, and one-third radius.
+map_zoom_levels:
+- 1.0
+- 2.0
+- 3.0
+# Overall terminal/panel brightness as a percentage (0-100).
+brightness: 100
+# Enable daily local-time night dimming, independent of operating hours.
+night_enabled: false
+# Output brightness during the night interval (0-100 percent).
+night_brightness: 20
+# Night-dimming start, quoted HH:MM; overnight windows work.
+night_start: "22:00"
+# Night-dimming end, quoted HH:MM; equal times disable the night interval.
+night_end: "07:00"
+# Require an explicit airborne state; aircraft with unknown ground state are excluded.
+airborne_only: false
+# Minimum altitude in feet; null disables. Unknown altitude fails an active bound.
+min_altitude_ft:
+# Maximum altitude in feet; null disables. Unknown altitude fails an active bound.
+max_altitude_ft:
+# Maximum distance in nautical miles; null disables, otherwise positive.
+max_distance_nm:
+# Hold one callsign, cached commercial/codeshare number, or Mode S hex in single view.
+pin: ''
+# auto rotates single -> map -> list; single, map, or list fixes one view.
+scene: auto
+# Fade aging positions and show trails at effective map radii of 60 miles or less.
+map_details: true
+# Maximum trail samples per aircraft (0-64); zero disables trails.
+trail_points: 64
+# Seconds of sampled trail history to keep (positive).
+trail_duration_seconds: 120
+# Runtime status JSON output path; empty disables. Use separate paths per process.
+status_file: feederboard-status.json
+# Logging verbosity: DEBUG, INFO, WARNING, or ERROR.
+log_level: WARNING
+# Offline SBS/JSONL recording path; empty uses live SBS. Replay disables external APIs.
+replay: ''
+# Seconds between raw replay records (positive); JSONL offsets override this.
+replay_interval: 0.2
+# Positive playback speed multiplier; 2 plays twice as fast.
+replay_speed: 1
+# Repeat an offline recording instead of exiting at its end.
+replay_loop: false
+# Exit after the first flight frame or first map/list/off frame; normally false.
+once: false
+# Print a read-only local health report and exit instead of running the display.
+diagnose: false

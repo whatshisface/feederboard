@@ -9,7 +9,7 @@ User=adamp
 Group=adamp
 WorkingDirectory=/home/adamp/src/myfeederboard
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/home/adamp/src/myfeederboard/.venv/bin/python -m feederboard --config /home/adamp/src/myfeederboard/feederboard.json
+ExecStart=/home/adamp/src/myfeederboard/.venv/bin/python -m feederboard --config /home/adamp/src/myfeederboard/feederboard.yaml
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30

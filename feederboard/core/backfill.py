@@ -92,7 +92,7 @@ def run_backfill(database, flights, providers, transport, *, interval_seconds=0,
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', default='feederboard.json')
+    parser.add_argument('--config', default='feederboard.yaml')
     parser.add_argument('--apply', action='store_true', help='Make paid FR24 lookups and update identity fields')
     parser.add_argument('--interval-seconds', type=float, default=10,
                         help='Space flight requests by this many seconds (1..60, default 10)')
