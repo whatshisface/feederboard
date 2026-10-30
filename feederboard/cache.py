@@ -74,6 +74,16 @@ class CacheDatabase:
             credit_columns = {row[1] for row in self._connection.execute('PRAGMA table_info(fr24_credit_usage)')}
             if 'check_session' not in credit_columns:
                 self._connection.execute("ALTER TABLE fr24_credit_usage ADD COLUMN check_session TEXT NOT NULL DEFAULT ''")
+            self._connection.executescript('''
+                CREATE TABLE IF NOT EXISTS flightaware_spend_usage (
+                    token_hash TEXT PRIMARY KEY, attempted_at REAL, checked_at REAL,
+                    day_start INTEGER, month_start INTEGER, day_cost INTEGER, month_cost INTEGER,
+                    error TEXT);
+                CREATE TABLE IF NOT EXISTS flightaware_spend_reservations (
+                    id INTEGER PRIMARY KEY, attempted_at REAL NOT NULL, cost INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS idx_flightaware_spend_time
+                    ON flightaware_spend_reservations(attempted_at);
+            ''')
             usage_columns = {row[1] for row in self._connection.execute('PRAGMA table_info(api_usage)')}
             for column in ('results', 'reserved'):
                 if column not in usage_columns:
@@ -410,6 +420,13 @@ class CacheDatabase:
                 (hour, provider, endpoint, int(bool(allowed)), int(not allowed), allowed),
             )
         return allowed
+
+    def cancel_request(self, provider, endpoint, hour, reserved):
+        """A financial denial happened before HTTP; undo the result reservation."""
+        with self._connection:
+            self._connection.execute('''UPDATE api_usage SET requests=MAX(0, requests-1),
+                reserved=MAX(0, reserved-?), denied=denied+1
+                WHERE hour=? AND provider=? AND endpoint=?''', (reserved, hour, provider, endpoint))
 
     def record_response(self, provider: str, endpoint: str, success: bool, hour: int,
                         results: int = 0, reserved: int = 1) -> None:

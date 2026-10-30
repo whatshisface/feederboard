@@ -19,7 +19,9 @@ def write_status(path, payload):
 def diagnose(config):
     report = {'status': None, 'cache': {}, 'api_usage_today_utc': [],
               'budgets': {'results_per_utc_hour': config.api_hourly_limit,
-                          'results_per_utc_day': config.api_daily_limit},
+                          'results_per_utc_day': config.api_daily_limit,
+                          'flightaware_daily_limit_usd': config.flightaware_daily_limit_usd,
+                          'flightaware_monthly_limit_usd': config.flightaware_monthly_limit_usd},
               'providers': {'flightradar24': config.flightradar_enabled and bool(config.flightradar_api_key),
                             'flightaware': config.flightaware_enabled and bool(config.flightaware_api_key)}}
     try:

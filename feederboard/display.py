@@ -224,6 +224,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
 def draw_overview(
     aircraft_with_colors: list[tuple[Aircraft, RGB]], latitude: float, longitude: float,
     radius_miles: float, *, details: bool = False, position_stale_seconds: float = 60,
+    background_brightness: float = 100,
 ) -> Matrix:
     """Draw a north-up map with equal distance scale on both pixel axes."""
     matrix = Matrix()
@@ -236,6 +237,7 @@ def draw_overview(
         draw_geographic_lines(
             matrix, polylines, latitude, longitude, horizontal_radius_miles,
             vertical_radius_miles, miles_per_degree, longitude_scale,
+            color=tuple(round(channel * background_brightness / 100) for channel in MAP_OUTLINE),
         )
     show_runways = radius_miles <= 60
     if show_runways:
@@ -501,6 +503,7 @@ def draw_geographic_lines(
     latitude: float, longitude: float,
     horizontal_radius_miles: float, vertical_radius_miles: float,
     miles_per_degree: float, longitude_scale: float,
+    *, color: RGB = MAP_OUTLINE,
 ) -> None:
     """Project and draw geographic lines intersecting the overview window."""
     min_latitude = latitude - vertical_radius_miles / miles_per_degree
@@ -526,7 +529,7 @@ def draw_geographic_lines(
             current = project(point)
             clipped = _clip_line(*previous, *current)
             if clipped:
-                matrix.line(*clipped, MAP_OUTLINE)
+                matrix.line(*clipped, color)
             previous = current
 
 class Display(Protocol):
@@ -549,6 +552,7 @@ class MatrixDisplay:
         self.render_matrix(draw_overview(
             aircraft_with_colors, latitude, longitude, radius_miles,
             details=self.map_details, position_stale_seconds=self.position_stale_seconds,
+            background_brightness=self.map_background_brightness,
         ))
 
     def render_flight_list(
@@ -565,6 +569,7 @@ class MatrixDisplay:
     brightness = 100.0
     status_color = None
     api_problem = False
+    map_background_brightness = 100
     map_details = False
     position_stale_seconds = 60
     airline_color_overrides = None

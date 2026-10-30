@@ -16,8 +16,10 @@ from .identity import MARKETING_CARRIERS
 log = logging.getLogger(__name__)
 
 class ApiTransport:
-    def __init__(self, database, hourly_limit=0, daily_limit=0, request_allowed=None, credit_usage=None):
+    def __init__(self, database, hourly_limit=0, daily_limit=0, request_allowed=None, credit_usage=None,
+                 flightaware_usage=None):
         self.credit_usage = credit_usage
+        self.flightaware_usage = flightaware_usage
         self.request_allowed = request_allowed
         self.database = database
         self.hourly_limit = hourly_limit
@@ -32,6 +34,12 @@ class ApiTransport:
         if provider == 'flightradar24' and self.credit_usage is not None and not self.credit_usage.allowed():
             self.last_error = self.credit_usage.snapshot()['error']
             return None
+        spend = self.flightaware_usage if provider == 'flightaware' else None
+        if spend is not None:
+            spend.refresh()
+            if spend.snapshot()['blocked']:
+                self.last_error = spend.snapshot()['error']
+                return None
         now = time.time()
         parts = urlsplit(request.full_url)
         parameters = dict(parse_qsl(parts.query))
@@ -41,6 +49,10 @@ class ApiTransport:
             self.daily_limit, now, result_limit=requested)
         if not reserved:
             self.last_error = 'result budget reached'
+            return None
+        if spend is not None and not spend.reserve():
+            self.database.cancel_request(provider, endpoint, int(now // 3600), reserved)
+            self.last_error = spend.snapshot()['error'] or 'FlightAware request paused'
             return None
         if can_limit and reserved < requested:
             parameters['limit'] = reserved
@@ -318,7 +330,7 @@ class FlightProviders:
         if not self._flightaware_api_key:
             return None
         request = Request(
-            f"https://aeroapi.flightaware.com/aeroapi/flights/{quote(callsign, safe='')}",
+            f"https://aeroapi.flightaware.com/aeroapi/flights/{quote(callsign, safe='')}?max_pages=1",
             headers={
                 "x-apikey": self._flightaware_api_key,
                 "Accept": "application/json",

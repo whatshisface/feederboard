@@ -19,6 +19,44 @@ from test_features import CaptureDisplay
 
 
 class ControlTests(unittest.TestCase):
+    def test_each_single_phase_starts_with_priorities_but_keeps_pins_and_normal_rotation(self):
+        cases = [
+            (('UA100', 'DL200'), '', ['PRI001', 'PRI002', 'PRI001']),
+            ((), '', ['NORMAL', 'PRI001', 'PRI002']),
+            (('UA100', 'DL200'), 'AAL300', ['NORMAL', 'NORMAL']),
+            (('UA999',), '', ['NORMAL', 'PRI001', 'PRI002']),
+        ]
+        for priorities, pin, expected in cases:
+            with self.subTest(priorities=priorities, pin=pin), TemporaryDirectory() as folder:
+                config = AppConfig(
+                    latitude=0, longitude=0, gathering_enabled=False,
+                    priority_flights=priorities, pin=pin, closest_count=3,
+                    single_duration_seconds=20, map_duration_seconds=10, list_duration_seconds=0,
+                    single_dwell_seconds=10, flightradar_enabled=False, flightaware_enabled=False,
+                    cache_database_file=str(Path(folder) / 'cache.db'), status_file='')
+                tracker = AircraftTracker()
+                for hex_id, callsign, latitude in [('NORMAL', 'AAL300', .01),
+                                                   ('PRI001', 'UAL100', .2),
+                                                   ('PRI002', 'DAL200', .3)]:
+                    tracker.update(Aircraft(hex_id, utcnow(), callsign=callsign,
+                                            latitude=latitude, longitude=0))
+                shutdown, display = threading.Event(), CaptureDisplay()
+                clock = [0.0]
+                def advance_clock(generation, timeout):
+                    clock[0] += 10
+                    if clock[0] >= 40:
+                        shutdown.set()
+                    return generation
+                with patch('feederboard.app.AircraftTracker', return_value=tracker), \
+                     patch('feederboard.app.time.monotonic', side_effect=lambda: clock[0]), \
+                     patch.object(tracker, 'wait_for_change', side_effect=advance_clock), \
+                     patch('feederboard.providers.urlopen') as network:
+                    self.assertEqual(_run_session(config, ControlState(config), 0, shutdown, display), 0)
+                    network.assert_not_called()
+                # t=0 and t=10: first single phase; t=20: map; t=30: next single phase.
+                # An unchanged pinned flight needs no redraw at t=10.
+                self.assertEqual(display.flight_ids, expected)
+
     def test_schedule_boundaries_overnight_and_override(self):
         for start, end, states in [('07:00', '22:00', [(6, False), (7, True), (21, True), (22, False)]),
                                    ('22:00', '07:00', [(6, True), (7, False), (21, False), (22, True)]),

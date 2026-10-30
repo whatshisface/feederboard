@@ -18,6 +18,10 @@
   "flightaware_api_key": "",
   "flightradar_enabled": true,
   "flightaware_enabled": true,
+  "flightaware_daily_limit_usd": 1.0,
+  "flightaware_monthly_limit_usd": 9.5,
+  "flightaware_usage_check_seconds": 600,
+  "flightaware_request_cost_usd": 0.005,
   "cache_database_file": "feederboard-cache.sqlite3",
   "flight_cache_seconds": 2592000,
   "metadata_retry_seconds": 30,
@@ -59,6 +63,7 @@
   "priority_flights": [],
   "single_duration_seconds": 60,
   "map_duration_seconds": 20,
+  "map_background_brightness": 100,
   "map_radius_miles": 200,
   "map_zoom_levels": [
     1.0,
