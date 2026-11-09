@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feederboard · Nearby flights</title>
+<style>
+:root{color-scheme:dark;--amber:#f2b544;--muted:#92999f;--line:#303438;--row:88px}
+*{box-sizing:border-box}body{margin:0;background:#101214;color:#f3f3ed;font-family:"DejaVu Sans",Arial,sans-serif;overflow:hidden;cursor:none}
+[hidden]{display:none!important}#map-scene{position:fixed;inset:0;background:#101419;overflow:hidden}#map-tiles,#map-overlay{position:absolute;inset:0;width:100%;height:100%}#map-tiles img{position:absolute;max-width:none}#map-credit{position:absolute;right:7px;bottom:5px;color:#b0b5b8;background:#101419c9;padding:3px 6px;font:10px "DejaVu Sans",sans-serif;text-decoration:none;cursor:pointer}
+main{height:100dvh;padding:clamp(18px,3vw,60px);display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-bottom:32px;border-bottom:2px solid var(--amber)}
+.eyebrow{font-size:14px;letter-spacing:.22em;color:var(--amber);text-transform:uppercase;margin-bottom:12px}
+h1{margin:0;font-size:clamp(28px,3vw,56px);font-weight:500;letter-spacing:-.04em}.clock{text-align:right;font-size:clamp(28px,3vw,56px);font-variant-numeric:tabular-nums}.date{color:var(--muted);font-size:15px;margin-top:10px}
+.subhead{display:flex;justify-content:space-between;gap:20px;padding:22px 0;color:var(--muted);font-size:15px}.live{color:#9ccdae}.live.warning{color:var(--amber)}
+.columns,.flight-row{display:grid;grid-template-columns:1.12fr 2.05fr 2.05fr 1fr .83fr .87fr;gap:clamp(12px,1.6vw,30px);align-items:center}
+.columns{color:var(--amber);text-transform:uppercase;letter-spacing:.12em;font-size:13px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:18px 16px}
+.number{text-align:right;font-variant-numeric:tabular-nums;font-family:"DejaVu Sans Mono",monospace;white-space:nowrap}
+#rows{flex:1;min-height:0;position:relative}.flight-row{height:var(--row);padding:10px 16px;border-bottom:1px solid var(--line);font-size:clamp(18px,1.7vw,32px)}
+.flight-row:nth-child(even){background:#171a1d}.flight-row>div{min-width:0}.primary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.secondary{display:block;font-size:clamp(11px,.87vw,17px);color:var(--muted);margin-top:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ident{font-weight:600;letter-spacing:.015em}.priority .ident{color:var(--amber)}.priority{border-left:3px solid var(--amber);padding-left:13px}
+.empty{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:var(--muted);gap:14px;font-size:18px}.empty strong{color:#ecece5;font-size:28px;font-weight:400}
+footer{padding-top:22px;display:flex;align-items:center;justify-content:center;gap:20px;color:var(--muted);font-size:13px;letter-spacing:.04em}#pagination{color:#e7e7e0}.hidden{visibility:hidden}
+@media(max-width:1000px){main{padding:20px}header{padding-bottom:20px}.columns,.flight-row{gap:12px;grid-template-columns:1fr 1.7fr 1.7fr 1fr .8fr .8fr}.columns{font-size:10px;letter-spacing:.03em;padding:14px 8px}.flight-row{padding-left:8px;padding-right:8px}.priority{padding-left:5px}.subhead{font-size:12px;padding:16px 0}footer{font-size:11px;padding-top:16px}.eyebrow{font-size:11px}.date{font-size:12px}}
+@media(max-width:650px){header{gap:8px}.eyebrow{letter-spacing:.12em}h1{font-size:25px}.clock{font-size:26px}.date{font-size:10px}.columns,.flight-row{grid-template-columns:.95fr 1.7fr 1.7fr .9fr .75fr .8fr;gap:6px}.flight-row{font-size:14px}.secondary{font-size:10px}.columns{font-size:8px;padding-left:4px;padding-right:4px}.subhead{font-size:10px}main{padding:12px}.flight-row .number{font-size:12px}}
+</style>
+<main id="board">
+ <header><div><div class="eyebrow">Live air traffic</div><h1>Nearby flights</h1></div><div><div class="clock" id="clock"></div><div class="date" id="date"></div></div></header>
+ <div class="subhead"><span id="count">Waiting for flight data</span><span id="feed" class="live warning">Connecting…</span></div>
+ <div class="columns" role="row"><span>Flight</span><span>From</span><span>To</span><span class="number">Altitude · ft</span><span class="number">Speed · kt</span><span class="number">Distance · nm</span></div>
+ <div id="rows" role="table" aria-label="Nearby flights"></div>
+ <footer><span id="pagination"></span></footer>
+</main>
+<section id="map-scene" hidden aria-label="Nearby aircraft map"><div id="map-tiles"></div><canvas id="map-overlay"></canvas><a id="map-credit" href="https://opentopomap.org/about" target="_blank" rel="noopener"></a></section>
+<script src="/map.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let data=null,lastSuccess=0,page=0,pageIds=[],capacity=0,deadline=0,lastScene='';
+const format=(value,digits=0)=>value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+function text(tag,value,cls){const el=document.createElement(tag);el.textContent=value;el.className=cls||'';return el;}
+function cell(primary,secondary,cls=''){const el=document.createElement('div');el.className=cls;el.append(text('span',primary,'primary'));if(secondary)el.append(text('span',secondary,'secondary'));return el;}
+function empty(title,subtitle){const el=document.createElement('div');el.className='empty';el.append(text('strong',title),text('span',subtitle));$('rows').replaceChildren(el);$('pagination').textContent='';}
+function layout(){const size=innerWidth>1000?88:innerWidth>650?76:68;document.documentElement.style.setProperty('--row',size+'px');return Math.max(1,Math.floor($('rows').clientHeight/size));}
+function render(){
+ const now=Date.now();
+ const stale=!data||now-lastSuccess>5000;
+ const scene=data?.scene?.mode||'list',key=scene+':'+(data?.scene?.visit??0);
+ const enabled=data?.screen!==false&&scene!=='off';
+ $('map-scene').hidden=!enabled||scene!=='map';$('board').hidden=!enabled||scene==='map';
+ document.body.style.background=enabled?'#101214':'#000';
+ if(key!==lastScene){page=0;pageIds=[];capacity=0;deadline=0;lastScene=key;}
+ if(!enabled){FlightMap.hide();return;}
+ if(scene==='map'){FlightMap.draw(data,stale);return;}
+ FlightMap.hide();
+ $('clock').textContent=new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
+ $('date').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
+ if(stale){$('board').classList.remove('hidden');$('feed').textContent='Display data unavailable';$('feed').className='live warning';$('count').textContent='Reconnecting automatically';empty('Waiting for flight data','The flight board will return when the local service reconnects.');return;}
+ $('board').classList.toggle('hidden',!data.screen);
+ const feed=data.feed,quiet=feed.message_age_seconds==null||feed.message_age_seconds>15;
+ const live=feed.connected&&!quiet;
+ $('feed').className=live?'live':'live warning';
+ $('feed').textContent=!data.gathering?'Collection paused':feed.mode==='replay'?'Offline replay':!feed.connected?'Receiver disconnected':quiet?'Waiting for receiver messages':'● Receiver live';
+ const flights=data.flights;
+ $('count').textContent=`${flights.length} nearby ${flights.length===1?'flight':'flights'} · ${data.tracked} tracked`;
+ if(!flights.length){page=0;pageIds=[];deadline=0;empty(!data.gathering?'Collection paused':!feed.connected&&feed.mode!=='replay'?'Waiting for receiver':data.tracked?'No flights match the display filters':'No nearby flights','Fresh, positioned aircraft will appear automatically.');return;}
+ const nextCapacity=layout(),pages=Math.ceil(flights.length/nextCapacity);
+ // Keep row positions stable within a page; new rankings take effect at its boundary.
+ if(capacity!==nextCapacity||!pageIds.length||now>=deadline){
+   if(capacity===nextCapacity&&pageIds.length&&now>=deadline)page=(page+1)%pages;
+   else page=0;
+   capacity=nextCapacity;page=Math.min(page,pages-1);
+   pageIds=flights.slice(page*capacity,(page+1)*capacity).map(f=>f.hex_id);
+   deadline=now+data.page_seconds*1000;
+ }
+ const current=new Map(flights.map(f=>[f.hex_id,f]));
+ const rows=[];
+ for(const id of pageIds){const flight=current.get(id);if(!flight)continue;
+   const row=document.createElement('div');row.className='flight-row'+(flight.priority?' priority':'');row.setAttribute('role','row');
+   row.append(cell(flight.flight,flight.airline,'ident'),cell(flight.origin_city||flight.origin,flight.origin_city?flight.origin:''),cell(flight.destination_city||flight.destination,flight.destination_city?flight.destination:''),cell(format(flight.altitude_ft),null,'number'),cell(format(flight.speed_kts),null,'number'),cell(format(flight.distance_nm,1),null,'number'));rows.push(row);
+ }
+ if(rows.length)$('rows').replaceChildren(...rows);else empty('Updating nearby flights','The next page will appear shortly.');
+ $('pagination').textContent=`Page ${Math.min(page+1,pages)} / ${pages}`;
+}
+async function refresh(){try{const response=await fetch('/api/board',{cache:'no-store',signal:AbortSignal.timeout(2500)});if(!response.ok)throw Error('HTTP');const next=await response.json();if(!Array.isArray(next.flights)||!next.feed||Date.now()/1000-next.updated_at>5)throw Error('Stale data');data=next;lastSuccess=Date.now();}catch(error){/* Keep the last snapshot briefly, then clear it explicitly. */}render();setTimeout(refresh,1000);}
+addEventListener('resize',()=>{capacity=0;render();});
+setInterval(render,1000);refresh();
+</script>
+</html>

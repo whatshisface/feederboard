@@ -7,6 +7,8 @@ airport_codes.json
 !feederboard/core/assets/airport_codes.json
 feederboard-cache.sqlite3
 feederboard-cache.sqlite3-*
+feederboard-map-tiles.sqlite3
+feederboard-map-tiles.sqlite3-*
 feederboard.log
 nohup.out
 
