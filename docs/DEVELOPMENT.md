@@ -344,7 +344,7 @@ without changing its hue until its brightest RGB channel reaches full intensity.
 | --- | --- | --- | --- |
 | `AAL` | American Airlines | `(255, 47, 61)` | Red |
 | `DAL` | Delta Air Lines | `(155, 110, 255)` | Blue-violet |
-| `UAL` | United Airlines | `(0, 196, 255)` | Cyan-blue |
+| `UAL` | United Airlines | `(24, 24, 255)` | Logo blue |
 | `SWA` | Southwest Airlines | `(255, 195, 0)` | Gold |
 | `ASA` | Alaska Airlines | `(0, 255, 231)` | Turquoise |
 | `JBU` | JetBlue | `(99, 185, 255)` | Light blue |
@@ -355,8 +355,9 @@ without changing its hue until its brightest RGB channel reaches full intensity.
 | `GTI` | Atlas Air | `(255, 195, 38)` | Gold |
 | `CKS` | Kalitta Air | `(255, 255, 255)` | White |
 
-Display colors are chosen separately from dark logo/background brand colors for
-LED readability. British Airways, Air France, Lufthansa, Air Canada, KLM, and
+Display colors are generally chosen separately from dark logo/background brand colors for
+LED readability. United uses the bundled logo's dominant background blue,
+RGB `(20, 20, 210)`, for its primary and accent colors. British Airways, Air France, Lufthansa, Air Canada, KLM, and
 Virgin Atlantic also have explicit airline identities and distinct display
 colors. Override row, stripe, arrow, and map-dot colors locally without modifying
 brand logos; map dots still scale their brightest channel to full intensity.
