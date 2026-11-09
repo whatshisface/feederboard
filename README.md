@@ -1,8 +1,10 @@
 # feederboard
 
-Display nearby ADS-B aircraft on a 128×64 RGB LED matrix or in a terminal.
-Feederboard reads a BaseStation/SBS-1 feed and rotates through flight details,
-a map, and a nearby-flight list. Python 3.11 or newer is required.
+Display nearby ADS-B aircraft on a full-screen flight board, a 128×64 RGB LED matrix,
+or in a terminal.
+Feederboard reads a BaseStation/SBS-1 feed. The LED and terminal views rotate
+through flight details, a map, and a nearby-flight list. Python 3.11 or newer
+is required.
 
 ## Install and run
 
@@ -37,6 +39,60 @@ high. Stop with Ctrl+C. To try it without a receiver or API access:
 ```sh
 .venv/bin/python -m feederboard --replay examples/demo.sbs --replay-loop
 ```
+
+## Full-screen flight board (Raspberry Pi)
+
+The browser board uses the same `feederboard.yaml` receiver, location, filters,
+priority flights, and SQLite cache as the LED app. Run the local server:
+
+```sh
+.venv/bin/python -m feederboard.screen --config feederboard.yaml
+```
+
+Open `http://127.0.0.1:8081/` on the Pi. The dark departure-style board adapts to
+screen size, with priority flights first and remaining flights nearest first.
+It shows cities and airport names, flight numbers, altitude (ft), ground speed
+(knots), and distance (NM). Pages advance every 12 seconds
+(`screen_page_seconds`), restarting at page one each time the list returns. Routes render cached metadata immediately and update in the background when
+`list_api_lookups` or `map_api_lookups` is enabled for the active view. Both use
+the configured provider enable flags, result quotas, and spending limits. Unknown
+endpoints stay labeled as unknown. `screen_port` changes the local server port.
+
+With `scene: auto`, the screen alternates a full-screen map and the flight list,
+using `map_duration_seconds` and `list_duration_seconds`. Each map visit advances
+through `map_zoom_levels`, with radius `map_radius_miles / zoom` (statute miles).
+Use `scene: map` or `scene: list` to hold a view; a zero duration disables it.
+The north-up map uses dim terrain/road tiles, airline-colored aircraft icons,
+dim trails, a location dot, and major U.S. airport runways. Cached helicopter
+types get a helicopter icon; unknown types use a plane.
+
+Map tiles download as needed and are cached in `screen_map_cache_file`, separate
+from the flight cache. Previously viewed tiles remain available during an
+outage; areas not yet cached need internet. Tune `screen_map_brightness` to dim
+the basemap. `map_details` controls trails and position-age fading. The map has
+no flight labels or status text; its provider credit remains in the corner.
+See the [example configuration](feederboard.example.yaml) for tile-source and
+attribution settings.
+
+For fullscreen Chromium under Wayland/labwc, stop the standalone server and run
+from a desktop terminal:
+
+```sh
+scripts/screen-kiosk.sh
+```
+
+To launch automatically at desktop login, run without `sudo`:
+
+```sh
+scripts/screen-install-autostart.sh
+```
+
+Enable desktop autologin in Raspberry Pi configuration for unattended startup
+at boot. Chromium must be installed (`sudo apt install chromium`). The installer
+preserves your labwc configuration. Disable startup by removing
+`~/.config/autostart/feederboard-screen.desktop`. See the
+[screen reference](docs/DEVELOPMENT.md#full-screen-flight-board) for logs,
+launcher overrides, and operational details.
 
 ## Raspberry Pi LED panels
 

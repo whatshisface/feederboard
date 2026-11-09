@@ -10,12 +10,14 @@ import math
 import os
 from pathlib import Path
 import re
+from string import Formatter
+from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
-INTEGER_KEYS = {'port', 'web_port', 'closest_count', 'list_page_count',
+INTEGER_KEYS = {'port', 'web_port', 'screen_port', 'screen_map_brightness', 'closest_count', 'list_page_count',
                 'api_hourly_limit', 'api_daily_limit', 'trail_points',
                 'min_altitude_ft', 'max_altitude_ft', 'led_gpio_slowdown',
                 'led_pwm_bits', 'led_pwm_dither_bits'}
@@ -73,6 +75,12 @@ def parse_priority_flights(value):
 
 @dataclass(frozen=True)
 class AppConfig:
+    screen_port: int = 8081
+    screen_page_seconds: float = 12
+    screen_map_brightness: int = 45
+    screen_map_cache_file: str = 'feederboard-map-tiles.sqlite3'
+    screen_map_tile_url: str = 'https://tile.opentopomap.org/{z}/{x}/{y}.png'
+    screen_map_attribution: str = '© OpenStreetMap contributors · SRTM | Map: OpenTopoMap (CC-BY-SA)'
     web_enabled: bool = False
     web_host: str = '127.0.0.1'
     web_port: int = 8080
@@ -199,6 +207,23 @@ class AppConfig:
             raise ValueError('latitude/longitude are outside geographic bounds')
         if not 1 <= self.web_port <= 65535:
             raise ValueError('web_port must be within 1..65535')
+        if not 1 <= self.screen_port <= 65535:
+            raise ValueError('screen_port must be within 1..65535')
+        if not 1 <= self.screen_page_seconds <= 300:
+            raise ValueError('screen_page_seconds must be within 1..300')
+        if not 0 <= self.screen_map_brightness <= 100:
+            raise ValueError('screen_map_brightness must be within 0..100')
+        if not self.screen_map_cache_file.strip() or not self.screen_map_attribution.strip():
+            raise ValueError('screen_map_cache_file and screen_map_attribution must not be empty')
+        try:
+            parts = urlsplit(self.screen_map_tile_url)
+            template = list(Formatter().parse(self.screen_map_tile_url))
+            keys = {key for _, key, _, _ in template if key is not None}
+            if (parts.scheme != 'https' or not parts.hostname or parts.username or parts.password
+                    or keys != {'z', 'x', 'y'} or any(spec or conversion for _, _, spec, conversion in template)):
+                raise ValueError
+        except ValueError:
+            raise ValueError('screen_map_tile_url must be an HTTPS XYZ template with {z}, {x}, {y}') from None
         if self.web_token and not re.fullmatch(r'[!-~]+', self.web_token):
             raise ValueError('web_token must contain only printable ASCII characters without spaces')
         if not self.web_host.strip():
