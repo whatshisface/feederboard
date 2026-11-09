@@ -20,7 +20,7 @@ class AirlineBrand:
 AIRLINES: dict[str, AirlineBrand] = {
     "AAL": AirlineBrand("American Airlines", "AMERICAN", (0, 82, 155), (196, 36, 47), 'AA'),
     "DAL": AirlineBrand("Delta Air Lines", "DELTA", (210, 32, 48), (40, 45, 70), 'DL', (155, 110, 255)),
-    "UAL": AirlineBrand("United Airlines", "UNITED", (0, 95, 180), (0, 150, 195), 'UA'),
+    "UAL": AirlineBrand("United Airlines", "UNITED", (20, 20, 210), (20, 20, 210), 'UA'),
     "SWA": AirlineBrand("Southwest Airlines", "SOUTHWEST", (48, 90, 170), (255, 195, 0), 'WN'),
     "ASA": AirlineBrand("Alaska Airlines", "ALASKA", (0, 58, 112), (0, 160, 145), 'AS'),
     "JBU": AirlineBrand("JetBlue", "JETBLUE", (0, 68, 145), (85, 160, 220), 'B6'),
