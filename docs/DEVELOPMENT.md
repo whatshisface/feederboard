@@ -766,8 +766,8 @@ Code responsibilities:
 
 ### Building another front end
 
-The distribution includes two Python packages: `feederboard.core` and
-`feederboard.led`. The core has no dependency on the LED package, `rgbmatrix`,
+The distribution includes `feederboard.core`, `feederboard.led`, and
+`feederboard.screen`. The core has no dependency on the LED package, `rgbmatrix`,
 Pillow, or a UI toolkit. The existing `feederboard` and `feederboard-panel-test`
 commands and `python -m feederboard` still launch the LED front end. You can also
 run it explicitly with `python -m feederboard.led`. The old backfill and panel-test
@@ -799,7 +799,7 @@ only explicit `enrich()` queues external lookups. The session owns SBS/replay,
 tracking, enrichment, feed reconnect policy and cleanup. `poll()` drains completed
 lookups and checks feed recovery; `snapshot()` reports feed/worker health and
 API usage. Rendering, touch input, selection dwell, map viewports and pagination
-belong to each front end. The 1200×1920 touchscreen UI is not implemented yet.
+belong to each front end. The full-screen browser frontend is described below.
 
 Pass a shared `ControlState` to a session for runtime controls. Screen changes do
 not interrupt collection. If `needs_restart()` becomes true after configuration
@@ -809,7 +809,7 @@ Exit the context to stop and join workers and close database connections,
 including when rendering raises an exception. The LED app follows this lifecycle;
 its web server remains part of the LED front end.
 
-Both front ends can read the existing flat YAML file and use the same
+All front ends can read the existing flat YAML file and use the same
 `cache_database_file`; no cache schema migration is required by this
 refactor. Keep frontend settings in that shared configuration even when a front
 end does not use them. Shared SQLite caches, API result counters and spending
@@ -824,6 +824,167 @@ can overwrite one another; use one configuration editor and restart/reload the
 other process after edits. Give each process a different `status_file` and,
 if applicable, web port. A later daemon/IPC layer could share a single live
 tracking session without changing the tracking/rendering boundary.
+
+## Full-screen flight board
+
+`python -m feederboard.screen` / `feederboard-screen` runs a loopback-only HTTP
+server on `screen_port` (8081). The browser assets are bundled with the package;
+there are no external fonts, JavaScript dependencies, or runtime city-data
+requests. The map basemap uses online raster tiles with a separate local cache. `feederboard.screen` imports core directly and never imports LED
+rendering. It is intended for landscape displays near 16:10 / 16:9 and was
+initially targeted at 1920×1200. The development Pi reports a 1200×1920 DSI panel
+with a 90-degree compositor transform, yielding a 1920×1200 desktop.
+
+The main thread owns `FlightTrackingSession`, drains metadata updates, and
+publishes immutable JSON bytes twice per second. HTTP threads only read those
+bytes; tracking SQLite/session access stays on the owner thread. `/`, `/api/board`,
+`/map.js`, and validated `/tiles/z/x/y.png` paths are served, with no configuration
+mutation or arbitrary file access. Tile HTTP workers use a separate locked cache.
+The existing receiver/location/filter/priority/cache settings are reused. Screen
+and gathering schedules remain effective; collection follows core session
+restart semantics. The shared `scene` selects automatic map/list rotation or
+fixed `map` / `list`. The LED-only `single` value falls back to automatic rotation
+until a browser single-flight view exists. LED brightness, web control, and pin
+settings do not select the browser scene.
+It does not write the LED status file or start the LED control server.
+
+Provider enable flags and all result/spending limits pass unchanged into
+`FlightTrackingSession`; core owns provider fallback, usage maintenance, shared
+SQLite reservations, cache lifetime, partial-route refreshes, retries, and request
+deduplication. The screen queues background enrichment in list mode when
+`list_api_lookups` is true, using eligible flights in priority/nearest order
+(including later list pages). Map mode uses `map_api_lookups`, bounding candidates
+to the current effective radius in statute miles and `closest_count`. This is a
+radius bound, not a viewport rectangle; some candidates can lie beyond the
+viewport's shorter vertical extent. Core's 128-entry queue bounds pending work.
+Fresh snapshots reconcile candidates before submission. Screen-off, gathering-off,
+replay, and disabled phases do not submit requests. Replay also retains core's
+provider-disable policy. Cached data renders immediately and updates after
+background results arrive, without blocking the browser. Cached routes,
+passenger-facing marketed identities, and permanent aircraft details remain available. This frontend uses official passenger airline
+prefixes rather than LED-specific two-letter substitutions. Priority flights
+come first, then remaining flights by distance, directly following core's order.
+City labels come from the bundled OurAirports municipality field; airport names
+come from the existing reference. Missing city names fall back to airport names;
+unmapped endpoints show their known code, and missing endpoints say unknown.
+No city is guessed from airport-name text.
+
+The browser polls once per second. Page capacity follows available viewport
+height and readable row sizes, with `screen_page_seconds` (12 by default,
+1–300 allowed) per page in both fixed and automatic modes. A page keeps its aircraft identities stable until its
+boundary while live values update. Departed or stale aircraft are removed
+immediately; ordering and newly arriving aircraft take effect at the next
+boundary. The footer shows only the page indicator, without branding or sorting
+explanations. Receiver disconnection and quiet feeds have explicit status labels.
+After five seconds without a fresh local snapshot, the browser clears the old
+flight rows and reports unavailable data, retrying automatically. Screen-off
+schedules blank the board while collection can continue.
+
+### Browser map and rotation
+
+`screen/scenes.py` owns monotonic map → list timing independently of LED
+rendering. Automatic mode reuses `map_duration_seconds` and
+`list_duration_seconds`, skips zero durations, and advances exactly one configured
+`map_zoom_levels` entry per map visit. All-zero durations blank the display.
+Fixed map mode holds the first configured zoom, as on the LED display; fixed
+list mode retains `screen_page_seconds` browser paging. Automatic mode uses the
+same page duration and restarts at page one on every list visit. The list phase
+can end before all pages are shown; later visits still restart from the first
+page. `single_duration_seconds` does not add
+an unimplemented third mode. The rotation epoch survives schedule-driven core
+session restarts; refreshing the browser does not restart the cycle.
+
+`screen/map.js` uses raster XYZ tiles and Web Mercator for both tiles and
+all overlays, avoiding map/aircraft alignment drift. `map_radius_miles / zoom`
+is the horizontal half-width in statute miles at the observer's latitude;
+vertical extent follows viewport aspect. The tile zoom is capped at 17 and
+Mercator latitude at ±85.0511°. Ground scale varies away from the center as
+expected for Mercator. Longitude wrapping handles the antimeridian.
+There is no map library or CDN dependency.
+
+The default basemap is [OpenTopoMap](https://github.com/der-stefan/OpenTopoMap),
+which combines OpenStreetMap roads/place labels with SRTM terrain. A grayscale,
+inverted, dimmed presentation keeps it behind the aircraft. `screen_map_brightness`
+(0–100, default 45) affects only tiles. The provider's visible credit is retained
+on the map. The raster service is maintained externally and is transitioning
+toward vector tiles; `screen_map_tile_url` supports replacing the HTTPS XYZ source
+without code changes. Update `screen_map_attribution` for the chosen source's
+licence. Provider URLs are trusted local configuration and never sent in the
+public board snapshot. Only currently visible tiles are requested; there is no
+bulk download, viewport prefetch, or tile traffic while list mode is active.
+
+`screen/tiles.py` lazily opens `screen_map_cache_file`, a separate SQLite database
+with namespaces derived from the tile template. Requests have an identifying
+User-Agent, at most four upstream downloads, deduplication, and a 512 KiB image
+limit. Persistent storage retains the 2048 most recently used images. HTTP
+cache expiry, ETag/Last-Modified validation, no-store/no-cache/must-revalidate,
+and a seven-day default lifetime are honored. A failed tile cools down for a
+minute; stale cached tiles may be served during an outage when their policy
+allows. Uncached unavailable tiles leave the dark background visible, without
+map status text. This is a cache of viewed tiles, not a complete offline map.
+Map tile requests do not invoke any flight provider or flight result budget;
+optional flight enrichment uses the shared provider limits independently.
+
+Aircraft icons rotate with reported ground track clockwise from north (SBS
+provides track, not nose heading). Unknown track points north. The cached ICAO
+type selects a helicopter for a conservative explicit allowlist; other/missing
+types use a plane. `screen/presentation.py` uses the same marketed carrier,
+military-service override, configured airline colors, and brightest-channel
+normalization as the LED map, without importing the LED package. All fresh,
+filtered flights in the viewport are drawn, rather than only `closest_count`.
+
+With `map_details`, core trail samples from `trail_points` and
+`trail_duration_seconds` draw as 2.25-pixel airline-colored paths at 55% opacity
+beneath the icons, and icons fade
+with position age. Browser trails are shown at every zoom, unlike the LED's
+close-range trail threshold. Core removes stale positions. A stale local board
+snapshot clears aircraft and trails after five seconds while keeping the
+basemap. A small center dot marks the configured observer. There are no aircraft
+labels, clocks, status banners, compass, zoom text, or page numbers on the map.
+
+Major runway overlays use the same bundled OurAirports runway endpoints as LED
+maps, currently 49 major U.S. airports. They draw at actual projected positions
+and length with a bright 3-pixel stroke and 6-pixel dark outline above the dim tiles;
+coverage outside that set depends on the basemap. Runway names and labels are not added.
+
+`scripts/screen-kiosk.sh` runs from the graphical user's Wayland session,
+starts the local Python server, waits for HTTP readiness, then starts Chromium
+with `--ozone-platform=wayland --kiosk`. It uses an isolated Chromium profile at
+`~/.config/feederboard-screen/chromium`, a session lock to avoid duplicate
+launchers, and a supervisor that restarts the server/browser pair after exit.
+It retains the graphical session environment instead of guessing Wayland or
+D-Bus credentials. Ctrl+C or SIGTERM stops both children. To exit an installed
+kiosk persistently, remove its autostart file and stop the launcher; closing
+Chromium alone causes the supervisor to relaunch it. Desktop screen blanking
+and display power management are controlled by the desktop/compositor settings.
+The isolated browser uses the basic password store to avoid keyring prompts
+during unattended login and disables background networking; no website login
+is needed for the local board.
+
+The launcher defaults to `.venv/bin/python`, `feederboard.yaml`, and port 8081.
+Use `SCREEN_PYTHON`, `SCREEN_CONFIG`, and `SCREEN_PORT` environment overrides
+when needed; additional arguments are forwarded to Python. Set `SCREEN_PORT`
+to match a customized `screen_port` in YAML when using the launcher.
+Logs append to `~/.local/state/feederboard-screen/{server,chromium,launcher}.log`;
+manage retention using normal local log maintenance. XDG directory overrides
+are respected. Separate LED and screen processes still own independent live
+trackers; shared cache access does not create a tracking daemon.
+
+`scripts/screen-install-autostart.sh` installs an XDG desktop autostart entry
+for the current user, without modifying labwc configuration or immediately
+starting anything. Desktop autologin is required for unattended boot startup;
+this intentionally starts after the compositor exists. The existing system LED
+service remains separate. The physical kiosk needs a desktop-session check
+following installation; headless browser validation does not verify desktop
+login, compositor power policy, or monitor wiring.
+
+Tests in `tests/test_screen.py` cover core projection (priority order, marketed
+flight identity, city lookup, missing telemetry), settings validation, and the
+local HTTP boundary. `test_screen_scenes.py`, `test_screen_tiles.py`, and
+`test_screen_map_presentation.py` cover rotation, zoom progression, cache policies,
+HTTP failures, and exact LED color parity. Replay can be exercised without paid calls using
+`python -m feederboard.screen --replay examples/demo.sbs --replay-loop
+--cache-database-file /tmp/feederboard-screen.sqlite3`.
 
 ## Web control panel
 
