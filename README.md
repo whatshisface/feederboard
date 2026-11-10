@@ -98,7 +98,9 @@ credit ceiling, while still respecting `flightradar_enabled` and counting usage.
 It does not use FlightAware. Automatic lookups retain their configured limits.
 
 Map tiles download as needed and are cached in `screen_map_cache_file`, separate
-from the flight cache. Previously viewed tiles remain available during an
+from the flight cache. Tiles stay fresh for 365 days (`screen_map_cache_seconds`),
+with room for 16,384 tiles (`screen_map_cache_max_tiles`); older unused tiles are
+evicted when full. Previously viewed tiles remain available during an
 outage; areas not yet cached need internet. Tune `screen_map_brightness` to dim
 the basemap. `map_details` controls trails and position-age fading. The map has
 no flight labels or status text; its provider credit remains in the corner.

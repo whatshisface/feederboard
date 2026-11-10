@@ -19,9 +19,11 @@ DEFAULT_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 MAX_TILE_BYTES = 512 * 1024
 DEFAULT_LIFETIME = 7 * 86400
+DEFAULT_CACHE_SECONDS = 365 * 86400
+DEFAULT_MAX_TILES = 16384
 
 
-def _cache_policy(headers, now):
+def _cache_policy(headers, now, cache_seconds=0):
     """Return expiry, persistence permission, and stale-on-error permission."""
     directives = {item.strip().lower().split('=', 1)[0]:
                   item.strip().split('=', 1)[1].strip('"') if '=' in item else ''
@@ -44,6 +46,8 @@ def _cache_policy(headers, now):
             lifetime = max(0, lifetime - int(headers.get('age', '0')))
         except ValueError:
             lifetime = 0
+    if cache_seconds > 0:
+        lifetime = cache_seconds
     if 'no-cache' in directives:
         lifetime = 0
     stale_allowed = not {'no-cache', 'must-revalidate', 'proxy-revalidate'} & directives.keys()
@@ -58,9 +62,16 @@ class TileCache:
     before constructing this object. Cache namespaces include that template.
     """
 
-    def __init__(self, path, url_template=DEFAULT_TILE_URL):
+    def __init__(self, path, url_template=DEFAULT_TILE_URL, *,
+                 cache_seconds=DEFAULT_CACHE_SECONDS, max_tiles=DEFAULT_MAX_TILES):
+        if type(cache_seconds) not in (int, float) or not math.isfinite(cache_seconds) or cache_seconds < 0:
+            raise ValueError('Map tile cache lifetime must be a finite nonnegative number')
+        if type(max_tiles) is not int or max_tiles < 1:
+            raise ValueError('Map tile cache capacity must be a positive integer')
         self.path = str(path)
         self.url_template = url_template
+        self.cache_seconds = cache_seconds
+        self.max_tiles = max_tiles
         self._namespace = hashlib.sha256(url_template.encode()).hexdigest()
         self._lock = threading.Lock()
         self._stripes = [threading.Lock() for _ in range(64)]
@@ -80,9 +91,25 @@ class TileCache:
                 connection.execute('''CREATE TABLE IF NOT EXISTS tiles (
                     namespace TEXT, z INTEGER, x INTEGER, y INTEGER,
                     png BLOB NOT NULL, headers TEXT NOT NULL, expires REAL NOT NULL,
-                    stale_allowed INTEGER NOT NULL, used REAL NOT NULL,
+                    stale_allowed INTEGER NOT NULL, used REAL NOT NULL, fetched REAL NOT NULL,
                     PRIMARY KEY(namespace,z,x,y))''')
                 connection.execute('CREATE INDEX IF NOT EXISTS tile_recency ON tiles(used)')
+                columns = {row[1] for row in connection.execute('PRAGMA table_info(tiles)')}
+                if 'fetched' not in columns:
+                    # Preserve already downloaded tiles and their original age.
+                    # Old rows stored provider expiry, but not the fetch time.
+                    connection.execute('ALTER TABLE tiles ADD COLUMN fetched REAL')
+                for row_id, stored_headers, expires, used in connection.execute(
+                        'SELECT rowid,headers,expires,used FROM tiles WHERE fetched IS NULL').fetchall():
+                    headers = json.loads(stored_headers)
+                    if 'max-age' in headers.get('cache-control', '').lower() or not headers.get('expires'):
+                        fetched = expires - _cache_policy(headers, 0)[0]
+                    else:
+                        fetched = min(used, expires)
+                    connection.execute('UPDATE tiles SET fetched=? WHERE rowid=?', (fetched, row_id))
+                connection.execute('DELETE FROM tiles WHERE rowid IN '
+                                   '(SELECT rowid FROM tiles ORDER BY used DESC LIMIT -1 OFFSET ?)',
+                                   (self.max_tiles,))
                 connection.commit()
             except BaseException:
                 connection.close()
@@ -93,11 +120,13 @@ class TileCache:
     def _cached(self, key, now):
         with self._lock:
             db = self._db()
-            row = db.execute('SELECT png,headers,expires,stale_allowed FROM tiles '
+            row = db.execute('SELECT png,headers,expires,stale_allowed,fetched FROM tiles '
                              'WHERE namespace=? AND z=? AND x=? AND y=?', key).fetchone()
             if row:
-                db.execute('UPDATE tiles SET used=? WHERE namespace=? AND z=? AND x=? AND y=?',
-                           (now, *key))
+                expires, _, stale_allowed = _cache_policy(json.loads(row[1]), row[4], self.cache_seconds)
+                row = (row[0], row[1], expires, stale_allowed, row[4])
+                db.execute('UPDATE tiles SET used=?,expires=? WHERE namespace=? AND z=? AND x=? AND y=?',
+                           (now, expires, *key))
                 db.commit()
             failed_until = self._failures.get(key, 0)
         return row, failed_until
@@ -154,7 +183,7 @@ class TileCache:
                     return row[0], 0
                 raise OSError('Map tile is unavailable') from error
             now = time.time()
-            expires, persist, stale_allowed = _cache_policy(response_headers, now)
+            expires, persist, stale_allowed = _cache_policy(response_headers, now, self.cache_seconds)
             # Keep only cache metadata, rather than storing arbitrary HTTP headers.
             cache_headers = {k: v for k, v in response_headers.items()
                              if k in {'etag', 'last-modified', 'cache-control', 'expires', 'age'}}
@@ -164,10 +193,12 @@ class TileCache:
                 db = self._db()
                 self._failures.pop(key, None)
                 if persist:
-                    db.execute('INSERT OR REPLACE INTO tiles VALUES (?,?,?,?,?,?,?,?,?)',
-                               (*key, png, json.dumps(cache_headers), expires, int(stale_allowed), now))
+                    db.execute('INSERT OR REPLACE INTO tiles '
+                               '(namespace,z,x,y,png,headers,expires,stale_allowed,used,fetched) '
+                               'VALUES (?,?,?,?,?,?,?,?,?,?)',
+                               (*key, png, json.dumps(cache_headers), expires, int(stale_allowed), now, now))
                     db.execute('DELETE FROM tiles WHERE rowid IN '
-                               '(SELECT rowid FROM tiles ORDER BY used DESC LIMIT -1 OFFSET 2048)')
+                               '(SELECT rowid FROM tiles ORDER BY used DESC LIMIT -1 OFFSET ?)', (self.max_tiles,))
                 else:
                     db.execute('DELETE FROM tiles WHERE namespace=? AND z=? AND x=? AND y=?', key)
                 db.commit()

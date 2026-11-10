@@ -57,11 +57,13 @@ class ScreenTests(unittest.TestCase):
                                flightaware_daily_limit_usd=2, flightaware_monthly_limit_usd=10)
             snapshot = dict(screen=True, gathering=True, flights=[])
             with self.subTest(fr24=enabled), patch('feederboard.screen.app.FlightTrackingSession') as tracking, \
-                    patch('feederboard.screen.app.BoardServer'), patch('feederboard.screen.app.TileCache'), \
+                    patch('feederboard.screen.app.BoardServer'), patch('feederboard.screen.app.TileCache') as tiles, \
                     patch('feederboard.screen.app.board_snapshot', return_value=snapshot), redirect_stdout(io.StringIO()):
                 tracking.return_value.__enter__.return_value.needs_restart.return_value = False
                 self.assertEqual(run(config), 0)
                 self.assertEqual(tracking.call_args.args[0], config)
+                tiles.assert_called_once_with(config.screen_map_cache_file, config.screen_map_tile_url,
+                                              cache_seconds=31536000, max_tiles=16384)
 
     def test_cached_projection_preserves_priority_order_identity_and_missing_values(self):
         session = Mock()
@@ -172,6 +174,9 @@ class ScreenTests(unittest.TestCase):
         for values in [dict(screen_port=0), dict(screen_port=65536), dict(screen_port=True),
                        dict(screen_page_seconds=0), dict(screen_page_seconds=float('nan')),
                        dict(screen_map_brightness=101), dict(screen_map_cache_file=''),
+                       dict(screen_map_cache_seconds=-1), dict(screen_map_cache_seconds=float('inf')),
+                       dict(screen_map_cache_max_tiles=0), dict(screen_map_cache_max_tiles=True),
+                       dict(screen_map_cache_max_tiles=1.5),
                        dict(screen_map_tile_url='http://example.com/{z}/{x}/{y}.png'),
                        dict(screen_map_tile_url='https://example.com/{z}/{x}.png'),
                        dict(screen_map_tile_url='https://example.com/{z}/{x}/{y.__class__}.png')]:
