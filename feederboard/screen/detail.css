@@ -1,0 +1,31 @@
+/* Reserve only the selected flight panel's measured content height. */
+body{touch-action:manipulation}
+body.flight-selected main{height:calc(100dvh - var(--flight-detail-height,0px))}
+body.flight-selected #map-scene{bottom:var(--flight-detail-height,0px)}
+#flight-detail{position:fixed;inset:auto 0 0;height:auto;z-index:10;background:#171b20;border-top:3px solid var(--flight-color,#f2b544);padding:8px clamp(12px,2vw,38px);padding-right:clamp(64px,5vw,96px);display:grid;grid-template-columns:1.05fr 1.8fr 1.55fr;gap:clamp(16px,2vw,40px);align-items:center;overflow:hidden}
+#flight-detail>div{min-width:0}
+#detail-close{position:absolute;right:16px;top:14px;width:48px;height:48px;padding:0;border:1px solid #68717a;border-radius:50%;background:#222a31;color:#edf1f3;font-size:32px;line-height:1;cursor:pointer;touch-action:manipulation}
+#detail-close:focus-visible,.flight-row:focus-visible{outline:3px solid #f2b544;outline-offset:-3px}
+.detail-brand{display:flex;align-items:center;gap:18px;min-width:0}
+#detail-logo{width:90px;height:72px;object-fit:contain;flex-shrink:0}
+.detail-brand>div{min-width:0}
+#detail-flight{font-size:clamp(24px,2.5vw,48px);font-weight:600;line-height:1.1;overflow-wrap:anywhere}
+#detail-airline{font-size:clamp(11px,.95vw,18px);color:#b2bac1;margin-top:9px}
+.detail-aircraft{font-size:clamp(12px,1vw,19px);color:#b2bac1;margin-top:20px;overflow-wrap:anywhere}
+.detail-route{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px}
+.detail-route>div{min-width:0}
+.detail-route-label{font-size:clamp(9px,.65vw,13px);letter-spacing:.12em;color:#9da8b2;margin-bottom:8px}
+.detail-city{font-size:clamp(18px,1.8vw,34px);line-height:1.15;overflow-wrap:anywhere}
+.detail-airport{font-size:clamp(10px,.8vw,15px);line-height:1.4;color:#b2bac1;margin-top:8px;overflow-wrap:anywhere}
+.detail-route-arrow{font-size:28px;color:var(--flight-color,#b2bac1)}
+.detail-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 16px;margin:0}
+.detail-metrics>div{min-width:0}
+.detail-metrics dt{font-size:clamp(8px,.62vw,12px);letter-spacing:.08em;color:#a6afb7;text-transform:uppercase;margin-bottom:7px}
+.detail-metrics dd{margin:0;font-size:clamp(19px,1.65vw,32px);font-variant-numeric:tabular-nums;white-space:nowrap}
+.detail-metrics small{font-size:clamp(9px,.65vw,13px);color:#a6afb7;margin-left:4px}
+#detail-bearing-arrow{display:inline-block;font-size:.7em;color:var(--flight-color,#f2b544);margin-right:5px}
+.flight-row[data-flight-id]{touch-action:manipulation;cursor:pointer}
+body .flight-row.selected{background:#26313b;box-shadow:inset 3px 0 var(--flight-color,#f2b544)}
+@media(max-width:1400px){#flight-detail{grid-template-columns:1fr 1.65fr 1.5fr;gap:18px}.detail-brand{gap:10px}#detail-logo{width:64px;height:50px}.detail-aircraft{margin-top:12px}.detail-route{gap:10px}.detail-metrics{gap:14px 10px}.detail-route-label{margin-bottom:5px}.detail-airport{margin-top:5px}#detail-close{right:10px;top:10px}}
+@media(max-height:800px){#flight-detail{padding-top:8px;padding-bottom:8px}.detail-metrics{gap:10px}.detail-metrics dt{margin-bottom:4px}.detail-aircraft{margin-top:10px}.detail-airport{line-height:1.25}#detail-airline{margin-top:5px}}
+@media(max-width:900px){#flight-detail{padding:8px 60px 8px 16px;grid-template-columns:1fr 1.4fr;gap:12px 18px;align-content:center}.detail-metrics{grid-column:1/-1;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.detail-city{font-size:20px}.detail-airport{font-size:11px}.detail-aircraft{font-size:12px;margin-top:8px}#detail-logo{width:46px;height:40px}#detail-flight{font-size:26px}.detail-metrics dd{font-size:18px}.detail-metrics small{font-size:9px;margin-left:2px}.detail-route-label{font-size:9px}}

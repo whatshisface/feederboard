@@ -1,0 +1,18 @@
+[Unit]
+Description=Feederboard full-screen flight tracking backend
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=adamp
+Group=adamp
+WorkingDirectory=/home/adamp/src/myfeederboard
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/adamp/src/myfeederboard/.venv/bin/python -m feederboard.screen --config /home/adamp/src/myfeederboard/feederboard.yaml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

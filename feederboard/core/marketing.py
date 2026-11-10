@@ -19,6 +19,10 @@ DISK_CACHE_SECONDS = DEFAULT_FLIGHT_CACHE_SECONDS
 INCOMPLETE_ROUTE_RETRY_SECONDS = 60 * 60
 
 
+def complete_route(metadata):
+    return bool(metadata and (metadata.origin or '').strip() and (metadata.destination or '').strip())
+
+
 class MarketingCarrierResolver:
     def __init__(self, flightradar_api_key: str | None = None,
                  flightaware_api_key: str | None = None,
@@ -110,6 +114,10 @@ class MarketingCarrierResolver:
         cached = self._database.get_flight(callsign)
         return self._normalize_airports(cached, False) if cached else FlightMetadata(fallback)
 
+    def metadata_current(self, callsign):
+        """A current route is complete and unexpired under the shared cache policy."""
+        return complete_route(self._database.get_flight((callsign or '').strip().upper()))
+
     def _lookup(self, callsign, fallback, icao, registration):
         aircraft = self._database.get_aircraft(icao) if icao else None
         registration = (registration or '').strip().upper()
@@ -123,10 +131,10 @@ class MarketingCarrierResolver:
             return None
         return result
 
-    def _refresh_route(self, callsign, fallback, icao, registration, cached):
+    def _refresh_route(self, callsign, fallback, icao, registration, cached, *, force=False):
         if not self._online or (cached.origin and cached.destination):
             return cached
-        generation = self._database.claim_route_refresh(callsign, INCOMPLETE_ROUTE_RETRY_SECONDS)
+        generation = self._database.claim_route_refresh(callsign, INCOMPLETE_ROUTE_RETRY_SECONDS, force=force)
         if generation is None:
             return cached
         result = self._lookup(callsign, fallback, icao, registration)
@@ -180,3 +188,50 @@ class MarketingCarrierResolver:
 
     def close(self) -> None:
         self._database.close()
+
+
+class SelectedFlightResolver(MarketingCarrierResolver):
+    """Explicit selected-flight FR24 refresh, with usage accounting but no quota gate.
+
+    This policy is used only by the session's explicit-selection worker. It
+    never enables a disabled provider and never falls back to FlightAware.
+    """
+
+    def __init__(self, **options):
+        options.update(api_hourly_limit=0, api_daily_limit=0, check_credit_usage=False,
+                       flightaware_enabled=False)
+        super().__init__(**options)
+
+    def resolve(self, callsign, fallback, icao='', registration=None):
+        callsign = (callsign or '').strip().upper()
+        icao = (icao or '').strip().upper()
+        self.last_lookup_success = False
+        if not callsign:
+            return FlightMetadata(fallback)
+        cached = self._database.get_flight(callsign)
+        if complete_route(cached):
+            self.cache_hits += 1
+            self.last_lookup_success = True
+            return self._normalize_airports(cached, False)
+        if (not self._online or (self._transport.request_allowed is not None
+                                and not self._transport.request_allowed())):
+            return cached or FlightMetadata(fallback)
+        if cached:
+            normalized = self._normalize_airports(cached, False)
+            if normalized != cached:
+                self._database.update_airports(callsign, normalized)
+            # The explicit tap may retry a partial route despite its automatic
+            # refresh cooldown. Keep the normal conflict/expiry merge contract.
+            refreshed = self._refresh_route(callsign, fallback, icao, registration, normalized, force=True)
+            self.last_lookup_success = complete_route(refreshed)
+            return refreshed
+        result = self._lookup(callsign, fallback, icao, registration)
+        if result:
+            result = self._normalize_airports(result, True)
+            self.with_aircraft_cache(icao, result)
+            saved_at = time.time()
+            retry_after = saved_at + INCOMPLETE_ROUTE_RETRY_SECONDS if not complete_route(result) else 0
+            self._database.put_flight(callsign, result, saved_at + self.flight_cache_seconds,
+                                      route_retry_after=retry_after)
+            self.last_lookup_success = True
+        return result or FlightMetadata(fallback)
