@@ -29,16 +29,19 @@ class MetadataLoader:
         self._thread.start()
 
     def submit(self, callsign, fallback, icao):
+        """Return whether a bounded, deduplicated request was newly queued."""
         callsign, icao = (callsign or '').strip().upper(), (icao or '').strip().upper()
         key = callsign, icao
         with self._lock:
             if self._stop.is_set() or not callsign or key in self._pending or self._schedule.get(key, (0, 0))[0] > self._clock():
-                return
+                return False
             self._pending.add(key)
             try:
                 self._requests.put_nowait((callsign, fallback, icao))
             except queue.Full:
                 self._pending.discard(key)
+                return False
+            return True
 
     def drain(self):
         results = []

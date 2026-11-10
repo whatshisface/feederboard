@@ -21,11 +21,12 @@ autostart.mkdir(parents=True, exist_ok=True)
 target = autostart / 'feederboard-screen.desktop'
 target.write_text(
     '[Desktop Entry]\nType=Application\nName=Feederboard flight display\n'
-    'Comment=Full-screen nearby flight board\n'
+    'Comment=Chromium kiosk for the Feederboard systemd backend\n'
     f'Exec={exec_value}\nTerminal=false\n'
     'StartupNotify=false\n', encoding='utf-8')
 print(f'Installed {target}')
-print('The kiosk will start at the next desktop login. Enable desktop autologin for boot startup.')
+print('The browser will start at the next desktop login. Enable desktop autologin for boot startup.')
+print(f'Install the Python backend service first: sudo {repo / "systemd/install-feederboard-screen-service.sh"}')
 print(f'Launch now from a desktop terminal: {launcher}')
 print(f'Disable autostart by removing {target}')
 PY
