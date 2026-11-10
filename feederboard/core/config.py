@@ -17,7 +17,7 @@ from ruamel.yaml import YAML, YAMLError
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
-INTEGER_KEYS = {'port', 'web_port', 'screen_port', 'screen_map_brightness', 'closest_count', 'list_page_count',
+INTEGER_KEYS = {'port', 'web_port', 'screen_port', 'screen_map_brightness', 'screen_map_cache_max_tiles', 'closest_count', 'list_page_count',
                 'api_hourly_limit', 'api_daily_limit', 'trail_points',
                 'min_altitude_ft', 'max_altitude_ft', 'led_gpio_slowdown',
                 'led_pwm_bits', 'led_pwm_dither_bits'}
@@ -79,6 +79,8 @@ class AppConfig:
     screen_page_seconds: float = 12
     screen_map_brightness: int = 45
     screen_map_cache_file: str = 'feederboard-map-tiles.sqlite3'
+    screen_map_cache_seconds: float = 31536000
+    screen_map_cache_max_tiles: int = 16384
     screen_map_tile_url: str = 'https://tile.opentopomap.org/{z}/{x}/{y}.png'
     screen_map_attribution: str = '© OpenStreetMap contributors · SRTM | Map: OpenTopoMap (CC-BY-SA)'
     web_enabled: bool = False
@@ -213,6 +215,10 @@ class AppConfig:
             raise ValueError('screen_page_seconds must be within 1..300')
         if not 0 <= self.screen_map_brightness <= 100:
             raise ValueError('screen_map_brightness must be within 0..100')
+        if self.screen_map_cache_seconds < 0:
+            raise ValueError('screen_map_cache_seconds must be nonnegative; zero follows provider expiry')
+        if self.screen_map_cache_max_tiles < 1:
+            raise ValueError('screen_map_cache_max_tiles must be positive')
         if not self.screen_map_cache_file.strip() or not self.screen_map_attribution.strip():
             raise ValueError('screen_map_cache_file and screen_map_attribution must not be empty')
         try:

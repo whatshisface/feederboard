@@ -335,7 +335,8 @@ def run(config):
         for name in (signal.SIGTERM, signal.SIGINT):
             previous = signal.signal(name, lambda *_: shutdown.set())
             cleanup.callback(signal.signal, name, previous)
-        tiles = TileCache(config.screen_map_cache_file, config.screen_map_tile_url)
+        tiles = TileCache(config.screen_map_cache_file, config.screen_map_tile_url,
+                          cache_seconds=config.screen_map_cache_seconds, max_tiles=config.screen_map_cache_max_tiles)
         cleanup.callback(tiles.close)
         server = cleanup.enter_context(BoardServer(config.screen_port, tiles, control))
         worker = threading.Thread(target=server.serve_forever, daemon=True, name='screen-http')

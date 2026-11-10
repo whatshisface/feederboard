@@ -157,6 +157,10 @@ screen_page_seconds: 12
 screen_map_brightness: 45
 # Separate local map-tile cache; does not contain flight/provider metadata.
 screen_map_cache_file: feederboard-map-tiles.sqlite3
+# Tile freshness override in seconds (31536000 = 365 days); zero follows provider expiry.
+screen_map_cache_seconds: 31536000
+# Maximum stored map tiles; least recently used tiles are evicted when full.
+screen_map_cache_max_tiles: 16384
 # HTTPS raster XYZ basemap endpoint (visible tiles only, no bulk downloads).
 screen_map_tile_url: "https://tile.opentopomap.org/{z}/{x}/{y}.png"
 # Visible map-provider credit; update this when changing the tile source.

@@ -1099,9 +1099,27 @@ bulk download, viewport prefetch, or tile traffic while list mode is active.
 `screen/tiles.py` lazily opens `screen_map_cache_file`, a separate SQLite database
 with namespaces derived from the tile template. Requests have an identifying
 User-Agent, at most four upstream downloads, deduplication, and a 512 KiB image
-limit. Persistent storage retains the 2048 most recently used images. HTTP
-cache expiry, ETag/Last-Modified validation, no-store/no-cache/must-revalidate,
-and a seven-day default lifetime are honored. A failed tile cools down for a
+limit. Persistent storage retains the `screen_map_cache_max_tiles` most recently
+used images (16,384 by default, previously 2,048), across all source namespaces.
+`screen_map_cache_seconds` overrides provider max-age/Expires/Age freshness for
+365 days (31,536,000 seconds) from download or successful revalidation, rather
+than from the last read. Zero restores provider freshness headers with a seven-day
+fallback when absent. The override still honors no-store and no-cache;
+must-revalidate/proxy-revalidate restrict stale-on-error after local expiry.
+ETag/Last-Modified conditional validation occurs when the local lifetime expires.
+The configured lifetime is also returned to Chromium as the remaining max-age.
+Changing either cache setting requires a backend restart; these process-lifetime
+resources are excluded from the touchscreen overlay.
+
+The tile database now stores `fetched` timestamps so lifetime changes apply to
+existing images without downloading them again or extending their age on reads.
+On first access, older schemas gain this column automatically. Their fetch time
+is recovered from the former provider expiry minus its HTTP freshness lifetime;
+Expires-only entries conservatively use the earlier of last access and expiry.
+This preserves the existing tiles and source namespaces. Lowering capacity prunes
+least-recently-used rows at open and after successful tile writes. This limits
+row count rather than byte size; eviction permits SQLite to reuse freed pages
+without requiring a file compaction step. A failed tile cools down for a
 minute; stale cached tiles may be served during an outage when their policy
 allows. Uncached unavailable tiles leave the dark background visible, without
 map status text. This is a cache of viewed tiles, not a complete offline map.
