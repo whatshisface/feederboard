@@ -20,12 +20,66 @@ window.FlightMap = (() => {
  }
  const plane=new Path2D('M0 -13 C-1.3 -13 -2 -10 -2 -6 L-2 -3 L-12 3 L-12 5 L-2 2 L-2 8 L-6 11 L-6 12 L0 10 L6 12 L6 11 L2 8 L2 2 L12 5 L12 3 L2 -3 L2 -6 C2 -10 1.3 -13 0 -13 Z');
  const helicopter=new Path2D('M-3 -6 Q0 -10 3 -6 L3 2 Q2 5 1.4 5 L1 11 L4 12 L4 13 L-4 13 L-4 12 L-1 11 L-1.4 5 Q-3 5 -3 2 Z M-11 -3 L11 -3 L11 -1 L-11 -1 Z M-2 -12 L0 -12 L2 8 L0 8 Z');
- let container,tiles,canvas,ctx,credit,view=null,lastKey='',nodes=new Map();
+ let container,tiles,canvas,ctx,credit,view=null,lastKey='',nodes=new Map(),hitTargets=[],renderedRect=null;
+ let latest=null,latestStale=false,latestSelected=null,zoomVisit=null,manualRadius=null,tileView=null,frame=null;
+ const pointers=new Map();let pinch=null,pinching=false,pan=null,panning=false,panOffset=[0,0];
+ function currentRadius(){return manualRadius??latest?.scene?.radius_miles??null;}
+ function redraw(){
+   if(frame!==null)return;
+   frame=requestAnimationFrame(()=>{frame=null;if(latest&&container&&!container.hidden)draw(latest,latestStale,latestSelected);});
+ }
+ function cancelGesture(){pointers.clear();pinch=null;pinching=false;pan=null;panning=false;redraw();}
+ function distance(){const [a,b]=[...pointers.values()];return a&&b?Math.hypot(a.x-b.x,a.y-b.y):0;}
+ function beginPinch(){
+   const separation=distance();
+   pinch=separation>=8?{distance:separation,radius:currentRadius()}:null;
+ }
+ function pointerDown(event){
+   if(event.pointerType!=='touch'||!latest||!container||container.hidden||!container.contains(event.target))return false;
+   if(!pointers.size&&!pinching){
+     pan=hitTest(event.clientX,event.clientY)===null?{id:event.pointerId,x:event.clientX,y:event.clientY,offset:[...panOffset],scale:view.scale*2**view.z}:null;
+   }
+   pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+   try{container.setPointerCapture(event.pointerId);}catch(error){/* Synthetic pointers have no native capture. */}
+   if(pointers.size>=2){pan=null;panning=false;pinching=true;beginPinch();}
+   return pinching;
+ }
+ function pointerMove(event){
+   if(!pointers.has(event.pointerId))return false;
+   pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+   if(!pinching){
+     if(!pan||pan.id!==event.pointerId)return false;
+     const dx=event.clientX-pan.x,dy=event.clientY-pan.y;
+     if(!panning&&Math.hypot(dx,dy)<=16)return false;
+     panning=true;
+     const origin=world(latest.map.latitude,latest.map.longitude,0);
+     const x=pan.offset[0]-dx/pan.scale,y=pan.offset[1]-dy/pan.scale;
+     panOffset=[((x+128)%256+256)%256-128,Math.max(-origin[1],Math.min(256-origin[1],y))];
+     redraw();return true;
+   }
+   if(!pinch){beginPinch();return true;}
+   const separation=distance();
+   if(separation<1)return true;
+   const latitude=Math.max(-limit,Math.min(limit,latest.map.latitude));
+   const atZoomZero=container.clientWidth*156543.033928*Math.cos(latitude*Math.PI/180)/(2*1609.344);
+   manualRadius=Math.max(atZoomZero/2**17,Math.min(atZoomZero,pinch.radius*pinch.distance/separation));
+   redraw();return true;
+ }
+ function pointerUp(event){
+   const consumed=pinching||panning;
+   if(!pointers.delete(event.pointerId))return false;
+   if(pointers.size<2)pinch=null;
+   else beginPinch();
+   if(!pointers.size){pinching=false;pan=null;panning=false;lastKey='';redraw();}
+   return consumed;
+ }
+
  function initialize(){
    container=document.getElementById('map-scene');tiles=document.getElementById('map-tiles');
    canvas=document.getElementById('map-overlay');ctx=canvas.getContext('2d');credit=document.getElementById('map-credit');
  }
  function updateTiles(next){
+   tileView=next;tiles.style.transform='';
    const key=[next.z,next.scale,next.width,next.height,...next.center].join(':');
    if(key===lastKey)return;lastKey=key;
    const left=next.center[0]-next.width/2/next.scale,top=next.center[1]-next.height/2/next.scale;
@@ -55,22 +109,39 @@ window.FlightMap = (() => {
      }
    }
  }
- function draw(snapshot,stale=false){
+ function draw(snapshot,stale=false,selectedHex=null){
+   hitTargets=[];renderedRect=null;
    if(!container)initialize();
    const config=snapshot.map,scene=snapshot.scene;
    if(!config||!scene?.radius_miles)return;
+   const visit=[scene.visit??0,scene.zoom??'',scene.radius_miles,config.latitude,config.longitude].join(':');
+   if(zoomVisit!==visit){pointers.clear();pinch=null;pinching=false;pan=null;panning=false;panOffset=[0,0];manualRadius=null;zoomVisit=visit;}
+   latest=snapshot;latestStale=stale;latestSelected=selectedHex;
    const width=container.clientWidth,height=container.clientHeight;
    if(!width||!height)return;
+   const rect=container.getBoundingClientRect();
+   renderedRect={left:rect.left,top:rect.top,width:rect.width,height:rect.height};
    const ratio=Math.min(devicePixelRatio||1,2);
    if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
      canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
    }
    ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
-   view=camera(config.latitude,config.longitude,scene.radius_miles,width,height);
+   view=camera(config.latitude,config.longitude,currentRadius(),width,height);
+   view.center=[view.center[0]+panOffset[0]*2**view.z,view.center[1]+panOffset[1]*2**view.z];
    tiles.style.filter=`grayscale(1) invert(1) brightness(${config.brightness/100})`;
-   credit.textContent=config.attribution;updateTiles(view);
+   credit.textContent=config.attribution;
+   if((pinching||panning)&&tileView){
+     // Reuse tiles throughout a drag/pinch; fetch the final viewport on release.
+     const scale=2**(view.z-tileView.z)*view.scale/tileView.scale;
+     const factor=2**(view.z-tileView.z);
+     let centerX=view.center[0]-tileView.center[0]*factor;
+     centerX=((centerX+view.worldSize/2)%view.worldSize+view.worldSize)%view.worldSize-view.worldSize/2;
+     const centerY=view.center[1]-tileView.center[1]*factor;
+     const x=width/2-scale*tileView.width/2-centerX*view.scale,y=height/2-scale*tileView.height/2-centerY*view.scale;
+     tiles.style.transformOrigin='0 0';tiles.style.transform=`translate(${x}px,${y}px) scale(${scale})`;
+   }else updateTiles(view);
    // A failed tile is retried after a minute, never on every flight refresh.
-   for(const node of nodes.values())if(node.dataset.failed&&Date.now()-Number(node.dataset.failed)>60000){delete node.dataset.failed;node.src=node.src;}
+   for(const node of nodes.values())if(!pinching&&!panning&&node.dataset.failed&&Date.now()-Number(node.dataset.failed)>60000){delete node.dataset.failed;node.src=node.src;}
    strokeRunways(config.runways);
    const flights=stale?[]:snapshot.flights;
    if(config.details){
@@ -87,18 +158,48 @@ window.FlightMap = (() => {
      ctx.globalAlpha=1;
    }
    // Observer marker stays beneath aircraft; no compass, labels, or status text.
-   ctx.beginPath();ctx.arc(width/2,height/2,4,0,Math.PI*2);ctx.fillStyle='#d3dadd';ctx.strokeStyle='#0c1014';ctx.lineWidth=2;ctx.fill();ctx.stroke();
+   const observer=point(config.latitude,config.longitude,view);
+   ctx.beginPath();ctx.arc(...observer,4,0,Math.PI*2);ctx.fillStyle='#d3dadd';ctx.strokeStyle='#0c1014';ctx.lineWidth=2;ctx.fill();ctx.stroke();
    const iconScale=Math.max(.75,Math.min(1.2,width/1920));
    for(const flight of flights){
      if(!Number.isFinite(flight.latitude)||!Number.isFinite(flight.longitude))continue;
+     const age=Math.max(0,flight.position_age_seconds||0);
+     if(Number.isFinite(config.position_stale_seconds)&&age>=config.position_stale_seconds)continue;
      const p=point(flight.latitude,flight.longitude,view);
      if(p[0]<-25||p[0]>width+25||p[1]<-25||p[1]>height+25)continue;
+     if(p[0]>=0&&p[0]<=width&&p[1]>=0&&p[1]<=height){
+       hitTargets.push({hexId:flight.hex_id,x:p[0],y:p[1]});
+     }
+     if(flight.hex_id===selectedHex){
+       ctx.save();ctx.beginPath();ctx.arc(p[0],p[1],21*iconScale,0,Math.PI*2);
+       ctx.strokeStyle=`rgb(${flight.color.join(',')})`;ctx.lineWidth=1.5;ctx.globalAlpha=.7;ctx.stroke();ctx.restore();
+     }
      ctx.save();ctx.translate(...p);ctx.rotate((flight.track_deg??0)*Math.PI/180);ctx.scale(iconScale,iconScale);
-     ctx.globalAlpha=config.details?Math.max(.2,1-(flight.position_age_seconds||0)/config.position_stale_seconds):1;
+     ctx.globalAlpha=config.details?Math.max(.2,1-age/config.position_stale_seconds):1;
      ctx.fillStyle=`rgb(${flight.color.join(',')})`;ctx.strokeStyle='#080b0f';ctx.lineWidth=2.5;ctx.lineJoin='round';
      const path=flight.icon==='helicopter'?helicopter:plane;ctx.stroke(path);ctx.fill(path);ctx.restore();
    }
  }
- function hide(){/* Tile nodes remain cached while the list is visible. */}
- return {draw,hide,world,camera,point};
+ function hitTest(clientX,clientY){
+   if(pinching||panning||!renderedRect||!container||container.hidden||!Number.isFinite(clientX)||!Number.isFinite(clientY))return null;
+   const rect=container.getBoundingClientRect();
+   if(rect.left!==renderedRect.left||rect.top!==renderedRect.top||rect.width!==renderedRect.width||rect.height!==renderedRect.height)return null;
+   if(clientX<rect.left||clientX>=rect.right||clientY<rect.top||clientY>=rect.bottom)return null;
+   const x=clientX-rect.left,y=clientY-rect.top;
+   let nearest=null,distance=24**2;
+   for(const target of hitTargets){
+     const squared=(target.x*rect.width/view.width-x)**2+(target.y*rect.height/view.height-y)**2;
+     // Last drawn wins exact overlaps; otherwise choose the nearest icon.
+     if(squared<=distance){nearest=target.hexId;distance=squared;}
+   }
+   return nearest;
+ }
+ function hide(){
+   hitTargets=[];renderedRect=null;pointers.clear();pinch=null;pinching=false;pan=null;panning=false;panOffset=[0,0];manualRadius=null;zoomVisit=null;latest=null;
+   if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+   if(tiles)tiles.style.transform='';
+   // Retain cached tile nodes while the list is visible.
+ }
+ function currentView(){return view?{...view,center:[...view.center]}:null;}
+ return {draw,hide,hitTest,world,camera,point,currentRadius,currentView,pointerDown,pointerMove,pointerUp,cancelGesture};
 })();

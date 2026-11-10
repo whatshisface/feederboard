@@ -228,15 +228,15 @@ class CacheDatabase:
                  metadata.marketed_ident, metadata.identity_basis, json.dumps(metadata.codeshares), route_retry_after),
             )
 
-    def claim_route_refresh(self, callsign: str, retry_seconds: float) -> float | None:
-        """Claim an incomplete cache generation; persist cooldown before I/O."""
+    def claim_route_refresh(self, callsign: str, retry_seconds: float, *, force: bool = False) -> float | None:
+        """Claim a partial route; explicit selection alone may bypass its cooldown."""
         now = time.time()
         with self._connection:
             self._connection.execute('BEGIN IMMEDIATE')
             row = self._connection.execute('''SELECT expires_at FROM flight_metadata
                 WHERE callsign = ? AND version = ? AND expires_at > ?
                 AND (NULLIF(trim(origin), '') IS NULL OR NULLIF(trim(destination), '') IS NULL)
-                AND route_retry_after <= ?''', (callsign, CACHE_VERSION, now, now)).fetchone()
+                AND (? OR route_retry_after <= ?)''', (callsign, CACHE_VERSION, now, force, now)).fetchone()
             if not row:
                 return None
             self._connection.execute('UPDATE flight_metadata SET route_retry_after = ? WHERE callsign = ?',

@@ -1,7 +1,7 @@
 # Bundled data assets
 
 `airline_list_codes.json` is a local IATA-to-display abbreviation table for the
-LED flight list. It replaces less intuitive codes with recognizable two-letter
+LED flight list and touchscreen flight labels. It replaces less intuitive codes with recognizable two-letter
 labels, for example Southwest `WN` → `SW` and JetBlue `B6` → `JB`. Unlisted
 airlines retain their IATA code (or ICAO fallback). Values must be two uppercase
 letters and unique across the app's known airlines, including unchanged IATA
