@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Nearby aircraft on a full-screen flight board, terminal, or RGB LED matrix"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["ruamel.yaml>=0.18.6,<0.19"]
+dependencies = ["ruamel.yaml>=0.18.6,<0.19", "zeroconf>=0.132,<1", "ifaddr>=0.2,<1"]
 
 [project.optional-dependencies]
 panel = ["pillow>=10", "rgbmatrix @ git+https://github.com/hzeller/rpi-rgb-led-matrix.git@14464b3ad8974665f75a3c82355cf872311fec21"]

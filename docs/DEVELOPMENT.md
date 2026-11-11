@@ -1324,3 +1324,103 @@ Maintain the short parameter comments in the example when adding or changing
 settings. Do not put credentials in that tracked example. The YAML parser is a
 runtime dependency; install or update the package before launching after this
 change. See the [parser API reference](https://yaml.dev/doc/ruamel.yaml/api/).
+
+
+## LAN peer cache sharing
+
+`core/peer_cache.py` owns a separate cache-only HTTP server, mDNS discovery,
+and bounded parallel clients. `core/peer_protocol.py` authenticates exact wire
+bytes; `core/peer_records.py` validates DTOs and imports with parameterized SQL
+inside one transaction. The shared `FlightTrackingSession` owns the service,
+so both LED and touchscreen front ends use it. There is no shared database file
+over the network and no peer endpoint for writes, configuration, or provider calls.
+
+### Lookup and data policy
+
+Normal enrichment and touch-selected refresh consult peers before external
+providers, including when provider keys are absent or their budgets are blocked.
+Existing API enable flags and quota policies still govern any provider fallback.
+Free usage monitoring remains independent. Owner-thread `metadata()`, rendering,
+and cache-only list/map views never contact peers. Disabled gathering, replay,
+configuration revisions, and shutdown inhibit new peer requests and imports;
+a paused/replay session starts no peer server or discovery sockets.
+
+A query asks for at most one callsign, one Mode S hex, and four airport codes.
+Clients query up to eight endpoints in parallel with four workers. Requests use
+numeric unicast LAN IPv4 addresses; no DNS names, URL paths, proxies or redirects
+are accepted. Each body is limited to 32 KiB, connection/body waits are bounded,
+and the server admits at most eight handler threads. Peer failures fall through
+to existing lookup policy without becoming API-error pixels. Missing peer
+flight/aircraft information is retried at most once per 30 seconds per resolver
+key; the enrichment worker retains its normal bounded queues/backoff.
+
+- Flights retain carrier, commercial number, codeshares, route and provider
+  attribution. A new import retains the supplier's expiry capped by the local
+  flight-cache lifetime. A partial local route may gain nonconflicting endpoints;
+  its existing identity and expiry are preserved or shortened, never renewed.
+  Expired/unsupported records are rejected, not relayed.
+- Aircraft metadata is requested by exact Mode S hex. Only records in the
+  supplier's verified aircraft cache are exported. Imports preserve the original
+  aircraft timestamp and fill missing fields without overriding conflicting
+  verified local values. The group secret makes peer assertions trusted; this is
+  not independent cryptographic proof that a provider verified an aircraft.
+  Flight-cache records cannot inject registration or hex into this permanent
+  cache. Observed/local provider aircraft updates retain normal precedence.
+- Airports share canonical ICAO keys, IATA labels and bounded printable names.
+  Queries can use either ICAO or IATA; imports retain canonical keys. Missing
+  names can be filled only if labels agree. Local overrides are never exported.
+  Aircraft and airport entries retain the existing permanent-cache policy.
+
+Additive SQLite tables hold a stable random node ID per cache database and
+`peer_provenance` (kind/key, origin node, receipt time). Shared cache files share
+that identity. Relays preserve the original origin node, flight expiry and
+aircraft timestamp; re-sharing cannot rejuvenate data. Provenance for an entry
+is cleared when ordinary provider/observed writes replace that cache record.
+API credentials, web/peer secrets, accounting, provider budgets and map tiles
+are never included in exports. Peer hits do not consume paid API accounting.
+Two front ends on the same host need separate peer ports if both enable sharing.
+
+### Authentication and trust boundary
+
+The protocol is version 1 at `POST /v1/cache/query`. Both directions use separate
+HMAC-SHA256 keys derived from the dedicated `peer_token` with distinct request
+and response domain labels. Authentication covers protocol domain, role, method,
+fixed path, status, fresh timestamp, random 128-bit request nonce, and SHA256 of
+the exact body. Responses must match the requesting nonce. Comparison is constant
+time. The token is never sent or advertised; responses without valid
+signatures are discarded before parsing or database access.
+
+A 60-second clock-skew window and bounded, locked nonce cache reject live request
+replays. Unexpired nonces are not evicted to make room; the service refuses new
+requests at capacity. Restart loses this in-memory replay history, but requests
+are read-only and response replay still requires the new client's nonce. Boards
+should keep system clocks synchronized. JSON rejects duplicate keys/nonfinite
+numbers, and schema validation rejects extra fields, unsolicited identities,
+wrong versions, invalid timestamps, executable values and oversized strings.
+Entire response batches are validated before import; a malformed aircraft or
+airport cannot cause a partial flight write.
+
+This is a deliberately fixed signed-message protocol, not an implementation of
+the general RFC 9421 grammar. It authenticates data but does not encrypt it or
+hide callsigns/routes from other LAN users. Discovery (`_feederboard._tcp.local.`)
+is an untrusted source of candidates, not authorization; TXT records contain
+only protocol version and public node ID. `peer_addresses` supports networks
+without multicast. Discovery failure leaves static queries usable.
+
+Every token holder can sign data or impersonate a group member. Authentication
+and validation prevent outsider forgery and SQL/code injection, but cannot
+prove that a plausible route or registration is true. A compromised trusted
+board can supply plausible false data and requires group-token rotation. Use
+per-node certificates/revocation and an encrypted transport if that trust model
+is insufficient. Never reuse `web_token` or provider credentials as `peer_token`.
+The peer token is redacted from control snapshots and absent from touchscreen
+settings. Existing authenticated LED web controls may change it but never read
+its stored value. Configuration defaults remain opt-in, without a preset secret.
+
+There is no cross-node lookup lease: boards that miss simultaneously may still
+make duplicate paid calls, and offline or partitioned boards remain independent.
+This feature shares positive cached records rather than replicating full caches.
+Status snapshots expose peer counts and served/query/import/failure counters,
+without payloads or authentication material. Tests in `test_peer_cache.py` cover
+real two-node exchanges, no-provider cache hits, tamper/wrong-token/replay,
+transactional rejection, provenance/expiry, and conflict handling.
