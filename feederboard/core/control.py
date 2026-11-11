@@ -11,7 +11,7 @@ import time
 
 from .config import serialize_config
 
-SECRET_FIELDS = {'flightradar_api_key', 'flightaware_api_key', 'web_token'}
+SECRET_FIELDS = {'flightradar_api_key', 'flightaware_api_key', 'web_token', 'peer_token'}
 
 
 def scheduled_on(config, now=None):

@@ -309,7 +309,7 @@ def _render_session(session, control, revision, shutdown, display):
                     'effective': effective, 'applied_revision': revision,
                     'flights': [flight_summary(aircraft, cached_flight_metadata(aircraft, marketing), args.airport_overrides)
                                 for aircraft, _ in selected.closest(args.latitude, args.longitude, args.list_page_count * 5)],
-                    'display': display_snapshot(display)}
+                    'display': display_snapshot(display), 'peer_cache': session.peer_status()}
                 control.publish(status)
                 write_status(status_path, dict(status, stats=control.snapshot()['stats']))
             except OSError as error:

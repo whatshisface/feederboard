@@ -1,7 +1,7 @@
 # Bundled data assets
 
 `airline_list_codes.json` is a local IATA-to-display abbreviation table for the
-LED flight list. It replaces less intuitive codes with recognizable two-letter
+LED flight list and touchscreen flight labels. It replaces less intuitive codes with recognizable two-letter
 labels, for example Southwest `WN` → `SW` and JetBlue `B6` → `JB`. Unlisted
 airlines retain their IATA code (or ICAO fallback). Values must be two uppercase
 letters and unique across the app's known airlines, including unchanged IATA
@@ -29,3 +29,11 @@ the overview map and does not cause any runtime network requests.
 `ne_50m_admin_1_states_provinces_lines.geojson` comes from Natural Earth's
 [1:50m states and provinces lines](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-1-states-provinces/).
 It has been filtered to US features and is used to draw state boundaries.
+
+`airport_cities.json` adds primary municipality labels for the existing bundled
+ICAO airport keys, from the same public-domain OurAirports source. It includes
+source URL and CSV SHA-256 and is used for city headings on the full-screen
+board. ICAO and IATA lookups use the original airport reference; missing cities
+remain unknown rather than being inferred. Refresh independently with
+`python3 scripts/build_airport_cities.py /path/to/airports.csv >
+feederboard/core/assets/airport_cities.json`. Review the resulting data diff.

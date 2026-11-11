@@ -201,9 +201,10 @@ class AirportCodeResolver:
     """Permanently cache FlightRadar24 Airports Light metadata."""
 
     def __init__(
-        self, api_key: str | None, database: CacheDatabase, transport=None, overrides=None,
+        self, api_key: str | None, database: CacheDatabase, transport=None, overrides=None, peer_cache=None,
     ) -> None:
         self._api_key = api_key
+        self._peer_cache = peer_cache
         self._database = database
         self.transport = transport or ApiTransport(database)
         self._overrides = overrides or {}
@@ -234,6 +235,11 @@ class AirportCodeResolver:
             return cached_code
         if code in reference_airports():
             return airport_label(code)
+        if self._peer_cache is not None:
+            self._peer_cache.lookup(self._database, airports=[code])
+            cached_code = self._database.get_airport(code)
+            if cached_code:
+                return cached_code
         if not self._api_key:
             return code
 
@@ -242,7 +248,14 @@ class AirportCodeResolver:
     def refresh(self, code: str) -> str | None:
         """Fetch and permanently store one airport's IATA code and name."""
         code = str(code or "").strip().upper()
-        if not code or len(code) == 3 or not self._api_key:
+        if not code or len(code) == 3:
+            return None
+        if self._peer_cache is not None:
+            self._peer_cache.lookup(self._database, airports=[code])
+            cached = self._database.get_airport_metadata(code)
+            if cached and cached[1]:
+                return cached[0]
+        if not self._api_key:
             return None
 
         request = Request(

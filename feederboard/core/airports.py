@@ -49,3 +49,20 @@ def _airport_names():
 
 def airport_name(code):
     return _airport_names().get(str(code or '').strip().upper())
+
+
+@lru_cache(maxsize=1)
+def _airport_cities():
+    path = Path(__file__).with_name('assets') / 'airport_cities.json'
+    cities = json.loads(path.read_text(encoding='utf-8'))['cities']
+    labels = dict(cities)
+    for code, city in cities.items():
+        iata = reference_airports()[code][0]
+        if iata:
+            labels.setdefault(iata, city)
+    return labels
+
+
+def airport_city(code):
+    """Primary municipality served, when present in the offline reference."""
+    return _airport_cities().get(str(code or '').strip().upper())

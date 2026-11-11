@@ -57,6 +57,11 @@ class CacheDatabase:
                     updated_at REAL NOT NULL,
                     verified INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS peer_identity (
+                    id INTEGER PRIMARY KEY CHECK(id=1), node TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS peer_provenance (
+                    kind TEXT NOT NULL, key TEXT NOT NULL, origin_node TEXT NOT NULL,
+                    received_at REAL NOT NULL, PRIMARY KEY(kind,key));
                 CREATE INDEX IF NOT EXISTS idx_flight_metadata_expires_at
                     ON flight_metadata (expires_at);
             """)
@@ -216,6 +221,7 @@ class CacheDatabase:
     def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
                    *, route_retry_after: float = 0) -> None:
         with self._connection:
+            self._connection.execute("DELETE FROM peer_provenance WHERE kind='flights' AND key=?", (callsign,))
             self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (time.time(),))
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
@@ -228,15 +234,15 @@ class CacheDatabase:
                  metadata.marketed_ident, metadata.identity_basis, json.dumps(metadata.codeshares), route_retry_after),
             )
 
-    def claim_route_refresh(self, callsign: str, retry_seconds: float) -> float | None:
-        """Claim an incomplete cache generation; persist cooldown before I/O."""
+    def claim_route_refresh(self, callsign: str, retry_seconds: float, *, force: bool = False) -> float | None:
+        """Claim a partial route; explicit selection alone may bypass its cooldown."""
         now = time.time()
         with self._connection:
             self._connection.execute('BEGIN IMMEDIATE')
             row = self._connection.execute('''SELECT expires_at FROM flight_metadata
                 WHERE callsign = ? AND version = ? AND expires_at > ?
                 AND (NULLIF(trim(origin), '') IS NULL OR NULLIF(trim(destination), '') IS NULL)
-                AND route_retry_after <= ?''', (callsign, CACHE_VERSION, now, now)).fetchone()
+                AND (? OR route_retry_after <= ?)''', (callsign, CACHE_VERSION, now, force, now)).fetchone()
             if not row:
                 return None
             self._connection.execute('UPDATE flight_metadata SET route_retry_after = ? WHERE callsign = ?',
@@ -328,6 +334,7 @@ class CacheDatabase:
         return (str(row[0]), str(row[1]) if row[1] else None) if row else None
 
     def put_airport(self, icao: str, iata: str, name: str | None = None) -> None:
+        self._connection.execute("DELETE FROM peer_provenance WHERE kind='airports' AND key=?", (icao,))
         self._connection.execute(
             """INSERT INTO airport_metadata (icao, iata, name) VALUES (?, ?, ?)
                ON CONFLICT(icao) DO UPDATE SET
@@ -355,6 +362,7 @@ class CacheDatabase:
     def put_aircraft(
         self, icao: str, aircraft_type: str | None, registration: str | None,
     ) -> None:
+        self._connection.execute("DELETE FROM peer_provenance WHERE kind='aircraft' AND key=?", (icao,))
         self._connection.execute(
             """INSERT INTO aircraft_metadata
                    (icao, aircraft_type, registration, updated_at)

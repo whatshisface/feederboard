@@ -10,12 +10,14 @@ import math
 import os
 from pathlib import Path
 import re
+from string import Formatter
+from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
-INTEGER_KEYS = {'port', 'web_port', 'closest_count', 'list_page_count',
+INTEGER_KEYS = {'peer_port', 'port', 'web_port', 'screen_port', 'screen_map_brightness', 'screen_map_cache_max_tiles', 'closest_count', 'list_page_count',
                 'api_hourly_limit', 'api_daily_limit', 'trail_points',
                 'min_altitude_ft', 'max_altitude_ft', 'led_gpio_slowdown',
                 'led_pwm_bits', 'led_pwm_dither_bits'}
@@ -73,6 +75,20 @@ def parse_priority_flights(value):
 
 @dataclass(frozen=True)
 class AppConfig:
+    peer_enabled: bool = False
+    peer_token: str = ''
+    peer_host: str = '0.0.0.0'
+    peer_port: int = 8787
+    peer_discovery: bool = True
+    peer_addresses: tuple[str, ...] = ()
+    screen_port: int = 8081
+    screen_page_seconds: float = 12
+    screen_map_brightness: int = 45
+    screen_map_cache_file: str = 'feederboard-map-tiles.sqlite3'
+    screen_map_cache_seconds: float = 31536000
+    screen_map_cache_max_tiles: int = 16384
+    screen_map_tile_url: str = 'https://tile.opentopomap.org/{z}/{x}/{y}.png'
+    screen_map_attribution: str = '© OpenStreetMap contributors · SRTM | Map: OpenTopoMap (CC-BY-SA)'
     web_enabled: bool = False
     web_host: str = '127.0.0.1'
     web_port: int = 8080
@@ -155,7 +171,18 @@ class AppConfig:
             value = getattr(self, field.name)
             if field.name in optional and value is None:
                 continue
-            if field.name == 'priority_flights':
+            if field.name == 'peer_addresses':
+                from .peer_protocol import endpoint
+                addresses = value.split(',') if isinstance(value, str) else value
+                if not isinstance(addresses, (list, tuple)) or len(addresses) > 8:
+                    raise ValueError('peer_addresses must contain at most eight LAN IPv4:port addresses')
+                if any(not isinstance(address, str) for address in addresses):
+                    raise ValueError('peer_addresses must contain IPv4:port strings')
+                addresses = tuple(dict.fromkeys(address.strip() for address in addresses))
+                for address in addresses:
+                    endpoint(address)
+                object.__setattr__(self, field.name, addresses)
+            elif field.name == 'priority_flights':
                 object.__setattr__(self, field.name, parse_priority_flights(value))
             elif field.name in {'airport_overrides', 'airline_color_overrides'}:
                 object.__setattr__(self, field.name, parse_overrides(
@@ -173,6 +200,24 @@ class AppConfig:
                     raise ValueError(f'{field.name} must be true or false (without quotes)')
             elif not isinstance(value, str):
                 raise ValueError(f'{field.name} must be a string')
+        import ipaddress
+        try:
+            ipaddress.IPv4Address(self.peer_host)
+        except ValueError as error:
+            raise ValueError('peer_host must be an IPv4 bind address') from error
+        if not 1 <= self.peer_port <= 65535:
+            raise ValueError('peer_port must be within 1..65535')
+        if self.peer_host != '0.0.0.0':
+            from .peer_protocol import endpoint
+            endpoint(f'{self.peer_host}:{self.peer_port}')
+        if self.peer_enabled and self.cache_database_file == ':memory:':
+            raise ValueError('peer sharing requires an on-disk cache_database_file')
+        if self.peer_enabled and (len(self.peer_token) < 32 or len(self.peer_token) > 256):
+            raise ValueError('peer_token must contain 32-256 characters when sharing is enabled')
+        if any(ord(char) < 33 or ord(char) > 126 for char in self.peer_token):
+            raise ValueError('peer_token must use printable ASCII without spaces')
+        if self.peer_enabled and self.peer_token in {self.web_token, self.flightradar_api_key, self.flightaware_api_key}:
+            raise ValueError('peer_token must be different from web and provider tokens')
         if self.display not in {'terminal', 'panel'}:
             raise ValueError('display must be terminal or panel')
         for name in ('flightaware_daily_limit_usd', 'flightaware_monthly_limit_usd'):
@@ -199,6 +244,27 @@ class AppConfig:
             raise ValueError('latitude/longitude are outside geographic bounds')
         if not 1 <= self.web_port <= 65535:
             raise ValueError('web_port must be within 1..65535')
+        if not 1 <= self.screen_port <= 65535:
+            raise ValueError('screen_port must be within 1..65535')
+        if not 1 <= self.screen_page_seconds <= 300:
+            raise ValueError('screen_page_seconds must be within 1..300')
+        if not 0 <= self.screen_map_brightness <= 100:
+            raise ValueError('screen_map_brightness must be within 0..100')
+        if self.screen_map_cache_seconds < 0:
+            raise ValueError('screen_map_cache_seconds must be nonnegative; zero follows provider expiry')
+        if self.screen_map_cache_max_tiles < 1:
+            raise ValueError('screen_map_cache_max_tiles must be positive')
+        if not self.screen_map_cache_file.strip() or not self.screen_map_attribution.strip():
+            raise ValueError('screen_map_cache_file and screen_map_attribution must not be empty')
+        try:
+            parts = urlsplit(self.screen_map_tile_url)
+            template = list(Formatter().parse(self.screen_map_tile_url))
+            keys = {key for _, key, _, _ in template if key is not None}
+            if (parts.scheme != 'https' or not parts.hostname or parts.username or parts.password
+                    or keys != {'z', 'x', 'y'} or any(spec or conversion for _, _, spec, conversion in template)):
+                raise ValueError
+        except ValueError:
+            raise ValueError('screen_map_tile_url must be an HTTPS XYZ template with {z}, {x}, {y}') from None
         if self.web_token and not re.fullmatch(r'[!-~]+', self.web_token):
             raise ValueError('web_token must contain only printable ASCII characters without spaces')
         if not self.web_host.strip():
@@ -356,6 +422,8 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.yam
         kwargs = {'default': defaults[name]}
         if type(field.default) is bool:
             kwargs['action'] = argparse.BooleanOptionalAction
+        elif name == 'peer_addresses':
+            kwargs['type'] = lambda value: tuple(value.split(','))
         elif name == 'priority_flights':
             kwargs['type'] = parse_priority_flights
         elif name == 'map_zoom_levels':
