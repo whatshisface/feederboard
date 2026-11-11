@@ -1034,6 +1034,14 @@ keyboard input, reduced list capacity, the content-sized panel reservation, unch
 scene/page persistence, live telemetry, and blank/close/stale dismissal. Backend
 tests verify extra fields, marketed logos and safe static/PNG routes.
 
+CI requires `chromium` on `PATH` and checks its version before running the suite
+so browser coverage cannot silently skip. The test step sets
+`FEEDERBOARD_TEST_NO_SANDBOX=1` to add `--no-sandbox` only to these local-fixture
+browser probes: Ubuntu runners can restrict the user namespaces Chromium needs
+for sandbox startup. Leave this variable unset for normal local tests. It has
+no effect on the kiosk launcher or application browser settings. Browser startup
+failures and timeouts include full stderr to preserve the original fatal error.
+
 ### Browser map and rotation
 
 `screen/scenes.py` owns monotonic map → list timing independently of LED
