@@ -1,8 +1,10 @@
 # feederboard
 
-Display nearby ADS-B aircraft on a 128×64 RGB LED matrix or in a terminal.
-Feederboard reads a BaseStation/SBS-1 feed and rotates through flight details,
-a map, and a nearby-flight list. Python 3.11 or newer is required.
+Display nearby ADS-B aircraft on a full-screen flight board, a 128×64 RGB LED matrix,
+or in a terminal.
+Feederboard reads a BaseStation/SBS-1 feed. The LED and terminal views rotate
+through flight details, a map, and a nearby-flight list. Python 3.11 or newer
+is required.
 
 ## Install and run
 
@@ -37,6 +39,105 @@ high. Stop with Ctrl+C. To try it without a receiver or API access:
 ```sh
 .venv/bin/python -m feederboard --replay examples/demo.sbs --replay-loop
 ```
+
+## Full-screen flight board (Raspberry Pi)
+
+The browser board uses the same `feederboard.yaml` receiver, location, filters,
+priority flights, and SQLite cache as the LED app. Run the local server:
+
+```sh
+.venv/bin/python -m feederboard.screen --config feederboard.yaml
+```
+
+Open `http://127.0.0.1:8081/` on the Pi. The dark departure-style board adapts to
+screen size, with priority flights first and remaining flights nearest first.
+It shows cities and airport names, flight numbers, altitude (ft), ground speed
+(knots), and distance (NM). Pages advance every 12 seconds
+(`screen_page_seconds`), restarting at page one each time the list returns.
+Drag left or right to slide between pages; the list follows your finger and
+short swipes settle back. After a completed swipe,
+automatic paging resumes after a full page interval. Flight numbers use the
+same airline colors as the map. Routes render cached metadata immediately and
+update in the background when
+`list_api_lookups` or `map_api_lookups` is enabled for the active view. Both use
+the configured provider enable flags, result quotas, and spending limits. Unknown
+endpoints stay labeled as unknown. Flight labels use the same custom airline
+abbreviations as the LED list, such as `SW123` and `JB456`. `screen_port` changes
+the local server port.
+
+With `scene: auto`, the screen alternates a full-screen map and the flight list,
+using `map_duration_seconds` and `list_duration_seconds`. Each map visit advances
+through `map_zoom_levels`, with radius `map_radius_miles / zoom` (statute miles).
+Use `scene: map` or `scene: list` to hold a view; a zero duration disables it.
+The north-up map uses dim terrain/road tiles, airline-colored aircraft icons,
+dim trails, a location dot, and major U.S. airport runways. Cached helicopter
+types get a helicopter icon; unknown types use a plane.
+Spread two fingers on the map to zoom in, or pinch them together to zoom out.
+Drag empty map space with one finger to pan. Manual pan and zoom last for the
+current map visit; the next visit restores the configured center and zoom cycle.
+Dragging and pinching keep the selected-flight panel open.
+
+Tap an aircraft icon or flight row to open its live details in a compact panel
+at the bottom of the screen. The panel fits its content with a small margin. The panel follows that aircraft across map/list changes
+and list pages. The map keeps its scale and moves its current center into
+the remaining space; the list shows fewer rows. Tap another flight to switch,
+or tap empty space, the panel background, or × to close. The panel also closes
+when the aircraft's position expires. Keyboard users can select a focused row
+with Enter/Space and close with Escape.
+
+Tap the top center of the screen to reveal the menu icon, then tap it again
+to open configuration. Adjust display, map, timing, location, and flight filters
+using the built-in touch keyboard. The overlay stays open while views rotate
+behind it. **Save and apply** writes the YAML settings and applies them immediately;
+× closes without saving remaining edits. **Reload** restores the saved settings.
+
+Selecting a flight also requests a background FR24 refresh when its route cache
+is missing, expired, or incomplete. Complete, unexpired routes are reused.
+This explicit refresh bypasses local hourly/daily result limits and the FR24
+credit ceiling, while still respecting `flightradar_enabled` and counting usage.
+It does not use FlightAware. Automatic lookups retain their configured limits.
+
+Map tiles download as needed and are cached in `screen_map_cache_file`, separate
+from the flight cache. Tiles stay fresh for 365 days (`screen_map_cache_seconds`),
+with room for 16,384 tiles (`screen_map_cache_max_tiles`); older unused tiles are
+evicted when full. Previously viewed tiles remain available during an
+outage; areas not yet cached need internet. Tune `screen_map_brightness` to dim
+the basemap. `map_details` controls trails and position-age fading. The map has
+no flight labels or status text; its provider credit remains in the corner.
+See the [example configuration](feederboard.example.yaml) for tile-source and
+attribution settings.
+
+For startup at boot, stop any manually launched server or old kiosk launcher
+(Ctrl+C in its terminal), then install the Python backend as a system service:
+
+```sh
+sudo systemd/install-feederboard-screen-service.sh
+```
+
+The backend starts immediately and runs without desktop login. After editing
+YAML, apply changes with `sudo systemctl restart feederboard-screen`. Check logs
+with `journalctl -u feederboard-screen -f`.
+
+For fullscreen Chromium under Wayland/labwc, run from a desktop terminal:
+
+```sh
+scripts/screen-kiosk.sh
+```
+
+To launch the browser automatically at desktop login, run without `sudo`:
+
+```sh
+scripts/screen-install-autostart.sh
+```
+
+Enable desktop autologin in Raspberry Pi configuration for unattended startup
+at boot. Chromium must be installed (`sudo apt install chromium`). The installer
+preserves your labwc configuration. The browser launcher connects to the
+systemd backend and restarts Chromium if it exits. Disable browser startup by
+removing `~/.config/autostart/feederboard-screen.desktop`; disable backend startup
+with `sudo systemctl disable --now feederboard-screen`. See the
+[screen reference](docs/DEVELOPMENT.md#full-screen-flight-board) for logs,
+launcher overrides, and operational details.
 
 ## Raspberry Pi LED panels
 

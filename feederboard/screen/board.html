@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feederboard · Nearby flights</title>
+<link rel="stylesheet" href="/detail.css">
+<link rel="stylesheet" href="/settings.css">
+<style>
+:root{color-scheme:dark;--amber:#f2b544;--muted:#92999f;--line:#303438;--row:82px}
+*{box-sizing:border-box}body{margin:0;background:#101214;color:#f3f3ed;font-family:"DejaVu Sans",Arial,sans-serif;overflow:hidden;cursor:none}
+[hidden]{display:none!important}#map-scene{position:fixed;inset:0;background:#101419;overflow:hidden}#map-tiles,#map-overlay{position:absolute;inset:0;width:100%;height:100%}#map-tiles img{position:absolute;max-width:none}#map-credit{position:absolute;right:7px;bottom:5px;color:#b0b5b8;background:#101419c9;padding:3px 6px;font:10px "DejaVu Sans",sans-serif;text-decoration:none;cursor:pointer}
+main{height:100dvh;padding:clamp(18px,3vw,60px) clamp(18px,3vw,60px) 12px;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-bottom:32px;border-bottom:2px solid var(--amber)}
+.eyebrow{font-size:14px;letter-spacing:.22em;color:var(--amber);text-transform:uppercase;margin-bottom:12px}
+h1{margin:0;font-size:clamp(28px,3vw,56px);font-weight:500;letter-spacing:-.04em}.clock{text-align:right;font-size:clamp(28px,3vw,56px);font-variant-numeric:tabular-nums}.date{color:var(--muted);font-size:15px;margin-top:10px}
+.subhead{display:flex;justify-content:space-between;gap:20px;padding:22px 0;color:var(--muted);font-size:15px}.live{color:#9ccdae}.live.warning{color:var(--amber)}
+.columns,.flight-row{display:grid;grid-template-columns:1.12fr 2.05fr 2.05fr 1fr .83fr .87fr;gap:clamp(12px,1.6vw,30px);align-items:center}
+.columns{color:var(--amber);text-transform:uppercase;letter-spacing:.12em;font-size:13px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:18px 16px}
+.number{text-align:right;font-variant-numeric:tabular-nums;font-family:"DejaVu Sans Mono",monospace;white-space:nowrap}
+#list-viewport{flex:1;min-height:0;position:relative;overflow:hidden}#rows{height:100%;position:relative}.swipe-preview{position:absolute;inset:0;pointer-events:none}#rows,.swipe-preview{will-change:transform}.flight-row{height:var(--row);padding:8px 16px;border-bottom:1px solid var(--line);font-size:clamp(18px,1.7vw,32px)}
+.flight-row:nth-child(even){background:#171a1d}.flight-row>div{min-width:0}.primary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.secondary{display:block;font-size:clamp(11px,.87vw,17px);color:var(--muted);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ident{font-weight:600;letter-spacing:.015em}.priority .ident{color:var(--amber)}.priority{border-left:3px solid var(--amber);padding-left:13px}
+#map-scene{touch-action:none}#board{touch-action:pan-y}.ident .primary{color:var(--flight-color)}
+.empty{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:var(--muted);gap:14px;font-size:18px}.empty strong{color:#ecece5;font-size:28px;font-weight:400}
+footer{padding-top:8px;display:flex;align-items:center;justify-content:center;gap:20px;color:var(--muted);font-size:13px;letter-spacing:.04em}#pagination{color:#e7e7e0}.hidden{visibility:hidden}
+@media(max-width:1000px){main{padding:20px 20px 12px}header{padding-bottom:20px}.columns,.flight-row{gap:12px;grid-template-columns:1fr 1.7fr 1.7fr 1fr .8fr .8fr}.columns{font-size:10px;letter-spacing:.03em;padding:14px 8px}.flight-row{padding-left:8px;padding-right:8px}.priority{padding-left:5px}.subhead{font-size:12px;padding:16px 0}footer{font-size:11px;padding-top:8px}.eyebrow{font-size:11px}.date{font-size:12px}}
+@media(max-width:650px){header{gap:8px}.eyebrow{letter-spacing:.12em}h1{font-size:25px}.clock{font-size:26px}.date{font-size:10px}.columns,.flight-row{grid-template-columns:.95fr 1.7fr 1.7fr .9fr .75fr .8fr;gap:6px}.flight-row{font-size:14px}.secondary{font-size:10px}.columns{font-size:8px;padding-left:4px;padding-right:4px}.subhead{font-size:10px}main{padding:12px}.flight-row .number{font-size:12px}}
+</style>
+<main id="board">
+ <header><div><div class="eyebrow">Live air traffic</div><h1>Nearby flights</h1></div><div><div class="clock" id="clock"></div><div class="date" id="date"></div></div></header>
+ <div class="subhead"><span id="count">Waiting for flight data</span><span id="feed" class="live warning">Connecting…</span></div>
+ <div class="columns" role="row"><span>Flight</span><span>From</span><span>To</span><span class="number">Altitude · ft</span><span class="number">Speed · kt</span><span class="number">Distance · nm</span></div>
+ <div id="list-viewport"><div id="rows" role="table" aria-label="Nearby flights"></div></div>
+ <footer><span id="pagination"></span></footer>
+</main>
+<section id="map-scene" hidden aria-label="Nearby aircraft map"><div id="map-tiles"></div><canvas id="map-overlay"></canvas><a id="map-credit" href="https://opentopomap.org/about" target="_blank" rel="noopener"></a></section>
+<script src="/map.js"></script>
+<script src="/detail.js"></script>
+<script src="/settings.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let selectionToken='__FLIGHT_SELECTION_TOKEN__';
+let data=null,lastSuccess=0,page=0,pageIds=[],capacity=0,deadline=0,lastScene='',swipeMotion=null;
+const format=(value,digits=0)=>value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+function text(tag,value,cls){const el=document.createElement(tag);el.textContent=value;el.className=cls||'';return el;}
+function cell(primary,secondary,cls=''){const el=document.createElement('div');el.className=cls;el.append(text('span',primary,'primary'));if(secondary)el.append(text('span',secondary,'secondary'));return el;}
+function empty(title,subtitle){const el=document.createElement('div');el.className='empty';el.append(text('strong',title),text('span',subtitle));$('rows').replaceChildren(el);$('pagination').textContent='';}
+function layout(){const size=innerWidth>1000?82:innerWidth>650?72:64;document.documentElement.style.setProperty('--row',size+'px');return Math.max(1,Math.floor($('rows').clientHeight/size));}
+function flightRow(flight){
+ const row=document.createElement('div'),chosen=flight.hex_id===FlightDetail.selected();
+ row.className='flight-row'+(flight.priority?' priority':'')+(chosen?' selected':'');row.setAttribute('role','row');
+ row.dataset.flightId=flight.hex_id;row.tabIndex=0;row.setAttribute('aria-selected',String(chosen));
+ row.setAttribute('aria-label','Show details for '+flight.flight);
+ row.style.setProperty('--flight-color',`rgb(${flight.color.join(',')})`);
+ row.append(cell(flight.flight,flight.airline,'ident'),cell(flight.origin_city||flight.origin,flight.origin_city?flight.origin:''),cell(flight.destination_city||flight.destination,flight.destination_city?flight.destination:''),cell(format(flight.altitude_ft),null,'number'),cell(format(flight.speed_kts),null,'number'),cell(format(flight.distance_nm,1),null,'number'));
+ return row;
+}
+function cancelListSwipe(){
+ if(!swipeMotion)return;
+ clearTimeout(swipeMotion.timer);swipeMotion.preview.remove();
+ $('rows').style.transition='';$('rows').style.transform='';swipeMotion=null;
+}
+function dragListPage(dx){
+ if(swipeMotion?.settling||$('board').hidden||!data||Date.now()-lastSuccess>5000||!capacity||data.flights.length<=capacity)return;
+ const width=$('list-viewport').clientWidth,direction=dx<0?1:dx>0?-1:(swipeMotion?.direction||1);
+ if(!swipeMotion){
+   const preview=document.createElement('div');preview.className='swipe-preview';preview.setAttribute('aria-hidden','true');preview.inert=true;
+   $('list-viewport').append(preview);
+   swipeMotion={width,height:$('list-viewport').clientHeight,direction:0,preview,dx:0,settling:false,timer:null};
+ }
+ if(direction!==swipeMotion.direction){
+   swipeMotion.direction=direction;
+   const pages=Math.ceil(data.flights.length/capacity),target=((page+direction)%pages+pages)%pages;
+   const previewRows=data.flights.slice(target*capacity,(target+1)*capacity).map(flight=>{
+     const row=flightRow(flight);delete row.dataset.flightId;row.removeAttribute('tabindex');return row;
+   });
+   swipeMotion.preview.replaceChildren(...previewRows);
+ }
+ swipeMotion.dx=Math.max(-width,Math.min(width,dx));
+ $('rows').style.transform=`translate3d(${swipeMotion.dx}px,0,0)`;
+ swipeMotion.preview.style.transform=`translate3d(${swipeMotion.dx+direction*width}px,0,0)`;
+}
+function settleListSwipe(commit){
+ if(!swipeMotion||swipeMotion.settling)return;
+ const motion=swipeMotion;motion.settling=true;
+ const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:220;
+ // Flush the finger position before starting the remaining slide or snap-back.
+ $('rows').getBoundingClientRect();motion.preview.getBoundingClientRect();
+ const transition=`transform ${duration}ms cubic-bezier(.2,.8,.2,1)`;
+ $('rows').style.transition=transition;motion.preview.style.transition=transition;
+ $('rows').style.transform=`translate3d(${commit?-motion.direction*motion.width:0}px,0,0)`;
+ motion.preview.style.transform=`translate3d(${commit?0:motion.direction*motion.width}px,0,0)`;
+ const finish=()=>{
+   if(swipeMotion!==motion)return;
+   cancelListSwipe();
+   if(commit)changeListPage(motion.direction);
+   else{deadline=Date.now()+data.page_seconds*1000;render();}
+ };
+ motion.timer=setTimeout(finish,duration+20);
+}
+function render(){
+ const now=Date.now();
+ const stale=!data||now-lastSuccess>5000;
+ const scene=data?.scene?.mode||'list',key=scene+':'+(data?.scene?.visit??0);
+ const enabled=data?.screen!==false&&scene!=='off';
+ if(swipeMotion&&(stale||!enabled||scene!=='list'||key!==lastScene))cancelListSwipe();
+ $('map-scene').hidden=!enabled||scene!=='map';$('board').hidden=!enabled||scene==='map';
+ FlightDetail.update(data,stale,enabled);
+ document.body.style.background=enabled?'#101214':'#000';
+ if(key!==lastScene){page=0;pageIds=[];capacity=0;deadline=0;lastScene=key;}
+ if(!enabled){FlightMap.hide();return;}
+ if(scene==='map'){FlightMap.draw(data,stale,FlightDetail.selected());return;}
+ FlightMap.hide();
+ $('clock').textContent=new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
+ $('date').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
+ if(stale){$('board').classList.remove('hidden');$('feed').textContent='Display data unavailable';$('feed').className='live warning';$('count').textContent='Reconnecting automatically';empty('Waiting for flight data','The flight board will return when the local service reconnects.');return;}
+ $('board').classList.toggle('hidden',!data.screen);
+ const feed=data.feed,quiet=feed.message_age_seconds==null||feed.message_age_seconds>15;
+ const live=feed.connected&&!quiet;
+ $('feed').className=live?'live':'live warning';
+ $('feed').textContent=!data.gathering?'Collection paused':feed.mode==='replay'?'Offline replay':!feed.connected?'Receiver disconnected':quiet?'Waiting for receiver messages':'● Receiver live';
+ const flights=data.flights;
+ $('count').textContent=`${flights.length} nearby ${flights.length===1?'flight':'flights'} · ${data.tracked} tracked`;
+ if(!flights.length){cancelListSwipe();page=0;pageIds=[];deadline=0;empty(!data.gathering?'Collection paused':!feed.connected&&feed.mode!=='replay'?'Waiting for receiver':data.tracked?'No flights match the display filters':'No nearby flights','Fresh, positioned aircraft will appear automatically.');return;}
+ const nextCapacity=layout(),pages=Math.ceil(flights.length/nextCapacity);
+ if(swipeMotion&&(nextCapacity!==capacity||swipeMotion.width!==$('list-viewport').clientWidth||swipeMotion.height!==$('list-viewport').clientHeight))cancelListSwipe();
+ // Keep row positions stable within a page; new rankings take effect at its boundary.
+ const pageDue=now>=deadline&&!touch?.list&&!swipeMotion;
+ if(capacity!==nextCapacity||!pageIds.length||pageDue){
+   if(capacity!==nextCapacity&&pageIds.length){
+     const anchor=FlightDetail.selected()||pageIds[0],index=flights.findIndex(f=>f.hex_id===anchor);
+     page=index>=0?Math.floor(index/nextCapacity):Math.min(page,pages-1);
+   }
+   else if(capacity===nextCapacity&&pageIds.length&&pageDue)page=(page+1)%pages;
+   else page=0;
+   capacity=nextCapacity;page=Math.min(page,pages-1);
+   pageIds=flights.slice(page*capacity,(page+1)*capacity).map(f=>f.hex_id);
+   deadline=now+data.page_seconds*1000;
+ }
+ const current=new Map(flights.map(f=>[f.hex_id,f]));
+ const rows=[];
+ for(const id of pageIds){const flight=current.get(id);if(!flight)continue;
+   rows.push(flightRow(flight));
+ }
+ if(rows.length){if(!swipeMotion?.settling)$('rows').replaceChildren(...rows);}else empty('Updating nearby flights','The next page will appear shortly.');
+ $('pagination').textContent=`Page ${Math.min(page+1,pages)} / ${pages}`;
+}
+async function refresh(){try{const response=await fetch('/api/board',{cache:'no-store',signal:AbortSignal.timeout(2500)});if(!response.ok)throw Error('HTTP');selectionToken=response.headers.get('X-Feederboard-Token')||selectionToken;const next=await response.json();if(!Array.isArray(next.flights)||!next.feed||Date.now()/1000-next.updated_at>5)throw Error('Stale data');data=next;lastSuccess=Date.now();}catch(error){/* Keep the last snapshot briefly, then clear it explicitly. */}render();setTimeout(refresh,1000);}
+function pickedFlight(target,x,y){
+ if(target instanceof Element&&target.closest('#flight-detail'))return null;
+ const row=target instanceof Element?target.closest('[data-flight-id]'):null;
+ if(row&&!$('board').hidden)return row.dataset.flightId;
+ return $('map-scene').hidden?null:FlightMap.hitTest(x,y);
+}
+function activateFlight(hex){
+ if(data&&Date.now()-lastSuccess<=5000&&data.flights.some(f=>f.hex_id===hex)){
+   FlightDetail.select(hex);
+   fetch('/api/selection',{method:'POST',headers:{'Content-Type':'application/json','X-Feederboard-Token':selectionToken},
+     body:JSON.stringify({hex_id:hex}),signal:AbortSignal.timeout(2500)}).catch(()=>{});
+ }
+ else FlightDetail.clear();
+ render();
+}
+function changeListPage(direction){
+ cancelListSwipe();
+ if($('board').hidden||!data||Date.now()-lastSuccess>5000||!capacity)return;
+ const pages=Math.ceil(data.flights.length/capacity);
+ if(pages<2)return;
+ page=((page+direction)%pages+pages)%pages;
+ pageIds=data.flights.slice(page*capacity,(page+1)*capacity).map(f=>f.hex_id);
+ deadline=Date.now()+data.page_seconds*1000;
+ render();
+}
+// Remember touch-down identity: live rendering can replace the tapped row before release.
+let touch=null;
+document.addEventListener('pointerdown',event=>{
+ if(FlightSettings.blocks(event))return;
+ if(FlightMap.pointerDown(event)){touch=null;return;}
+ if(swipeMotion?.settling){touch=null;return;}
+ if(!event.isPrimary||event.button!==0){touch=null;settleListSwipe(false);return;}
+ const list=!$('board').hidden&&event.target instanceof Element&&!!event.target.closest('#board');
+ touch={pointerId:event.pointerId,hex:pickedFlight(event.target,event.clientX,event.clientY),x:event.clientX,y:event.clientY,list,scene:lastScene,moved:0};
+ // Capture on a stable container rather than a row that live updates replace.
+ if(list){try{$('board').setPointerCapture(event.pointerId);}catch(error){/* Synthetic test pointers have no native capture. */}}
+},true);
+document.addEventListener('pointermove',event=>{
+ if(FlightSettings.blocks(event))return;
+ if(FlightMap.pointerMove(event)){touch=null;return;}
+ if(touch?.pointerId!==event.pointerId)return;
+ const dx=event.clientX-touch.x,dy=event.clientY-touch.y;
+ touch.moved=Math.max(touch.moved,Math.hypot(dx,dy));
+ if(touch.list&&touch.scene===lastScene&&(swipeMotion||(Math.abs(dx)>16&&Math.abs(dx)>1.5*Math.abs(dy))))dragListPage(dx);
+},true);
+document.addEventListener('pointerup',event=>{
+ if(FlightSettings.blocks(event))return;
+ if(FlightMap.pointerUp(event)){touch=null;return;}
+ const start=touch;touch=null;
+ if(!start||start.pointerId!==event.pointerId)return;
+ const dx=event.clientX-start.x,dy=event.clientY-start.y;
+ if(start.list&&start.scene===lastScene&&Math.abs(dx)>=48&&Math.abs(dx)>=1.5*Math.abs(dy)){
+   dragListPage(dx);settleListSwipe(true);return;
+ }
+ if(swipeMotion){settleListSwipe(false);return;}
+ if(Math.max(start.moved,Math.hypot(dx,dy))>16)return;
+ activateFlight(start.hex);
+},true);
+document.addEventListener('pointercancel',event=>{FlightMap.pointerUp(event);touch=null;settleListSwipe(false);},true);
+document.addEventListener('lostpointercapture',event=>{FlightMap.pointerUp(event);if(touch?.pointerId===event.pointerId){touch=null;settleListSwipe(false);}},true);
+addEventListener('blur',()=>{touch=null;cancelListSwipe();FlightMap.cancelGesture();});
+document.addEventListener('click',event=>{
+ if(FlightSettings.blocks(event))return;
+ // Keyboard/synthetic clicks have no preceding pointer event; ignore compatibility clicks.
+ if(event.detail===0&&!swipeMotion?.settling)activateFlight(pickedFlight(event.target,event.clientX,event.clientY));
+});
+document.addEventListener('keydown',event=>{
+ if(FlightSettings.blocks(event))return;
+ if(event.key==='Escape'){FlightDetail.clear();render();return;}
+ const row=event.target instanceof Element?event.target.closest('[data-flight-id]'):null;
+ if(row&&(event.key==='Enter'||event.key===' ')){event.preventDefault();activateFlight(row.dataset.flightId);}
+});
+addEventListener('resize',()=>{touch=null;cancelListSwipe();FlightMap.cancelGesture();capacity=0;render();});
+addEventListener('flight-detail-resize',render);
+addEventListener('configuration-open',()=>{touch=null;cancelListSwipe();FlightMap.cancelGesture();});
+setInterval(render,1000);refresh();
+</script>
+</html>
