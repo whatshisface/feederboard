@@ -1382,10 +1382,10 @@ Two front ends on the same host need separate peer ports if both enable sharing.
 
 ### Authentication and trust boundary
 
-The protocol is version 1 at `POST /v1/cache/query`. Both directions use separate
+The protocol is version 1 at `POST /v1/cache/query` and `POST /v1/cache/scan`. Both directions use separate
 HMAC-SHA256 keys derived from the dedicated `peer_token` with distinct request
 and response domain labels. Authentication covers protocol domain, role, method,
-fixed path, status, fresh timestamp, random 128-bit request nonce, and SHA256 of
+endpoint path, status, fresh timestamp, random 128-bit request nonce, and SHA256 of
 the exact body. Responses must match the requesting nonce. Comparison is constant
 time. The token is never sent or advertised; responses without valid
 signatures are discarded before parsing or database access.
@@ -1419,8 +1419,66 @@ its stored value. Configuration defaults remain opt-in, without a preset secret.
 
 There is no cross-node lookup lease: boards that miss simultaneously may still
 make duplicate paid calls, and offline or partitioned boards remain independent.
-This feature shares positive cached records rather than replicating full caches.
+Automatic sharing pulls positive cached records on demand; explicit one-time
+synchronization can enumerate those caches as described below.
 Status snapshots expose peer counts and served/query/import/failure counters,
 without payloads or authentication material. Tests in `test_peer_cache.py` cover
 real two-node exchanges, no-provider cache hits, tamper/wrong-token/replay,
 transactional rejection, provenance/expiry, and conflict handling.
+
+
+### One-time cache synchronization
+
+`python -m feederboard.sync --config feederboard.yaml` (or the installed
+`feederboard-sync` command) runs `core/sync.py`. It is a pull-only maintenance
+operation: it opens the local cache and a discovery/client session without
+binding a server port or advertising itself. It can run while either front end
+serves the same cache and uses that database's existing node ID. A one-time run
+requires a valid dedicated `peer_token` but may be invoked with automatic
+`peer_enabled` or gathering turned off; it never changes persistent settings.
+It does not create receiver, provider, credit-check, or enrichment workers.
+
+Configured addresses and mDNS candidates are used by default. `--peer IPv4:port`
+is repeatable and replaces that selection, disabling discovery for the command.
+`--discovery-seconds` controls the initial mDNS wait (default 3, range 0-30).
+`--timeout` sets each peer's total budget (default 60 seconds, range 0.1-3600).
+An additional 10,000-page cap prevents unbounded scans. Requests are paced no
+faster than one per 50 ms per peer, leaving replay-cache room for normal traffic.
+Each network request retains an absolute deadline of at most two seconds.
+
+The authenticated `/v1/cache/scan` operation accepts only `kind`, `after` and
+`limit`, for one of flights/aircraft/airports. SQL tables and conditions are
+selected from fixed internal mappings; cursor values use bound parameters and
+strict identifier validation. Pages use ascending unique keys, at most 16 rows,
+and a continuation cursor equal to the last enumerated key. Flights must be
+unexpired/current-version and aircraft verified. Invalid local records may be
+omitted while enumerated keys still advance the cursor. Each page has its own
+read-only SQLite snapshot; this is a best-effort traversal, not a frozen snapshot
+of the entire changing database. New keys inserted behind a cursor may require
+a later run. Unicode-heavy pages shrink further to fit the 32 KiB wire limit.
+
+Both request and response signatures cover the actual endpoint path, preventing
+query/scan substitution. The prior query signing format remains unchanged, so
+on-demand lookup interoperates with older boards. Older services do not support
+bulk scans: update and restart suppliers before invoking the command. Responses
+must keep the same authenticated node ID throughout each peer traversal;
+duplicate addresses for a successfully synced node are skipped.
+
+Every page is fully validated before import, with strict key order, continuation,
+record count, category and canonical airport-key checks. Imports use the existing
+transactional conflict/expiry/provenance rules. No known conflicting local
+metadata is overwritten and flight expiry is never extended. Empty tables and
+already-present records complete successfully. Each page commits independently;
+if a later request fails, prior imports remain and rerunning safely fills gaps.
+The command does not upload local records, synchronize deletions, share budgets,
+or make any external API calls.
+
+JSON output reports endpoint/node, completion/error/duplicate status, page counts,
+received/imported counts by category, and discovery errors. Payloads and secrets
+are not printed. Exit status is 0 when at least one peer completed and there were
+no peer failures, 1 for missing peers or failed/partial sync, 2 for invalid
+configuration/arguments, and 130 for Ctrl+C. Large or busy peers may need an
+increased timeout or a later retry. Tests in `test_cache_sync.py` exercise real
+localhost pagination, concurrent-server/client-only use, no-provider CLI runs,
+wire limits, path-bound signatures/replay rejection, conflicts, and partial
+failure recovery.
