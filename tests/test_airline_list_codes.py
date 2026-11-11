@@ -1,4 +1,4 @@
-"""Friendly LED-list labels must not replace official flight identities."""
+"""Shared friendly display labels must not replace official flight identities."""
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -13,6 +13,7 @@ from feederboard.core.presentation import airline_list_codes, flight_aliases, fl
 from feederboard.led.presentation import single_flight_ident
 from feederboard.core.selection import FilteredTracker
 from feederboard.core.tracker import AircraftTracker
+from feederboard.screen.app import flight_snapshot
 
 
 class AirlineListCodeTests(unittest.TestCase):
@@ -40,6 +41,7 @@ class AirlineListCodeTests(unittest.TestCase):
                 aircraft = self.aircraft(icao + '0034A')
                 expected = airline_list_codes().get(brand.iata, brand.iata) + '0034A'
                 self.assertEqual(flight_list_values(aircraft, 1, metadata)[0], expected)
+                self.assertEqual(flight_snapshot(aircraft, metadata, 1, 90, False, AppConfig())['flight'], expected)
                 self.assertEqual(passenger_ident(aircraft, metadata), brand.iata + '0034A')
                 self.assertEqual(single_flight_ident(aircraft, metadata, icao), '0034A')
 
@@ -47,6 +49,7 @@ class AirlineListCodeTests(unittest.TestCase):
         aircraft = self.aircraft('RPA1234')
         metadata = FlightMetadata('RPA', marketed_ident='B6567')
         self.assertEqual(list_flight_ident(aircraft, metadata), 'JB567')
+        self.assertEqual(flight_snapshot(aircraft, metadata, 1, 90, False, AppConfig())['flight'], 'JB567')
         self.assertEqual(passenger_ident(aircraft, metadata), 'B6567')
         aircraft = self.aircraft('JZA539')
         self.assertEqual(list_flight_ident(aircraft, FlightMetadata('ACA', marketed_ident='ACA8539')), 'AC8539')
