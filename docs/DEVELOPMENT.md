@@ -1304,6 +1304,187 @@ refreshes the list ranking; flight rotation keeps the current dwell before
 advancing. Explicit `pin` selects that aircraft during the single phase without interrupting the map/list cycle. Map positions and
 map coverage are unchanged.
 
+## Flighty priority companion
+
+`feederboard.flighty` is a separate Mac-side application, with its own
+`flighty.yaml` (full commented example: `flighty.example.yaml`). It uses the
+existing board HTTP interface, and does not start SBS receivers, enrichment
+providers, LED drivers, or tracking workers locally. The `feederboard-flighty`
+console command and `python -m feederboard.flighty` are equivalent.
+
+### Source access and database mapping
+
+The live source defaults to
+`~/Library/Containers/com.flightyapp.flighty/Data/Documents`, in the signed-in
+user's Library rather than the system-level `/Library/Containers`. The current
+GRDB schema and extraction were verified against a user-provided Documents copy.
+The active store is `MainFlightyDatabase.db`, not the older Core Data store
+`Flighty.sqlite`, which can coexist in the same folder. Live directory access
+from the agent remained blocked by macOS; a successful copy preview establishes
+schema compatibility, not ongoing live access.
+
+The default `source_database` is `MainFlightyDatabase.db`. Empty `source_query`
+selects `FLIGHTY_QUERY` in `flighty/source.py`, with `timestamp_format: unix`.
+It joins the enabled main `Account`, its `User`, `UserFlight`, `Flight`, and
+`Airline` (all within the same `accountId`). It includes non-random, non-archived,
+undeleted memberships and undeleted flights. Local records with
+`UserFlight.userId = User.remoteId` and `isMyFlight = 1` are classified as `self`.
+Connected-friend passenger records require `isMyFlight = 1` and an undeleted
+incoming `ConnectedFriendRelationship` from that passenger to the local user
+with `senderHidingFlights = 0`; an outgoing invite alone does not establish
+access to a friend's flights.
+
+The default `include_manually_tracked_flights: true` also includes local-user
+records with `isMyFlight = 0` and `importSource = 'MANUAL'`, classified as `friend`.
+This is the representation verified for the user-identified friend flight
+AA4582 in a refreshed Documents copy. These records are not connected-friend
+passenger records, so requiring `isMyFlight = 1` globally incorrectly excluded
+them. This policy includes any manually tracked non-personal flight, even if
+it is not actually a friend's trip; set the option to `false` to use
+`PASSENGER_FLIGHTY_QUERY` and retain only explicit passenger/sharing records.
+Other non-personal imports and random flights remain excluded. An explicit
+custom `source_query` defines its own membership policy and overrides this flag.
+`UserManualFlight` and `ManualFlight` use equivalent membership filtering.
+Cancellations are read from
+`isCancelled`. The departure uses `departureScheduleGateOriginal`, falling back
+to `lastKnownDepartureDate`; verified values are Unix seconds. Commercial
+numbers combine `Airline.iata` (or ICAO if IATA is absent) with `Flight.number`.
+The adapter never reads tokens, bookings, passenger names, or contact details.
+
+`inspect` discovers SQLite files by header, reports tables/views and columns,
+and prints no flight/traveler rows. Configure `source_database` relative to
+`source_root` (absolute paths also work). `--source-root PATH` overrides the root
+for one command, resolving the database underneath it; this supports copy
+verification without rewriting the live configuration. Use current copies for
+inspection, not unattended syncing from an aging snapshot. If a future Flighty
+version changes the schema, extraction must fail rather than clear priorities.
+Custom `source_query` may adapt another schema; its projection must contain:
+
+| Column | Contract |
+| --- | --- |
+| `flight_number` | Complete commercial number, such as `AA123` or `BA456`; airline prefix is required. |
+| `departure_utc` | Scheduled departure with an explicit UTC offset, or numeric seconds in the configured epoch. |
+| `traveler_kind` | Explicit `self` or `friend` passenger membership; other values are excluded. |
+| `cancelled` | Explicit integer `0` or `1`; canceled flights are excluded. |
+
+The query is a version-specific source adapter. Tracking a flight does not
+establish passenger membership; manually tracked flights are included by an
+explicit policy setting. A custom query should reflect the intended scope and
+handle deleted memberships and friend sharing explicitly. No
+Flighty network requests or credential extraction are used.
+
+SQLite connections use `mode=ro`, query-only protection, a five-second lock
+timeout, and a ten-second query progress budget. They retain normal WAL behavior
+so committed records from a running Flighty are visible; do not use immutable
+mode or copy only the main database file. Each extraction uses a single SELECT
+snapshot. A 100,000-row cap guards accidental unbounded queries.
+
+`timestamp_format` selects `iso8601`, Unix seconds since 1970, or Apple seconds
+since 2001. Epochs are explicit, never guessed. The rolling window is
+`now <= departure < now + days`, with timezone-aware UTC instants. Date-only or
+offset-free ISO values fail extraction. Records deduplicate by flight number,
+departure, and traveler kind; board priorities deduplicate by number, since its
+existing priority interface has no flight-date scope. That means another sighting
+of the same commercial number can also match during the seven-day window.
+
+### Board synchronization and ownership
+
+`preview` reads only Flighty and prints upcoming numbers, departure timestamps,
+and self/friend category, without traveler names. `sync` runs once; `watch`
+refreshes every `interval_seconds` (default 300). Use the existing board
+`web_token`, either in the ignored YAML or `FEEDERBOARD_WEB_TOKEN`. Bearer tokens
+are sent only to the configured origin; HTTP redirects are rejected. As with
+the board panel, HTTP is intended for a trusted local network or SSH tunnel.
+
+Each update GETs `/api/state` and POSTs only
+`{"config":{"priority_flights":[...]},"revision":N}` to `/api/config`.
+Unchanged lists cause no save/restart. Stale revisions retry up to three times,
+merging the latest manual changes. Other board settings are untouched, but the
+existing configuration-save path still briefly restarts board tracking workers.
+Flights with cached commercial numbers/codeshares match according to the normal
+priority rules above; the companion makes no paid flight identity lookups.
+
+The owner-only `state_file` records the board origin and numbers introduced by
+this companion. Preexisting matching manual priorities are never claimed. A
+successful empty extraction retires owned priorities while keeping manual ones.
+Source/parse failures prevent all board updates. The app records ownership intent
+atomically before a remote write, then commits current ownership after the board
+acknowledges it. This allows recovery after a timeout or crash between sending
+and local bookkeeping. Ambiguous writes cannot distinguish a later manual
+addition of the same number; avoid manually adding a number already managed by
+the companion. Preserve the state file across runs and use one per board. A
+nonblocking file lock prevents competing processes from racing the same state.
+Deleting the state forfeits ownership knowledge; it does not remove remote entries.
+
+Extraction/sync tests use inspected-schema fixtures, live WAL databases and board responses to
+verify membership filtering, boundary instants, cancellations, readonly behavior,
+manual-priority preservation, expiry, conflict retry, and failed-write recovery:
+
+```sh
+python3 -m unittest discover -s tests -p test_flighty.py -v
+```
+
+### macOS background operation
+
+`python -m feederboard.flighty.macos install` creates a per-user LaunchAgent
+`~/Library/LaunchAgents/local.feederboard.flighty.plist`. This is the timed-job
+model recommended in [Apple's launchd guide](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/ScheduledJobs.html).
+It starts `sync` once at load/login, then every `interval_seconds` using
+`StartInterval`. It does not run a permanently resident `watch` process or need
+root. The Mac must be awake and the user logged in. Interval firings missed
+during sleep are skipped; the next interval runs after wake. Flighty must also
+keep its local data synced; this companion does not launch or refresh Flighty.
+
+The installer validates the YAML, token presence, and local extraction before
+registering the agent. It does not call the board itself during preflight, but
+the agent's immediate first run saves remote priorities. It captures the current
+Python interpreter's absolute path without resolving the venv symlink, the
+absolute config path, config-directory working directory, and log paths.
+The plist contains no token; background processes do not inherit a Terminal
+shell's token environment variable, so use `board_token` in the ignored YAML.
+Each run reloads config and exits, so edits apply on the next run. Reinstall
+after changing interval, interpreter/venv, or config location. Do not move or
+delete that venv while the agent is installed.
+
+`macos status` reports whether launchd has registered the job, its state and last
+exit code when available, then persistent sync health. Its overall `healthy`
+also requires a loaded job and no known nonzero last exit code, so a recent
+foreground success cannot mask a failed background run. A waiting/not-running job
+is normal between runs. `macos run-now` kickstarts a sync without killing an
+existing one; `macos uninstall` unloads this fixed service and removes its plist,
+retaining config, ownership, status, and logs. A second sync/watch using the same
+ownership state is still rejected by the existing process lock.
+
+`sync` and `watch` atomically write owner-only `status_file` JSON (default
+`flighty-status.json`). It records attempt/completion times, last successful
+sync time, submitted Flighty numbers, whether a save was needed, and a sanitized
+latest error. Failed attempts retain the previous success time/list but report
+`state: error`. An unchanged board and a valid zero-flight result both count as
+successful syncs. No credentials or traveler names are saved there. Status is
+scoped to the board origin and source path, preventing a status from another
+configuration being reported as current.
+
+`python -m feederboard.flighty status` reads status only, contacting neither
+Flighty nor the board. It exits zero only if a success exists, the latest attempt
+has not failed, and success age is at most `max(900, 3 * interval_seconds)`.
+Otherwise it returns one, suitable for a monitoring script. A recent success
+while another attempt is in progress remains healthy until it becomes stale.
+This confirms completed API synchronization, not physical panel rendering or
+freshness of Flighty's upstream cloud data. Config parse/lock failures occurring
+before an attempt are visible in stderr and launchd's last exit code; an old
+success eventually becomes stale.
+
+Stdout/stderr go to `~/Library/Logs/FeederboardFlighty/sync.log` and `error.log`.
+These are low-volume, append-only logs; they are retained on uninstall and can
+be archived/truncated manually if needed. Runtime state lives alongside config
+by default. On a background-only failure, inspect these logs and `macos status`:
+an SQLite `OperationalError` may mean the source path is wrong or macOS denied
+container access. Terminal permission is not proof that launchd's Python has
+access. Review macOS privacy access for the actual Python executable running
+the job; the installer does not change OS privacy settings. A source-read
+failure leaves remote priorities unchanged. Do not work around it by scheduling
+sync against an aging copied database.
+
 ## YAML configuration and comment preservation
 
 Configuration now defaults to `feederboard.yaml`; `feederboard.example.yaml`
