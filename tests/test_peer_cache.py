@@ -290,6 +290,64 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(self.client.lookup(self.target, callsign='RPA123'), 0)
             fetching.assert_not_called()
 
+    def test_paused_and_outside_hours_sessions_serve_queries_and_bulk_sync_without_gathering(self):
+        from feederboard.core.runtime import FlightTrackingSession
+        from feederboard.core.models import Aircraft, utcnow
+        from feederboard.core.sync import sync_peer
+        for outside_hours in (False, True):
+            cfg = config(self.supplier.config.cache_database_file, peer_host='127.0.0.1',
+                         peer_port=unused_port(), screen_enabled=False,
+                         gathering_enabled=outside_hours, schedule_enabled=outside_hours,
+                         flightradar_api_key='unused-key', flightaware_api_key='unused-key')
+            with self.subTest(outside_hours=outside_hours), \
+                 patch('feederboard.core.control.scheduled_on', return_value=not outside_hours), \
+                 patch('feederboard.core.runtime.receive_forever') as receiver, \
+                 patch('feederboard.core.providers.urlopen') as provider, \
+                 patch('feederboard.core.credit_usage.urlopen') as credits, \
+                 patch('feederboard.core.flightaware_usage.urlopen') as spending:
+                with FlightTrackingSession(cfg) as session:
+                    peer = session._peer_cache
+                    self.assertFalse(session.gathering)
+                    self.assertFalse(session.requests_allowed())
+                    self.assertTrue(peer.can_serve())
+                    address = f'127.0.0.1:{peer._server.server_port}'
+                    self.client.config = replace(self.client_config, peer_addresses=[address])
+                    self.client.lookup(self.target, callsign='RPA4570', icao='A4E8EF', airports=['KDCA'])
+                    self.assertEqual(self.target.get_flight('RPA4570').marketed_ident, 'AAL4570')
+                    self.assertEqual(self.target.get_aircraft('A4E8EF'), ('E175', 'N415YX'))
+                    self.assertEqual(self.target.get_airport('KDCA'), 'DCA')
+                    self.assertEqual(sync_peer(self.client, self.target, address)['status'], 'complete')
+                    session.enrich([Aircraft('A4E8EF', utcnow(), callsign='RPA4570')])
+                    self.assertFalse(session.loader.has_pending())
+                    with patch.object(peer, '_fetch') as outbound:
+                        self.assertEqual(peer.lookup(session.resolver._database, callsign='RPA123'), 0)
+                        outbound.assert_not_called()
+                    # A pending gathering transition does not revoke serving;
+                    # the front end will restart the transport session normally.
+                    session.control.set_overrides({'gathering': True})
+                    self.assertTrue(peer.can_serve())
+                    self.assertTrue(session.needs_restart())
+                self.assertFalse(peer.snapshot()['listening'])
+                receiver.assert_not_called()
+                provider.assert_not_called()
+                credits.assert_not_called()
+                spending.assert_not_called()
+
+    def test_serving_is_revoked_on_shutdown_and_configuration_revision(self):
+        from feederboard.core.runtime import FlightTrackingSession
+        cfg = config(self.supplier.config.cache_database_file, gathering_enabled=False,
+                     peer_host='127.0.0.1', peer_port=unused_port(),
+                     config=str(Path(self.directory.name) / 'paused.yaml'))
+        with FlightTrackingSession(cfg) as session:
+            peer = session._peer_cache
+            self.assertTrue(peer.can_serve())
+            session.shutdown.set()
+            self.assertFalse(peer.can_serve())
+            session.shutdown.clear()
+            session.control.update_config({'peer_enabled': False}, 0)
+            self.assertFalse(peer.can_serve())
+        self.assertFalse(peer.snapshot()['listening'])
+
     def test_cache_server_does_not_make_provider_calls(self):
         with patch('feederboard.core.providers.urlopen') as api:
             self.client.lookup(self.target, callsign='ZZZ999', icao='000001')
@@ -330,7 +388,7 @@ class DiscoveryAndLifecycleTests(unittest.TestCase):
                 zc.close.assert_called_once()
                 browsing.return_value.cancel.assert_called_once()
 
-    def test_session_starts_and_closes_service_but_not_when_paused_or_replaying(self):
+    def test_session_serves_while_paused_but_not_during_replay(self):
         from feederboard.core.runtime import FlightTrackingSession
         with TemporaryDirectory() as folder:
             for active, replay in ((True, ''), (False, ''), (True, str(Path(folder) / 'missing.sbs'))):
@@ -341,14 +399,14 @@ class DiscoveryAndLifecycleTests(unittest.TestCase):
                      patch('feederboard.core.runtime.receive_forever'), \
                      patch('feederboard.core.runtime.replay_forever'):
                     with FlightTrackingSession(cfg) as session:
-                        if active and not replay:
+                        if not replay:
                             factory.return_value.start.assert_called_once()
                             with patch.object(session._peer_cache, 'lookup') as lookup:
                                 session.metadata(type('Aircraft', (), {'callsign': 'RPA4570', 'hex_id': 'A4E8EF'})())
                                 lookup.assert_not_called()
                         else:
                             factory.assert_not_called()
-                    if active and not replay:
+                    if not replay:
                         factory.return_value.close.assert_called_once()
 
     def test_peer_token_survives_comment_preserving_save_without_public_exposure(self):

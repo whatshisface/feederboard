@@ -1522,9 +1522,22 @@ Normal enrichment and touch-selected refresh consult peers before external
 providers, including when provider keys are absent or their budgets are blocked.
 Existing API enable flags and quota policies still govern any provider fallback.
 Free usage monitoring remains independent. Owner-thread `metadata()`, rendering,
-and cache-only list/map views never contact peers. Disabled gathering, replay,
-configuration revisions, and shutdown inhibit new peer requests and imports;
-a paused/replay session starts no peer server or discovery sockets.
+and cache-only list/map views never contact peers. Disabled gathering inhibits
+outbound peer requests/imports, SBS reception, API requests, and usage checks.
+Read-only cache serving and mDNS discovery/advertising remain enabled during
+manual gathering pauses and outside operating hours while the app is running.
+Replay still starts no peer server or discovery sockets.
+
+Serving has a separate permission callback from outbound enrichment: it checks
+session stop, application shutdown, and configuration revision, without checking
+gathering or screen state. A configuration revision revokes the old listener
+before settings such as peer enable/token/cache path are reapplied. Gathering
+transitions still restart the tracking session, briefly reopening its listener;
+the replacement paused session serves the same persistent cache. Peer sharing
+remains opt-in and stops when the application exits. Regression tests exercise
+both query and bulk-scan endpoints during manual/scheduled pauses, verify that
+receiver/provider/usage workers make no requests, and check shutdown/revision
+revocation.
 
 A query asks for at most one callsign, one Mode S hex, and four airport codes.
 Clients query up to eight endpoints in parallel with four workers. Requests use
