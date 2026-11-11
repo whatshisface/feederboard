@@ -134,7 +134,7 @@ class ScreenTests(unittest.TestCase):
     def test_logo_paths_and_military_identity_are_safe(self):
         from feederboard.screen.app import flight_logo
         with TemporaryDirectory() as directory, patch('feederboard.screen.app.ASSET_DIRECTORY', Path(directory)):
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / 'DAL.png').write_bytes(b'\x89PNG\r\n\x1a\n')
             self.assertEqual(airline_logo_path('DAL'), root / 'DAL.png')
             for value in ('ZZZ', 'dal', '../DAL', 'DAL/../../README', None):

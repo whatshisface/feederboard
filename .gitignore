@@ -2,6 +2,11 @@
 feederboard.json
 feederboard.yaml
 feederboard.yml
+flighty.yaml
+flighty.yml
+flighty-state.json
+flighty-state.json.lock
+flighty-status.json
 marketed_carriers.json
 airport_codes.json
 !feederboard/core/assets/airport_codes.json

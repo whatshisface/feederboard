@@ -227,6 +227,64 @@ schedule until **Follow schedule** is selected or the app restarts. Saving setti
 briefly restarts tracking workers. Changes to web host, port, or token require
 reconnecting; disabling the panel requires YAML editing and a restart to re-enable.
 
+### Flighty priority companion
+
+The optional Mac companion can sync your and friends' flights departing in the
+next seven days to the board's priority list. It reads `MainFlightyDatabase.db`
+from Flighty's Documents folder using a built-in passenger/friend query. macOS
+must allow source access; syncing also needs the board's `web_token`. See
+[source details and permissions](docs/DEVELOPMENT.md#flighty-priority-companion).
+
+```sh
+cp flighty.example.yaml flighty.yaml
+python3 -m feederboard.flighty inspect
+python3 -m feederboard.flighty preview
+python3 -m feederboard.flighty sync
+```
+
+Set the board token in `flighty.yaml` before syncing. The board address defaults
+to `http://10.0.1.180:8888`. `inspect` and
+`preview` do not contact the board. Use `watch` instead of `sync` to refresh every
+five minutes. Existing manual priorities are preserved.
+
+Manually added non-personal flights are included as friends. Set
+`include_manually_tracked_flights: false` in `flighty.yaml` to include only your
+passenger flights and flights shared by connected friends.
+
+To preview a copied Documents folder without changing your live configuration:
+
+```sh
+python3 -m feederboard.flighty preview --source-root /path/to/flighty-copy
+```
+
+#### Run Flighty sync in the background on macOS
+
+From the repository root, install the user login agent with the Python environment
+that can already run `preview` successfully:
+
+```sh
+.venv/bin/python -m feederboard.flighty.macos install
+.venv/bin/python -m feederboard.flighty.macos status
+```
+
+It syncs at login and every five minutes while your Mac is awake and you are
+logged in. The installer starts the first sync immediately; no `sudo` is needed.
+`healthy: true` means a recent sync succeeded. Check again after the first attempt
+finishes. An idle launchd job between runs is normal.
+
+```sh
+# Read recent success/error logs
+tail -n 20 ~/Library/Logs/FeederboardFlighty/{sync,error}.log
+# Request a sync now
+.venv/bin/python -m feederboard.flighty.macos run-now
+# Stop and remove the login agent
+.venv/bin/python -m feederboard.flighty.macos uninstall
+```
+
+Background Python may need its own macOS permission to read Flighty's container,
+even when Terminal can read it. See [background operation and troubleshooting](docs/DEVELOPMENT.md#macos-background-operation)
+if status reports an error.
+
 ## Start on boot
 
 The supplied [systemd unit](systemd/feederboard.service) currently uses user/group
