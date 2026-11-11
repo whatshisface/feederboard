@@ -13,7 +13,7 @@ import threading
 import time
 
 from . import peer_records as records
-from .peer_protocol import Authentication, MAX_BODY, PATH, decode, encode, endpoint
+from .peer_protocol import Authentication, MAX_BODY, PATH, SCAN_PATH, decode, encode, endpoint
 
 log = logging.getLogger(__name__)
 SERVICE = '_feederboard._tcp.local.'
@@ -126,7 +126,7 @@ class PeerCache:
             def do_POST(self):
                 try:
                     self.connection.settimeout(2)
-                    if self.path != PATH or not owner.allowed() or owner._closed:
+                    if self.path not in (PATH, SCAN_PATH) or not owner.allowed() or owner._closed:
                         raise ValueError('peer request not allowed')
                     lengths = self.headers.get_all('Content-Length', [])
                     if len(lengths) != 1 or not lengths[0].isdigit() or self.headers.get('Transfer-Encoding'):
@@ -135,28 +135,36 @@ class PeerCache:
                     if not 0 < size <= MAX_BODY:
                         raise ValueError('invalid peer length')
                     body = read_body(self.rfile, size, self.connection, time.monotonic() + 2)
-                    nonce = owner.auth.verify('request', self.headers, body)
+                    nonce = owner.auth.verify('request', self.headers, body, path=self.path)
                     request = decode(body)
-                    records.shape(request, ('version', 'node', 'query'))
+                    operation = 'query' if self.path == PATH else 'scan'
+                    records.shape(request, ('version', 'node', operation))
                     if type(request['version']) is not int or request['version'] != 1:
                         raise ValueError('unsupported peer version')
                     records.text(request['node'], records.NODE)
                     if request['node'] == owner.node:
                         raise ValueError('self query')
-                    records.validate_query(request['query'])
+                    if operation == 'query':
+                        records.validate_query(request['query'])
+                    else:
+                        records.validate_scan(request['scan'])
                     # Each handler owns a read-only connection; no provider I/O.
                     with closing(sqlite3.connect(database_uri, uri=True, timeout=.25)) as db:
-                        result = records.export_records(db, request['query'], owner.node)
-                    # Invalid old local records are not offered to another board.
-                    records.validate_records(result, request['query'])
-                    response = encode(dict(version=1, node=owner.node, records=result))
+                        db.execute('BEGIN')
+                        if operation == 'query':
+                            result = records.export_records(db, request['query'], owner.node)
+                            records.validate_records(result, request['query'])
+                            response = encode(dict(version=1, node=owner.node, records=result))
+                        else:
+                            page = records.export_page(db, request['scan'], owner.node)
+                            response = encode(dict(version=1, node=owner.node, page=page))
                     if len(response) > MAX_BODY:
                         raise ValueError('peer response too large')
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
                     self.send_header('Content-Length', str(len(response)))
                     self.send_header('Cache-Control', 'no-store')
-                    for key, value in owner.auth.sign('response', response, nonce).items():
+                    for key, value in owner.auth.sign('response', response, nonce, path=self.path).items():
                         self.send_header(key, value)
                     self.end_headers()
                     self.wfile.write(response)
@@ -177,7 +185,18 @@ class PeerCache:
             raise
         return self
 
-    def _start_discovery(self):
+    def start_client(self, database):
+        """One-time maintenance client: no listener, advertisement, or port binding."""
+        self.node = records.initialize(database)
+        if self.config.peer_discovery:
+            self._start_discovery(advertise=False)
+        return self
+
+    def addresses(self):
+        with self._lock:
+            return self._addresses_locked()
+
+    def _start_discovery(self, *, advertise=True):
         # Importing the core or running with sharing disabled does not start mDNS.
         from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
         from ifaddr import get_adapters
@@ -205,18 +224,19 @@ class PeerCache:
                     owner._discovered.pop(name, None)
         try:
             self._zc = Zeroconf(ip_version=IPVersion.V4Only)
-            addresses = [ip.ip for adapter in get_adapters() for ip in adapter.ips
-                         if isinstance(ip.ip, str) and not ip.ip.startswith('127.')
-                         and ip.ip != '0.0.0.0']
-            if self.config.peer_host != '0.0.0.0':
-                addresses = [self.config.peer_host]
-            if not addresses:
-                raise OSError('no LAN address available for discovery')
-            self._info = ServiceInfo(SERVICE, f'{self.node}-{self.config.peer_port}.{SERVICE}',
-                                     addresses=[socket.inet_aton(address) for address in addresses],
-                                     port=self._server.server_port,
-                                     properties={'version': '1', 'node': self.node})
-            self._zc.register_service(self._info, allow_name_change=True)
+            if advertise:
+                addresses = [ip.ip for adapter in get_adapters() for ip in adapter.ips
+                             if isinstance(ip.ip, str) and not ip.ip.startswith('127.')
+                             and ip.ip != '0.0.0.0']
+                if self.config.peer_host != '0.0.0.0':
+                    addresses = [self.config.peer_host]
+                if not addresses:
+                    raise OSError('no LAN address available for discovery')
+                self._info = ServiceInfo(SERVICE, f'{self.node}-{self.config.peer_port}.{SERVICE}',
+                                         addresses=[socket.inet_aton(address) for address in addresses],
+                                         port=self._server.server_port,
+                                         properties={'version': '1', 'node': self.node})
+                self._zc.register_service(self._info, allow_name_change=True)
             self._browser = ServiceBrowser(self._zc, SERVICE, Listener())
         except (OSError, RuntimeError):
             # Static peer addresses keep working if multicast is unavailable.
@@ -227,35 +247,35 @@ class PeerCache:
                 self._zc.close()
             self._zc = None
 
-    def _fetch(self, address, wanted):
+    def _exchange(self, address, payload, *, path=PATH, timeout=.8):
         host, port = endpoint(address)
-        body = encode(dict(version=1, node=self.node, query=wanted))
-        headers = self.auth.sign('request', body)
+        body = encode(payload)
+        headers = self.auth.sign('request', body, path=path)
         nonce = headers['X-Feederboard-Nonce']
         headers['Content-Type'] = 'application/json'
-        deadline = time.monotonic() + .8
-        connection = HTTPConnection(host, port, timeout=.8)
+        deadline = time.monotonic() + timeout
+        connection = HTTPConnection(host, port, timeout=timeout)
         timer = None
         try:
             connection.connect()
             sock = connection.sock
             timer = deadline_timer(sock, deadline - time.monotonic())
-            connection.request('POST', PATH, body, headers)
+            connection.request('POST', path, body, headers)
             response = connection.getresponse()
             size = response.getheader('Content-Length', '')
             if (response.status != 200 or response.getheader('Transfer-Encoding')
                     or not size.isdigit() or not 0 < int(size) <= MAX_BODY):
                 raise ValueError('invalid peer response')
             data = read_body(response, int(size), sock, deadline)
-            self.auth.verify('response', response.headers, data, nonce=nonce, status=response.status)
+            self.auth.verify('response', response.headers, data, nonce=nonce, status=response.status, path=path)
             result = decode(data)
-            records.shape(result, ('version', 'node', 'records'))
+            records.shape(result, ('version', 'node', 'records' if path == PATH else 'page'))
             if type(result['version']) is not int or result['version'] != 1:
                 raise ValueError('unsupported peer version')
             records.text(result['node'], records.NODE)
             if result['node'] == self.node:
                 return None
-            return records.validate_records(result['records'], wanted)
+            return result
         except (OSError, HTTPException, ValueError, RecursionError):
             self._count('failures')
             return None
@@ -263,6 +283,29 @@ class PeerCache:
             if timer is not None:
                 timer.cancel()
             connection.close()
+
+    def _fetch(self, address, wanted):
+        result = self._exchange(address, dict(version=1, node=self.node, query=wanted))
+        if result is None:
+            return None
+        try:
+            return records.validate_records(result['records'], wanted)
+        except ValueError:
+            self._count('failures')
+            return None
+
+    def fetch_page(self, address, scan, *, timeout=2):
+        records.validate_scan(scan)
+        result = self._exchange(address, dict(version=1, node=self.node, scan=scan),
+                                path=SCAN_PATH, timeout=timeout)
+        if result is None:
+            return None
+        try:
+            records.validate_page(result['page'], scan)
+            return result
+        except ValueError:
+            self._count('failures')
+            return None
 
     def lookup(self, database, *, callsign='', icao='', airports=()):
         if self._closed or not self.allowed():

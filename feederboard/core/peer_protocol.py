@@ -14,6 +14,7 @@ import threading
 import time
 
 PATH = '/v1/cache/query'
+SCAN_PATH = '/v1/cache/scan'
 MAX_BODY = 32768
 SKEW = 60
 
@@ -62,18 +63,18 @@ class Authentication:
         self._seen = {}
         self._lock = threading.Lock()
 
-    def _signature(self, role, nonce, stamp, status, body):
-        base = '\n'.join(('feederboard-peer-v1', role, 'POST', PATH, str(status), nonce, stamp,
+    def _signature(self, role, nonce, stamp, status, body, path=PATH):
+        base = '\n'.join(('feederboard-peer-v1', role, 'POST', path, str(status), nonce, stamp,
                           hashlib.sha256(body).hexdigest())).encode('ascii')
         return hmac.new(self.keys[role], base, 'sha256').hexdigest()
 
-    def sign(self, role, body, nonce=None, status=200):
+    def sign(self, role, body, nonce=None, status=200, *, path=PATH):
         nonce = nonce or secrets.token_hex(16)
         stamp = str(int(time.time()))
         return {'X-Feederboard-Nonce': nonce, 'X-Feederboard-Time': stamp,
-                'X-Feederboard-Signature': self._signature(role, nonce, stamp, status, body)}
+                'X-Feederboard-Signature': self._signature(role, nonce, stamp, status, body, path)}
 
-    def verify(self, role, headers, body, *, nonce=None, status=200):
+    def verify(self, role, headers, body, *, nonce=None, status=200, path=PATH):
         def header(name):
             if hasattr(headers, 'get_all') and len(headers.get_all(name, [])) != 1:
                 raise ValueError('missing or duplicate peer authentication header')
@@ -87,7 +88,7 @@ class Authentication:
                 or abs(time.time() - int(stamp)) > SKEW
                 or (nonce is not None and not hmac.compare_digest(received, nonce))):
             raise ValueError('invalid peer authentication')
-        expected = self._signature(role, received, stamp, status, body)
+        expected = self._signature(role, received, stamp, status, body, path)
         if not hmac.compare_digest(signature, expected):
             raise ValueError('invalid peer authentication')
         if role == 'request':

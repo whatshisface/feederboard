@@ -262,6 +262,16 @@ Boards query each other's cached flight routes, verified aircraft details, and
 airport codes/names before paid lookups. Sharing is off by default. Messages are
 authenticated but not encrypted: only enable this on a trusted LAN. Every board
 holding the secret is trusted to supply metadata; keep that secret private.
+For a one-time pull of all cached flights, aircraft, and airports:
+
+```sh
+.venv/bin/python -m feederboard.sync --config feederboard.yaml
+```
+
+It can run alongside the flightboard. To target one board, add
+`--peer 192.168.1.42:8787`; for large caches, increase `--timeout 300` (seconds per
+peer). Update and restart supplying boards first so they support bulk sync.
+The command reports imported counts and makes no external API calls.
 [Protocol and trust details](docs/DEVELOPMENT.md#lan-peer-cache-sharing).
 
 ## Troubleshooting

@@ -18,6 +18,7 @@ test = ["pillow>=10"]
 feederboard = "feederboard.led.app:main"
 feederboard-panel-test = "feederboard.led.panel_color_test:main"
 feederboard-screen = "feederboard.screen.app:main"
+feederboard-sync = "feederboard.core.sync:main"
 
 [tool.setuptools]
 include-package-data = false

@@ -15,12 +15,15 @@ import uuid
 
 from .cache import CACHE_VERSION
 from .models import FlightMetadata
+from .peer_protocol import MAX_BODY, encode
 
 CALLSIGN = r'[A-Z0-9]{2,8}'
 HEX = r'[0-9A-F]{6}'
 AIRPORT = r'[A-Z0-9]{3,4}'
 NODE = r'[0-9a-f]{32}'
 KINDS = ('flights', 'aircraft', 'airports')
+PAGE_SIZE = 16
+PATTERNS = dict(flights=CALLSIGN, aircraft=HEX, airports=AIRPORT)
 
 
 def text(value, pattern, *, optional=False):
@@ -48,11 +51,11 @@ def query(callsign='', icao='', airports=()):
     return value
 
 
-def validate_query(value):
+def validate_query(value, *, bulk=False):
     shape(value, KINDS)
     for kind, pattern, limit in (('flights', CALLSIGN, 1), ('aircraft', HEX, 1), ('airports', AIRPORT, 4)):
         rows = value[kind]
-        if not isinstance(rows, list) or len(rows) > limit or len(set(map(str, rows))) != len(rows):
+        if not isinstance(rows, list) or len(rows) > (PAGE_SIZE if bulk else limit) or len(set(map(str, rows))) != len(rows):
             raise ValueError('invalid peer query')
         for key in rows:
             text(key, pattern)
@@ -68,9 +71,9 @@ def initialize(database):
         return db.execute('SELECT node FROM peer_identity WHERE id=1').fetchone()[0]
 
 
-def export_records(db: sqlite3.Connection, wanted, node):
+def export_records(db: sqlite3.Connection, wanted, node, *, bulk=False):
     """Called with a read-only connection. Never opens a provider or refreshes TTLs."""
-    validate_query(wanted)
+    validate_query(wanted, bulk=bulk)
     result = {kind: [] for kind in KINDS}
     def origin(kind, key):
         row = db.execute('SELECT origin_node FROM peer_provenance WHERE kind=? AND key=?', (kind, key)).fetchone()
@@ -164,9 +167,9 @@ def validate_records(value, wanted):
     return value
 
 
-def import_records(database, value, wanted, *, max_flight_seconds):
+def import_records(database, value, wanted, *, max_flight_seconds, bulk=False):
     """Fill gaps only. Preserve flight expiry and aircraft observation timestamp."""
-    validate_query(wanted)
+    validate_query(wanted, bulk=bulk)
     validate_records(value, wanted)  # Validate the whole batch before starting writes.
     changed = 0
     now = time.time()
@@ -227,3 +230,72 @@ def import_records(database, value, wanted, *, max_flight_seconds):
                                   VALUES (?,?,?,?)''', (kind, key, record['origin_node'], now))
                     changed += 1
     return changed
+
+
+def validate_scan(value):
+    shape(value, ('kind', 'after', 'limit'))
+    kind, after, limit = value['kind'], value['after'], value['limit']
+    if not isinstance(kind, str) or kind not in KINDS:
+        raise ValueError('invalid scan kind')
+    if after != '':
+        text(after, PATTERNS[kind])
+    if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
+        raise ValueError('invalid scan page size')
+    return value
+
+
+def export_page(db, scan, node):
+    """Bounded keyset pagination; each read-only transaction is one page snapshot."""
+    validate_scan(scan)
+    kind, after, limit = scan['kind'], scan['after'], scan['limit']
+    # Every SQL fragment below is a literal selected from this internal mapping.
+    table, column, condition = {
+        'flights': ('flight_metadata', 'callsign',
+                    "length(callsign) BETWEEN 2 AND 8 AND callsign NOT GLOB '*[^A-Z0-9]*' AND version=? AND expires_at>?"),
+        'aircraft': ('aircraft_metadata', 'icao',
+                     "length(icao)=6 AND icao NOT GLOB '*[^0-9A-F]*' AND verified=1"),
+        'airports': ('airport_metadata', 'icao',
+                     "length(icao) BETWEEN 3 AND 4 AND icao NOT GLOB '*[^A-Z0-9]*'"),
+    }[kind]
+    parameters = [after]
+    if kind == 'flights':
+        parameters.extend((CACHE_VERSION, time.time()))
+    parameters.append(limit + 1)
+    rows = db.execute(f'SELECT {column} FROM {table} WHERE {column}>? AND {condition} ORDER BY {column} LIMIT ?',
+                      parameters).fetchall()
+    keys = [row[0] for row in rows[:limit]]
+    more = len(rows) > limit
+    while True:
+        wanted = {name: keys if name == kind else [] for name in KINDS}
+        data = export_records(db, wanted, node, bulk=True) if keys else {name: [] for name in KINDS}
+        page = dict(kind=kind, keys=keys, records=data, next_cursor=keys[-1] if more else None)
+        if len(encode(dict(version=1, node=node, page=page))) <= MAX_BODY:
+            return page
+        # Unicode names may expand in JSON. Keep every page below the wire cap.
+        if len(keys) <= 1:
+            raise ValueError('scan record exceeds response size limit')
+        keys = keys[:max(1, len(keys) // 2)]
+        more = True
+
+
+def validate_page(page, scan):
+    validate_scan(scan)
+    shape(page, ('kind', 'keys', 'records', 'next_cursor'))
+    kind = scan['kind']
+    if page['kind'] != kind or not isinstance(page['keys'], list) or len(page['keys']) > scan['limit']:
+        raise ValueError('invalid scan page')
+    previous = scan['after']
+    for key in page['keys']:
+        text(key, PATTERNS[kind])
+        if key <= previous:
+            raise ValueError('scan keys did not advance')
+        previous = key
+    cursor = page['next_cursor']
+    if cursor is not None and (not page['keys'] or cursor != page['keys'][-1]):
+        raise ValueError('invalid scan continuation')
+    wanted = {name: page['keys'] if name == kind else [] for name in KINDS}
+    validate_records(page['records'], wanted)
+    # Bulk airport pages enumerate canonical keys, not IATA aliases.
+    if kind == 'airports' and any(row['key'] != row['icao'] for row in page['records']['airports']):
+        raise ValueError('scan airport key is not canonical')
+    return wanted
