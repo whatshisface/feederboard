@@ -1041,6 +1041,8 @@ browser probes: Ubuntu runners can restrict the user namespaces Chromium needs
 for sandbox startup. Leave this variable unset for normal local tests. It has
 no effect on the kiosk launcher or application browser settings. Browser startup
 failures and timeouts include full stderr to preserve the original fatal error.
+Each probe allows 60 seconds of wall time for cold browser startup on hosted
+runners; the UI still runs with a five-second virtual-time budget.
 
 ### Browser map and rotation
 

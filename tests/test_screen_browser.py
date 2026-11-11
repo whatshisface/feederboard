@@ -365,7 +365,9 @@ class ScreenBrowserTests(unittest.TestCase):
                 process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                          text=True,start_new_session=True)
                 try:
-                    output,errors=process.communicate(timeout=30)
+                    # The virtual-time budget starts after browser initialization;
+                    # cold hosted runners can spend over 30 real seconds starting up.
+                    output,errors=process.communicate(timeout=60)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid,signal.SIGTERM)
                     try:
