@@ -17,6 +17,7 @@ test = ["pillow>=10"]
 [project.scripts]
 feederboard = "feederboard.led.app:main"
 feederboard-panel-test = "feederboard.led.panel_color_test:main"
+feederboard-flighty = "feederboard.flighty.app:main"
 
 [tool.setuptools]
 include-package-data = false
