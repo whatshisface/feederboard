@@ -2,6 +2,7 @@
 import base64
 import html
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -356,6 +357,9 @@ class ScreenBrowserTests(unittest.TestCase):
                          '--force-device-scale-factor=1',f'--user-data-dir={temporary}/profile',
                          '--window-size=1920,1200','--virtual-time-budget=5000','--dump-dom',
                          f'http://127.0.0.1:{server.server_port}/']
+                # Opt in only for local-fixture tests on restricted CI runners.
+                if os.environ.get('FEEDERBOARD_TEST_NO_SANDBOX') == '1':
+                    command.insert(1,'--no-sandbox')
                 if capture:
                     command.insert(-1,'--screenshot='+capture)
                 process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
@@ -363,17 +367,16 @@ class ScreenBrowserTests(unittest.TestCase):
                 try:
                     output,errors=process.communicate(timeout=30)
                 except subprocess.TimeoutExpired:
-                    import os
                     os.killpg(process.pid,signal.SIGTERM)
                     try:
-                        process.communicate(timeout=3)
+                        output,errors=process.communicate(timeout=3)
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid,signal.SIGKILL)
-                        process.communicate()
-                    self.fail('Headless Chromium timed out')
-                self.assertEqual(process.returncode,0,errors[-1500:])
+                        output,errors=process.communicate()
+                    self.fail('Headless Chromium timed out:\n'+errors)
+                self.assertEqual(process.returncode,0,errors)
                 match=re.search(r'data-test-results="([^"]+)"',output)
-                self.assertIsNotNone(match,'Browser probe did not finish: '+errors[-1500:])
+                self.assertIsNotNone(match,'Browser probe did not finish: '+errors)
                 result=json.loads(html.unescape(match.group(1)))
                 self.assertNotIn('error',result,result)
                 self.assertTrue(result.get('finished'), 'Browser probe stopped after: '+json.dumps(result['checks'][-3:]))
