@@ -1441,7 +1441,7 @@ It does not create receiver, provider, credit-check, or enrichment workers.
 Configured addresses and mDNS candidates are used by default. `--peer IPv4:port`
 is repeatable and replaces that selection, disabling discovery for the command.
 `--discovery-seconds` controls the initial mDNS wait (default 3, range 0-30).
-`--timeout` sets each peer's total budget (default 60 seconds, range 0.1-3600).
+`--timeout` sets each peer's total budget (default 300 seconds, range 0.1-3600).
 An additional 10,000-page cap prevents unbounded scans. Requests are paced no
 faster than one per 50 ms per peer, leaving replay-cache room for normal traffic.
 Each network request retains an absolute deadline of at most two seconds.
@@ -1482,3 +1482,29 @@ increased timeout or a later retry. Tests in `test_cache_sync.py` exercise real
 localhost pagination, concurrent-server/client-only use, no-provider CLI runs,
 wire limits, path-bound signatures/replay rejection, conflicts, and partial
 failure recovery.
+
+
+### Sync deadline diagnostics
+
+The original 60-second per-peer sync budget was too short for a measured LAN
+cache of roughly 6,800 flights, 10,200 aircraft, and 660 airports: 1,175 pages took
+about 82 seconds at the deliberately paced request rate. The final request used
+the remaining fraction of the overall budget and its transport timeout was
+reported as an authentication failure. The default is now 300 seconds; existing
+`--timeout` overrides retain their per-peer, whole-transfer meaning.
+
+Explicit sync fetches raise sanitized `PeerRequestError` categories while normal
+on-demand lookups retain their nonthrowing provider-fallback behavior. Reports
+include `error_code`: `peer_timeout` means the total transfer budget expired,
+`timeout` means one request stalled, `connection` covers transport failures,
+`http` includes the non-200 status, `authentication` means response signature
+verification failed, and `protocol`/`validation` mean message/schema rejection.
+A request interrupted by the overall deadline is classified as `peer_timeout`,
+even if it failed as a truncated body or connection error. The message explains
+how to increase the timeout and that completed pages are retained. No response
+payloads, shared secrets, or authentication headers enter these diagnostics.
+
+Regression tests use a simulated clock to cover successful transfers longer
+than a minute and shrinking final-request deadlines without lengthy test sleeps.
+Existing nonce/signature/schema protections and normal lookup failure semantics
+are unchanged.

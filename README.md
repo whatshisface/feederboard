@@ -269,8 +269,8 @@ For a one-time pull of all cached flights, aircraft, and airports:
 ```
 
 It can run alongside the flightboard. To target one board, add
-`--peer 192.168.1.42:8787`; for large caches, increase `--timeout 300` (seconds per
-peer). Update and restart supplying boards first so they support bulk sync.
+`--peer 192.168.1.42:8787`; for large caches, increase `--timeout 600` (seconds per
+peer; the default is 300). Update and restart supplying boards first so they support bulk sync.
 The command reports imported counts and makes no external API calls.
 [Protocol and trust details](docs/DEVELOPMENT.md#lan-peer-cache-sharing).
 
