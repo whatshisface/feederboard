@@ -36,7 +36,7 @@ class MarketingCarrierResolver:
                  check_credit_usage: bool = False, credit_check_session: str = "",
                  airport_overrides=None, flightaware_daily_limit_usd=1.0,
                  flightaware_monthly_limit_usd=9.5, flightaware_usage_check_seconds=600,
-                 flightaware_request_cost_usd=.005) -> None:
+                 flightaware_request_cost_usd=.005, peer_cache=None) -> None:
         self._database = CacheDatabase(cache_database_path, legacy_metadata_path, legacy_airport_path)
         fr24 = flightradar_api_key if flightradar_enabled else None
         fa = flightaware_api_key if flightaware_enabled else None
@@ -46,8 +46,10 @@ class MarketingCarrierResolver:
             flightaware_usage_check_seconds, flightaware_request_cost_usd, request_allowed) if fa else None
         self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed,
                                        self._credit_usage, self._flightaware_usage)
+        self._peer_cache = peer_cache
+        self._peer_attempts = {}
         self._airport_overrides = airport_overrides or {}
-        self._airports = AirportCodeResolver(fr24, self._database, self._transport)
+        self._airports = AirportCodeResolver(fr24, self._database, self._transport, peer_cache=peer_cache)
         self._providers = FlightProviders(fr24, fa, self._airports, self._transport)
         self._online = bool(fr24 or fa)
         self._has_fallback = bool(fa)
@@ -118,6 +120,34 @@ class MarketingCarrierResolver:
         """A current route is complete and unexpired under the shared cache policy."""
         return complete_route(self._database.get_flight((callsign or '').strip().upper()))
 
+    def _query_peers(self, callsign, icao):
+        if self._peer_cache is None:
+            return
+        cached = self._database.get_flight(callsign) if callsign else None
+        aircraft = self._database.get_aircraft(icao) if icao else None
+        def missing_airports(metadata):
+            airports = list(dict.fromkeys(code for code in (metadata.origin, metadata.destination) if code)) if metadata else []
+            return [code for code in airports if not self._database._connection.execute(
+                'SELECT 1 FROM airport_metadata WHERE (icao=? OR iata=?) AND name IS NOT NULL', (code, code)).fetchone()]
+        missing = missing_airports(cached)
+        need_aircraft = bool(icao and not (aircraft and all(aircraft)))
+        if complete_route(cached) and not need_aircraft and not missing:
+            return
+        now = time.monotonic()
+        key = callsign, icao
+        if self._peer_attempts.get(key, 0) > now:
+            return
+        self._peer_attempts = {key: expires for key, expires in self._peer_attempts.items() if expires > now}
+        if len(self._peer_attempts) >= 4096:
+            self._peer_attempts.pop(next(iter(self._peer_attempts)))
+        self._peer_attempts[key] = now + 30
+        self._peer_cache.lookup(self._database, callsign=callsign if not complete_route(cached) else '',
+                                icao=icao if need_aircraft else '', airports=missing)
+        cached = self._database.get_flight(callsign) if callsign else None
+        additional = [code for code in missing_airports(cached) if code not in missing]
+        if additional:
+            self._peer_cache.lookup(self._database, airports=additional)
+
     def _lookup(self, callsign, fallback, icao, registration):
         aircraft = self._database.get_aircraft(icao) if icao else None
         registration = (registration or '').strip().upper()
@@ -154,7 +184,10 @@ class MarketingCarrierResolver:
         icao = (icao or '').strip().upper()
         self.last_lookup_success = False
         if not callsign:
+            if icao:
+                self._query_peers('', icao)
             return FlightMetadata(fallback)
+        self._query_peers(callsign, icao)
         cached = self._database.get_flight(callsign)
         if cached:
             self.cache_hits += 1
@@ -207,7 +240,10 @@ class SelectedFlightResolver(MarketingCarrierResolver):
         icao = (icao or '').strip().upper()
         self.last_lookup_success = False
         if not callsign:
+            if icao:
+                self._query_peers('', icao)
             return FlightMetadata(fallback)
+        self._query_peers(callsign, icao)
         cached = self._database.get_flight(callsign)
         if complete_route(cached):
             self.cache_hits += 1

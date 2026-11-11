@@ -243,6 +243,27 @@ journalctl -u feederboard -f
 After editing YAML, run `sudo systemctl restart feederboard`.
 To stop and disable automatic startup: `sudo systemctl disable --now feederboard`.
 
+## Share caches between boards
+
+Enable sharing on each trusted board and give them the same dedicated secret:
+
+```yaml
+peer_enabled: true
+peer_token: "REPLACE_WITH_THE_SAME_RANDOM_SECRET_ON_EACH_BOARD"
+```
+
+Generate a secret with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Restart the boards after editing YAML. Discovery is automatic on the same LAN;
+allow TCP 8787 and mDNS (UDP 5353). If multicast is blocked, set
+`peer_addresses: ["192.168.1.42:8787"]`. Use different `peer_port` values if
+running multiple front ends on one host.
+
+Boards query each other's cached flight routes, verified aircraft details, and
+airport codes/names before paid lookups. Sharing is off by default. Messages are
+authenticated but not encrypted: only enable this on a trusted LAN. Every board
+holding the secret is trusted to supply metadata; keep that secret private.
+[Protocol and trust details](docs/DEVELOPMENT.md#lan-peer-cache-sharing).
+
 ## Troubleshooting
 
 ```sh

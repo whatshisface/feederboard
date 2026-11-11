@@ -17,7 +17,7 @@ from ruamel.yaml import YAML, YAMLError
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
 
-INTEGER_KEYS = {'port', 'web_port', 'screen_port', 'screen_map_brightness', 'screen_map_cache_max_tiles', 'closest_count', 'list_page_count',
+INTEGER_KEYS = {'peer_port', 'port', 'web_port', 'screen_port', 'screen_map_brightness', 'screen_map_cache_max_tiles', 'closest_count', 'list_page_count',
                 'api_hourly_limit', 'api_daily_limit', 'trail_points',
                 'min_altitude_ft', 'max_altitude_ft', 'led_gpio_slowdown',
                 'led_pwm_bits', 'led_pwm_dither_bits'}
@@ -75,6 +75,12 @@ def parse_priority_flights(value):
 
 @dataclass(frozen=True)
 class AppConfig:
+    peer_enabled: bool = False
+    peer_token: str = ''
+    peer_host: str = '0.0.0.0'
+    peer_port: int = 8787
+    peer_discovery: bool = True
+    peer_addresses: tuple[str, ...] = ()
     screen_port: int = 8081
     screen_page_seconds: float = 12
     screen_map_brightness: int = 45
@@ -165,7 +171,18 @@ class AppConfig:
             value = getattr(self, field.name)
             if field.name in optional and value is None:
                 continue
-            if field.name == 'priority_flights':
+            if field.name == 'peer_addresses':
+                from .peer_protocol import endpoint
+                addresses = value.split(',') if isinstance(value, str) else value
+                if not isinstance(addresses, (list, tuple)) or len(addresses) > 8:
+                    raise ValueError('peer_addresses must contain at most eight LAN IPv4:port addresses')
+                if any(not isinstance(address, str) for address in addresses):
+                    raise ValueError('peer_addresses must contain IPv4:port strings')
+                addresses = tuple(dict.fromkeys(address.strip() for address in addresses))
+                for address in addresses:
+                    endpoint(address)
+                object.__setattr__(self, field.name, addresses)
+            elif field.name == 'priority_flights':
                 object.__setattr__(self, field.name, parse_priority_flights(value))
             elif field.name in {'airport_overrides', 'airline_color_overrides'}:
                 object.__setattr__(self, field.name, parse_overrides(
@@ -183,6 +200,24 @@ class AppConfig:
                     raise ValueError(f'{field.name} must be true or false (without quotes)')
             elif not isinstance(value, str):
                 raise ValueError(f'{field.name} must be a string')
+        import ipaddress
+        try:
+            ipaddress.IPv4Address(self.peer_host)
+        except ValueError as error:
+            raise ValueError('peer_host must be an IPv4 bind address') from error
+        if not 1 <= self.peer_port <= 65535:
+            raise ValueError('peer_port must be within 1..65535')
+        if self.peer_host != '0.0.0.0':
+            from .peer_protocol import endpoint
+            endpoint(f'{self.peer_host}:{self.peer_port}')
+        if self.peer_enabled and self.cache_database_file == ':memory:':
+            raise ValueError('peer sharing requires an on-disk cache_database_file')
+        if self.peer_enabled and (len(self.peer_token) < 32 or len(self.peer_token) > 256):
+            raise ValueError('peer_token must contain 32-256 characters when sharing is enabled')
+        if any(ord(char) < 33 or ord(char) > 126 for char in self.peer_token):
+            raise ValueError('peer_token must use printable ASCII without spaces')
+        if self.peer_enabled and self.peer_token in {self.web_token, self.flightradar_api_key, self.flightaware_api_key}:
+            raise ValueError('peer_token must be different from web and provider tokens')
         if self.display not in {'terminal', 'panel'}:
             raise ValueError('display must be terminal or panel')
         for name in ('flightaware_daily_limit_usd', 'flightaware_monthly_limit_usd'):
@@ -387,6 +422,8 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.yam
         kwargs = {'default': defaults[name]}
         if type(field.default) is bool:
             kwargs['action'] = argparse.BooleanOptionalAction
+        elif name == 'peer_addresses':
+            kwargs['type'] = lambda value: tuple(value.split(','))
         elif name == 'priority_flights':
             kwargs['type'] = parse_priority_flights
         elif name == 'map_zoom_levels':

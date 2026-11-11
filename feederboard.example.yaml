@@ -165,3 +165,17 @@ screen_map_cache_max_tiles: 16384
 screen_map_tile_url: "https://tile.opentopomap.org/{z}/{x}/{y}.png"
 # Visible map-provider credit; update this when changing the tile source.
 screen_map_attribution: "© OpenStreetMap contributors · SRTM | Map: OpenTopoMap (CC-BY-SA)"
+
+# Share cached routes, verified aircraft metadata, and airport metadata with LAN boards.
+peer_enabled: false
+# Dedicated secret shared by trusted boards (32-256 printable characters); never reuse API/web tokens.
+# Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+peer_token: ''
+# IPv4 bind address for the authenticated, cache-only peer server.
+peer_host: 0.0.0.0
+# Peer TCP port; allow it through the LAN firewall. Use a distinct port per process on one host.
+peer_port: 8787
+# Discover and advertise boards via mDNS on the local network (UDP 5353).
+peer_discovery: true
+# Optional fixed LAN IPv4:port addresses (at most eight); useful when multicast is blocked.
+peer_addresses: []

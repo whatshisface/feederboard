@@ -57,6 +57,11 @@ class CacheDatabase:
                     updated_at REAL NOT NULL,
                     verified INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS peer_identity (
+                    id INTEGER PRIMARY KEY CHECK(id=1), node TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS peer_provenance (
+                    kind TEXT NOT NULL, key TEXT NOT NULL, origin_node TEXT NOT NULL,
+                    received_at REAL NOT NULL, PRIMARY KEY(kind,key));
                 CREATE INDEX IF NOT EXISTS idx_flight_metadata_expires_at
                     ON flight_metadata (expires_at);
             """)
@@ -216,6 +221,7 @@ class CacheDatabase:
     def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
                    *, route_retry_after: float = 0) -> None:
         with self._connection:
+            self._connection.execute("DELETE FROM peer_provenance WHERE kind='flights' AND key=?", (callsign,))
             self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (time.time(),))
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
@@ -328,6 +334,7 @@ class CacheDatabase:
         return (str(row[0]), str(row[1]) if row[1] else None) if row else None
 
     def put_airport(self, icao: str, iata: str, name: str | None = None) -> None:
+        self._connection.execute("DELETE FROM peer_provenance WHERE kind='airports' AND key=?", (icao,))
         self._connection.execute(
             """INSERT INTO airport_metadata (icao, iata, name) VALUES (?, ?, ?)
                ON CONFLICT(icao) DO UPDATE SET
@@ -355,6 +362,7 @@ class CacheDatabase:
     def put_aircraft(
         self, icao: str, aircraft_type: str | None, registration: str | None,
     ) -> None:
+        self._connection.execute("DELETE FROM peer_provenance WHERE kind='aircraft' AND key=?", (icao,))
         self._connection.execute(
             """INSERT INTO aircraft_metadata
                    (icao, aircraft_type, registration, updated_at)
