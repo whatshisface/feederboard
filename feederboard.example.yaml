@@ -167,6 +167,7 @@ screen_map_tile_url: "https://tile.opentopomap.org/{z}/{x}/{y}.png"
 screen_map_attribution: "© OpenStreetMap contributors · SRTM | Map: OpenTopoMap (CC-BY-SA)"
 
 # Share cached routes, verified aircraft metadata, and airport metadata with LAN boards.
+# Keep serving cached data even when gathering/scheduled operating hours are off.
 peer_enabled: false
 # Dedicated secret shared by trusted boards (32-256 printable characters); never reuse API/web tokens.
 # Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"

@@ -96,8 +96,8 @@ class FlightTrackingSession:
             self.tracker.observer = self.control.observe
             self._feed_reconnect = EmptyFeedReconnect()
             self.health = FeedHealth(mode='replay' if args.replay else 'live')
-            if args.peer_enabled and not args.replay and self.gathering:
-                self._peer_cache = PeerCache(args, self.requests_allowed)
+            if args.peer_enabled and not args.replay:
+                self._peer_cache = PeerCache(args, self.requests_allowed, serve_allowed=self.peer_serving_allowed)
                 cleanup.callback(self._close_peer_cache)
             options = dict(
                 flightradar_api_key=args.flightradar_api_key, flightaware_api_key=args.flightaware_api_key,
@@ -185,6 +185,11 @@ class FlightTrackingSession:
     def needs_restart(self):
         return (self.control.settings()[1] != self.revision
                 or self.control.effective()['gathering'] != self.gathering)
+
+    def peer_serving_allowed(self):
+        """Read-only LAN serving is independent of gathering and display hours."""
+        return (not self.stop.is_set() and not self.shutdown.is_set()
+                and self.control.settings()[1] == self.revision)
 
     def requests_allowed(self):
         return (not self.stop.is_set() and not self.shutdown.is_set()

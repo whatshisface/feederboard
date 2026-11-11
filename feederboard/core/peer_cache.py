@@ -85,9 +85,10 @@ class _Server(ThreadingHTTPServer):
 
 class PeerCache:
     """One per tracking session; lookups run only on enrichment worker threads."""
-    def __init__(self, config, request_allowed=None):
+    def __init__(self, config, request_allowed=None, *, serve_allowed=None):
         self.config = config
         self.allowed = request_allowed or (lambda: True)
+        self._serve_allowed = serve_allowed
         self.auth = Authentication(config.peer_token)
         self.node = None
         self._server = self._thread = self._zc = self._browser = self._info = None
@@ -96,6 +97,10 @@ class PeerCache:
         self._closed = False
         self._stats = dict(queries=0, hits=0, imports=0, failures=0, served=0, rejected=0, discovery_error=None)
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='peer-cache')
+
+    def can_serve(self):
+        """Cache serving can stay enabled while outbound enrichment is paused."""
+        return self._serve_allowed() if self._serve_allowed is not None else self.allowed()
 
     def _count(self, name, amount=1):
         with self._lock:
@@ -133,7 +138,7 @@ class PeerCache:
             def do_POST(self):
                 try:
                     self.connection.settimeout(2)
-                    if self.path not in (PATH, SCAN_PATH) or not owner.allowed() or owner._closed:
+                    if self.path not in (PATH, SCAN_PATH) or not owner.can_serve() or owner._closed:
                         raise ValueError('peer request not allowed')
                     lengths = self.headers.get_all('Content-Length', [])
                     if len(lengths) != 1 or not lengths[0].isdigit() or self.headers.get('Transfer-Encoding'):
