@@ -1,0 +1,18 @@
+[Unit]
+Description=Feederboard full-screen flight tracking backend
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=boarduser
+Group=boarduser
+WorkingDirectory=/path/to/feederboard
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/path/to/feederboard/.venv/bin/python -m feederboard.screen --config /path/to/feederboard/feederboard.yaml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

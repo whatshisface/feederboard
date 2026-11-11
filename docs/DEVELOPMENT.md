@@ -264,9 +264,11 @@ Lufthansa `LH` → `LU`, Virgin Atlantic `VS` → `VA`, and Jazz `QK` → `JZ`.
 Unlisted codes, including `AA`, `UA`, `DL`, `FX`, and `AC`, remain unchanged.
 List labels are unique across the app's known IATA-coded airlines; they are not
 official IATA codes and may match codes used by airlines elsewhere. Edit this
-JSON asset and restart to adjust them. The translation affects only LED list
-text: airline logos/colors, single-flight formatting, web/API diagnostics, and
-cached/provider identities retain their normal behavior. Pins and priorities
+JSON asset and restart to adjust them. Shared `core.presentation.list_flight_ident()`
+applies this table to LED list text and touchscreen flight labels, including the
+selected-flight panel. Airline logos/colors, LED single-flight formatting, LED
+control-panel diagnostics, and cached/provider identities retain their normal
+behavior. Pins and priorities
 accept both list labels and official IATA/ICAO identities. Flight-number digits
 and suffixes are never changed by this table.
 Partial routes retain their known endpoint (`DCA-???`); unmapped routes retain
@@ -636,6 +638,8 @@ At or above that ceiling, FR24 flight and airport data requests pause until a
 later check reports usage below it. Failed or malformed checks also pause those
 requests until verification succeeds; they are retried on the hourly schedule.
 Cached metadata, SBS reception, display, and FlightAware fallback remain usable.
+Explicit touchscreen selections have the conditional quota-bypass exception
+documented under [touch-selected flight details](#touch-selected-flight-details).
 The usage check bypasses the local result budget so exhaustion cannot prevent
 recovery. It runs only when FR24 is enabled with an API key and gathering is on;
 replay never contacts it.
@@ -767,8 +771,8 @@ Code responsibilities:
 
 ### Building another front end
 
-The distribution includes two Python packages: `feederboard.core` and
-`feederboard.led`. The core has no dependency on the LED package, `rgbmatrix`,
+The distribution includes `feederboard.core`, `feederboard.led`, and
+`feederboard.screen`. The core has no dependency on the LED package, `rgbmatrix`,
 Pillow, or a UI toolkit. The existing `feederboard` and `feederboard-panel-test`
 commands and `python -m feederboard` still launch the LED front end. You can also
 run it explicitly with `python -m feederboard.led`. The old backfill and panel-test
@@ -800,7 +804,7 @@ only explicit `enrich()` queues external lookups. The session owns SBS/replay,
 tracking, enrichment, feed reconnect policy and cleanup. `poll()` drains completed
 lookups and checks feed recovery; `snapshot()` reports feed/worker health and
 API usage. Rendering, touch input, selection dwell, map viewports and pagination
-belong to each front end. The 1200×1920 touchscreen UI is not implemented yet.
+belong to each front end. The full-screen browser frontend is described below.
 
 Pass a shared `ControlState` to a session for runtime controls. Screen changes do
 not interrupt collection. If `needs_restart()` becomes true after configuration
@@ -810,7 +814,7 @@ Exit the context to stop and join workers and close database connections,
 including when rendering raises an exception. The LED app follows this lifecycle;
 its web server remains part of the LED front end.
 
-Both front ends can read the existing flat YAML file and use the same
+All front ends can read the existing flat YAML file and use the same
 `cache_database_file`; no cache schema migration is required by this
 refactor. Keep frontend settings in that shared configuration even when a front
 end does not use them. Shared SQLite caches, API result counters and spending
@@ -825,6 +829,393 @@ can overwrite one another; use one configuration editor and restart/reload the
 other process after edits. Give each process a different `status_file` and,
 if applicable, web port. A later daemon/IPC layer could share a single live
 tracking session without changing the tracking/rendering boundary.
+
+## Full-screen flight board
+
+`python -m feederboard.screen` / `feederboard-screen` runs a loopback-only HTTP
+server on `screen_port` (8081). The browser assets are bundled with the package;
+there are no external fonts, JavaScript dependencies, or runtime city-data
+requests. The map basemap uses online raster tiles with a separate local cache. `feederboard.screen` imports core directly and never imports LED
+rendering. It is intended for landscape displays near 16:10 / 16:9 and was
+initially targeted at 1920×1200. The development Pi reports a 1200×1920 DSI panel
+with a 90-degree compositor transform, yielding a 1920×1200 desktop.
+
+The main thread owns `FlightTrackingSession`, drains metadata updates, and
+publishes immutable JSON bytes twice per second. HTTP threads only read those
+bytes; tracking SQLite/session access stays on the owner thread. `/`, `/api/board`,
+`/map.js`, `/detail.js`, `/detail.css`, `/settings.js`, `/settings.css`, bundled
+`/logos/ICAO.png`, and validated `/tiles/z/x/y.png` paths are served without arbitrary
+file access. `/api/settings` supports allowlisted configuration edits through shared
+core validation and persistence. A token-protected same-origin `POST /api/selection` enqueues explicit
+selected-flight refreshes; HTTP threads never call the tracking session. Logo
+paths accept exactly three uppercase ICAO letters and reject
+symlinks escaping the bundled logo directory. Tile HTTP workers use a separate locked cache.
+The existing receiver/location/filter/priority/cache settings are reused. Screen
+and gathering schedules remain effective; collection follows core session
+restart semantics. The shared `scene` selects automatic map/list rotation or
+fixed `map` / `list`. The LED-only `single` value falls back to automatic rotation;
+the touch-selected detail panel is independent of the rotation mode. LED brightness, web control, and pin
+settings do not select the browser scene.
+It does not write the LED status file or start the LED control server.
+
+Provider enable flags and all result/spending limits pass unchanged into
+`FlightTrackingSession`; core owns provider fallback, usage maintenance, shared
+SQLite reservations, cache lifetime, partial-route refreshes, retries, and request
+deduplication. The screen queues background enrichment in list mode when
+`list_api_lookups` is true, using eligible flights in priority/nearest order
+(including later list pages). Map mode uses `map_api_lookups`, bounding candidates
+to the current effective radius in statute miles and `closest_count`. This is a
+radius bound, not a viewport rectangle; some candidates can lie beyond the
+viewport's shorter vertical extent. Core's 128-entry queue bounds pending work.
+Fresh snapshots reconcile candidates before submission. Screen-off, gathering-off,
+replay, and disabled phases do not submit requests. Replay also retains core's
+provider-disable policy. Cached data renders immediately and updates after
+background results arrive, without blocking the browser. Cached routes,
+passenger-facing marketed identities, and permanent aircraft details remain available. The touchscreen list and selected-flight panel use the same custom airline
+abbreviations as the LED list via `core.presentation.list_flight_ident()`. The
+formatter and mapping table live entirely in core; no browser translation table
+is maintained. Priority flights
+come first, then remaining flights by distance, directly following core's order.
+City labels come from the bundled OurAirports municipality field; airport names
+come from the existing reference. Missing city names fall back to airport names;
+unmapped endpoints show their known code, and missing endpoints say unknown.
+No city is guessed from airport-name text.
+
+The browser polls once per second. Page capacity follows available viewport
+height with 82-pixel rows on wide displays (72/64 pixels on narrower viewports),
+12-pixel bottom padding, and 8 pixels above the page indicator, with `screen_page_seconds` (12 by default,
+1–300 allowed) per page in both fixed and automatic modes. A page keeps its aircraft identities stable until its
+boundary while live values update. Horizontal swipes on the list advance left
+to the next page or right to the previous page, wrapping at either end. Rows
+follow horizontal finger movement directly and reveal an adjacent-page preview
+inside a clipped list viewport; headings, footer, and flight details stay fixed.
+Release completes the slide with a 220 ms ease, or returns to the original page
+for an insufficient/canceled swipe. Reduced-motion preferences disable the
+settling transition. Preview rows are inert and hidden from accessibility APIs.
+The outgoing rows stay stable during settling, then the latest live data renders
+on completion. Mode changes, resizing, and stale snapshots cancel the motion.
+Swipes reset the page deadline to a full `screen_page_seconds` interval; automatic
+paging then continues. The carousel phase timer is independent and may still
+switch to the map before that interval ends. Automatic page changes wait during
+a list gesture and its settling animation so the swipe cannot skip a page. Swipes preserve the selected
+flight and never act as row taps. Flight-number text uses the map color supplied
+by core, including priority rows; the priority border remains amber.
+Departed or stale aircraft are removed
+immediately; ordering and newly arriving aircraft take effect at the next
+boundary. The footer shows only the page indicator, without branding or sorting
+explanations. Receiver disconnection and quiet feeds have explicit status labels.
+After five seconds without a fresh local snapshot, the browser clears the old
+flight rows and reports unavailable data, retrying automatically. Screen-off
+schedules blank the board while collection can continue.
+
+### Touchscreen configuration
+
+An invisible 112×56 CSS-pixel button at the top center reveals a menu icon on
+the first tap. The second tap opens configuration; the icon hides again after
+eight seconds if unused. Keyboard focus also reveals the entry point. The modal
+overlay lives outside the rendered scenes and above the selected-flight panel.
+Background polling, map/list rotation, telemetry and list paging continue while
+it is open. Background elements become inert; pointer, click and key handlers
+exclude configuration events, including the final event that closes the overlay.
+Opening configuration cancels any in-progress list/map gesture without clearing
+the selected flight. Edits and the active category survive scene changes.
+
+`screen/settings.py` defines a credential-free allowlist grouped into display,
+map, timing, observer location and flight filters. It excludes API, receiver,
+network listener, file-path and LED hardware settings. GET `/api/settings` returns
+only these values, form descriptors, a revision and a process-instance identifier.
+POST requires the existing loopback Host, same-origin and token checks, a bounded
+16 KiB JSON object, and an allowlisted partial patch. A stale revision or prior
+server instance returns 409. The process identifier also prevents a tab loaded
+before a backend restart from overwriting newer settings at revision zero.
+No credentials are sent to this form. A failed write leaves saved and active
+settings unchanged; validation errors keep the user's draft visible.
+
+Both front ends use `core.control.ControlState.update_config()` for strict
+`AppConfig` validation and atomic, owner-only, comment-preserving YAML saves.
+The screen keeps one ControlState across tracking sessions and rereads its
+configuration/revision for every restart. Successful saves restart tracking
+workers in-process, preserving observation totals and the rotation epoch;
+tracked aircraft rebuild from the feed. The configuration overlay stays open
+and reports success. No systemd/browser restart is needed for these settings.
+The loopback port and tile-cache resources stay fixed for the process lifetime
+and cannot be edited in this overlay.
+
+Text/number fields open a bundled touch keyboard: coordinates and numbers use
+a numeric pad, times include a colon, zoom lists include a comma, and priority
+flights use letters/digits. Hardware keyboard editing also works. Save submits
+only changed values; Reload discards the draft and fetches current values.
+Closing discards remaining edits. Escape hides the keyboard first, then closes
+the overlay. Focus stays within the dialog while it is open. The menu remains
+accessible while the scheduled display is blank so local configuration can be
+recovered without a keyboard. Browser tests use temporary YAML and local fixture
+tiles to check two-tap entry, keyboard editing, save/error/reload, touch isolation,
+scene/paging continuity and viewport fit without provider requests.
+
+### Touch-selected flight details
+
+The browser owns one selection by aircraft Mode S hex in `screen/detail.js`.
+Tapping a flight row or map icon opens a content-sized panel at the bottom,
+with 8 CSS pixels of padding above and below. Its measured height is reserved
+for the panel; the list and map use all remaining space. A ResizeObserver keeps
+the reservation in sync when text wraps, logos load, or the viewport changes.
+Selecting another aircraft replaces the panel contents. Selection is independent
+of page identities, scene visits, priority settings, and LED pins, and does not
+reset the carousel or send any mutation to the backend. It remains visible even
+if that aircraft is on another page or outside the current map viewport, while
+core still has a fresh position. A separate `detail_flights` pool provides
+positioned aircraft excluded by display filters; it does not add them to the
+map/list or enrichment candidates. Only loss of the fresh tracked position
+closes the panel automatically. Losing fresh local snapshots for five
+seconds also closes it; stale values are not retained as current telemetry.
+
+The panel shows the marketed carrier's bundled logo when available, prefixed
+flight number using the shared display abbreviation, airline, cities and airport names, cached aircraft type
+and registration, altitude (ft), ground speed (knots), distance (NM), ground track,
+vertical rate (ft/min), and bearing from the observer with a directional arrow.
+Values use the same snapshot as the map/list; unknown values remain explicit.
+Logo absence/failure falls back to the airline text. Military flights retain
+core's service identity/colors and do not display an unrelated airline logo.
+An actual flight selection (row, map icon, or keyboard) posts its hex to
+`/api/selection`. Swipes, pinches, automatic mode/page changes, panel updates,
+and closing do not submit a request. The loopback server validates Host and
+same-origin headers, an ephemeral token embedded in its page, a small JSON body,
+and a fresh displayed aircraft. Polling `/api/board` refreshes the token from a
+response header so backend restarts do not require a browser reload. Requests are deduplicated in a bounded 32-entry
+queue; the owner thread drains them into `FlightTrackingSession.refresh_selected`.
+Unknown/stale/off-screen-for-filtering targets cannot be newly requested.
+
+The core owns the explicit lookup policy. A complete unexpired flight-cache
+entry is current under `flight_cache_seconds` and causes no FR24 request.
+Missing/expired entries or incomplete routes are eligible. The lazy dedicated
+selection worker avoids delays behind ordinary enrichment cooldowns and does
+not run periodic usage checks. It respects gathering/screen controls, shutdown,
+replay suppression, the FR24 enable flag, and presence of its API key. It uses
+FR24 only, with the same observed-hex/registration matching and provider error
+handling as ordinary lookups; there is no FlightAware fallback.
+
+For this explicit action only, local hourly/daily result limits and the FR24
+rolling-credit gate are bypassed. Requests, returned results and errors are
+still recorded in the common SQLite usage counters. Provider-enforced errors
+remain effective. Ordinary list/map enrichment and its usage monitoring keep
+their existing quota checks. The tap path uses a bounded background queue with
+deduplication/backoff, and never repeats lookups merely because a panel is open.
+A partial-route tap can bypass the ordinary hourly repair cooldown, while
+preserving known route endpoints, commercial identity, cache expiry, and conflict
+checks. Successful uncached lookups use the normal configured cache lifetime.
+Updates flow back through the regular snapshot polling without blocking touch.
+
+
+The map camera initially centers on the configured observer. Its zoom is derived
+from width, not height, so opening the panel clips the vertical field without
+changing ground scale. The current map center moves from the full viewport center to the
+center of the remaining space above the panel, preserving any manual pan offset. Tile, runway, trail, icon and hit-test
+coordinates all use the resulting camera. A thin carrier-colored ring marks the
+selected icon; rows also highlight the selection. Map icon touch targets extend
+24 CSS pixels from icon centers and choose the nearest target in overlaps.
+Hidden, off-map, layout-invalidated and stale targets cannot be selected.
+
+Document-level pointer handling remembers the aircraft identity at touch-down,
+so replacing live rows before touch-up does not lose or change the tapped
+flight. Horizontal list gestures travel at least 48 CSS pixels and at least
+1.5 times their vertical travel to page. Pointer capture on the stable list
+container survives live row replacement, and native horizontal panning is
+disabled with `touch-action: pan-y`. Canceled/multi-touch gestures and other
+drags longer than 16 CSS pixels do not select/close anything. Swipes starting
+on the detail panel or map do not page the list. Tapping anywhere without an aircraft/row closes the panel,
+including its background; the × button has a 48-pixel touch target. A tap on the
+same aircraft keeps it selected. Enter/Space on a focused row selects it, and
+Escape closes. Selection is browser-local and ends on page reload. Operating
+schedules hide the panel along with the display.
+
+`tests/test_screen_browser.py` runs Chromium when installed, using local tile
+fixtures and mocked snapshots with no provider requests. It checks touch and
+keyboard input, reduced list capacity, the content-sized panel reservation, unchanged map scale,
+scene/page persistence, live telemetry, and blank/close/stale dismissal. Backend
+tests verify extra fields, marketed logos and safe static/PNG routes.
+
+CI requires `chromium` on `PATH` and checks its version before running the suite
+so browser coverage cannot silently skip. The test step sets
+`FEEDERBOARD_TEST_NO_SANDBOX=1` to add `--no-sandbox` only to these local-fixture
+browser probes: Ubuntu runners can restrict the user namespaces Chromium needs
+for sandbox startup. Leave this variable unset for normal local tests. It has
+no effect on the kiosk launcher or application browser settings. Browser startup
+failures and timeouts include full stderr to preserve the original fatal error.
+Each probe allows 60 seconds of wall time for cold browser startup on hosted
+runners; the UI still runs with a five-second virtual-time budget.
+
+### Browser map and rotation
+
+`screen/scenes.py` owns monotonic map → list timing independently of LED
+rendering. Automatic mode reuses `map_duration_seconds` and
+`list_duration_seconds`, skips zero durations, and advances exactly one configured
+`map_zoom_levels` entry per map visit. All-zero durations blank the display.
+Fixed map mode holds the first configured zoom, as on the LED display; fixed
+list mode retains `screen_page_seconds` browser paging. Automatic mode uses the
+same page duration and restarts at page one on every list visit. The list phase
+can end before all pages are shown; later visits still restart from the first
+page. `single_duration_seconds` does not add
+an unimplemented third mode. The rotation epoch survives schedule-driven core
+session restarts; refreshing the browser does not restart the cycle.
+
+`screen/map.js` uses raster XYZ tiles and Web Mercator for both tiles and
+all overlays, avoiding map/aircraft alignment drift. `map_radius_miles / zoom`
+is the horizontal half-width in statute miles at the observer's latitude;
+vertical extent follows viewport aspect. The tile zoom is capped at 17 and
+Mercator latitude at ±85.0511°. Ground scale varies away from the center as
+expected for Mercator. Longitude wrapping handles the antimeridian.
+There is no map library or CDN dependency.
+
+Two-finger touch gestures set a browser-local effective radius for the current
+map visit: spreading reduces radius (zooms in), pinching increases it (zooms
+out). Zoom preserves the current map center in the available area, including
+when the detail panel is open. A single touch starting on empty map space pans
+after 16 CSS pixels of travel; a touch starting on an aircraft retains tap
+selection and cannot start a pan. Pan offsets use zoom-zero Mercator coordinates
+relative to the observer, with wrapped longitude and clamped Mercator latitude.
+They shift tiles, runways, trails, aircraft, hit targets and the location dot
+together without changing zoom or ground scale. The radius is clamped to Web Mercator tile zooms 0–17.
+Manual pan and zoom survive incoming snapshots and selected-panel changes, then reset
+when the map is hidden or a new map visit/configured radius begins. It never
+rewrites YAML, changes the carousel timing, or alters flight-enrichment bounds.
+
+`map.js` tracks touch pointer IDs using capture on the stable map container.
+`touch-action: none` keeps native browser page zoom from consuming the gesture.
+The shared document handlers let the map consume both fingers through final
+release; neither panning nor pinching can select a flight, queue a lookup, or
+close the existing detail panel.
+A single tap retains normal aircraft selection/dismissal behavior. Blur, pointer
+cancellation, hiding, and resizing clear gesture tracking. Plane/runway/trail
+positions and hit tests use the effective radius immediately.
+
+Pan and pinch redraws run through requestAnimationFrame. During the gesture the
+current tile layer is translated/scaled with the camera while overlays redraw
+at the new center/scale, without requesting intermediate tile viewports. Once all fingers
+lift, the visible final-zoom tiles are requested through the existing bounded
+cache. This preserves smooth interaction and avoids a burst of intermediate
+map downloads. Aircraft icons and the detail panel retain their normal sizes.
+
+The default basemap is [OpenTopoMap](https://github.com/der-stefan/OpenTopoMap),
+which combines OpenStreetMap roads/place labels with SRTM terrain. A grayscale,
+inverted, dimmed presentation keeps it behind the aircraft. `screen_map_brightness`
+(0–100, default 45) affects only tiles. The provider's visible credit is retained
+on the map. The raster service is maintained externally and is transitioning
+toward vector tiles; `screen_map_tile_url` supports replacing the HTTPS XYZ source
+without code changes. Update `screen_map_attribution` for the chosen source's
+licence. Provider URLs are trusted local configuration and never sent in the
+public board snapshot. Only currently visible tiles are requested; there is no
+bulk download, viewport prefetch, or tile traffic while list mode is active.
+
+`screen/tiles.py` lazily opens `screen_map_cache_file`, a separate SQLite database
+with namespaces derived from the tile template. Requests have an identifying
+User-Agent, at most four upstream downloads, deduplication, and a 512 KiB image
+limit. Persistent storage retains the `screen_map_cache_max_tiles` most recently
+used images (16,384 by default, previously 2,048), across all source namespaces.
+`screen_map_cache_seconds` overrides provider max-age/Expires/Age freshness for
+365 days (31,536,000 seconds) from download or successful revalidation, rather
+than from the last read. Zero restores provider freshness headers with a seven-day
+fallback when absent. The override still honors no-store and no-cache;
+must-revalidate/proxy-revalidate restrict stale-on-error after local expiry.
+ETag/Last-Modified conditional validation occurs when the local lifetime expires.
+The configured lifetime is also returned to Chromium as the remaining max-age.
+Changing either cache setting requires a backend restart; these process-lifetime
+resources are excluded from the touchscreen overlay.
+
+The tile database now stores `fetched` timestamps so lifetime changes apply to
+existing images without downloading them again or extending their age on reads.
+On first access, older schemas gain this column automatically. Their fetch time
+is recovered from the former provider expiry minus its HTTP freshness lifetime;
+Expires-only entries conservatively use the earlier of last access and expiry.
+This preserves the existing tiles and source namespaces. Lowering capacity prunes
+least-recently-used rows at open and after successful tile writes. This limits
+row count rather than byte size; eviction permits SQLite to reuse freed pages
+without requiring a file compaction step. A failed tile cools down for a
+minute; stale cached tiles may be served during an outage when their policy
+allows. Uncached unavailable tiles leave the dark background visible, without
+map status text. This is a cache of viewed tiles, not a complete offline map.
+Map tile requests do not invoke any flight provider or flight result budget;
+optional flight enrichment uses the shared provider limits independently.
+
+Aircraft icons rotate with reported ground track clockwise from north (SBS
+provides track, not nose heading). Unknown track points north. The cached ICAO
+type selects a helicopter for a conservative explicit allowlist; other/missing
+types use a plane. `screen/presentation.py` uses the same marketed carrier,
+military-service override, configured airline colors, and brightest-channel
+normalization as the LED map, without importing the LED package. All fresh,
+filtered flights in the viewport are drawn, rather than only `closest_count`.
+
+With `map_details`, core trail samples from `trail_points` and
+`trail_duration_seconds` draw as 2.25-pixel airline-colored paths at 55% opacity
+beneath the icons, and icons fade
+with position age. Browser trails are shown at every zoom, unlike the LED's
+close-range trail threshold. Core removes stale positions. A stale local board
+snapshot clears aircraft and trails after five seconds while keeping the
+basemap. A small center dot marks the configured observer. There are no aircraft
+labels, clocks, status banners, compass, zoom text, or page numbers on the map.
+
+Major runway overlays use the same bundled OurAirports runway endpoints as LED
+maps, currently 49 major U.S. airports. They draw at actual projected positions
+and length with a bright 3-pixel stroke and 6-pixel dark outline above the dim tiles;
+coverage outside that set depends on the basemap. Runway names and labels are not added.
+
+`systemd/feederboard-screen.service` starts the Python screen backend as user
+`boarduser` at `multi-user.target`, after `network-online.target`. It uses this
+checkout's `.venv/bin/python`, absolute YAML path, and repository working
+directory so relative cache paths retain their meaning. It restarts after
+unexpected exits and allows 45 seconds for core worker cleanup on shutdown.
+It needs no Wayland credentials and continues tracking without a desktop login.
+The existing `feederboard.service` remains the separate LED backend service.
+The units target this Pi's checkout; adapt User/Group/paths for other installs.
+
+`sudo systemd/install-feederboard-screen-service.sh` installs the unit, reloads
+systemd, enables startup, and restarts the backend immediately. Stop any older
+combined kiosk launcher or manually launched Python server first to free the
+port. For an existing desktop kiosk migration, stop the old launcher (which
+also stops its children), install the service, then launch the updated browser
+script from the graphical session. Reinstalling updates the unit and restarts
+it. YAML changes require `sudo systemctl restart feederboard-screen`.
+Backend output goes to the journal: `journalctl -u feederboard-screen -f`.
+Use `sudo systemctl disable --now feederboard-screen` to disable backend startup.
+
+`scripts/screen-kiosk.sh` is now browser-only. It runs from the graphical user's
+Wayland session, waits for the backend's HTTP endpoint, and launches Chromium
+with `--ozone-platform=wayland --kiosk`. The launcher never starts or stops a
+Python tracking session. It retains the graphical environment instead of
+guessing compositor/D-Bus credentials, and uses a session lock to avoid duplicate
+launchers. If Chromium exits, the launcher waits for the backend and relaunches
+it. If the backend restarts while Chromium remains open, the page reconnects
+automatically. Ctrl+C or SIGTERM stops the browser, leaving the backend running.
+
+The browser uses an isolated profile at `~/.config/feederboard-screen/chromium`,
+the basic password store to avoid keyring prompts during unattended login,
+and disabled background networking. Closing Chromium alone causes its launcher
+to reopen it. To exit persistently, stop the launcher and remove its autostart
+file. Desktop screen blanking and power management remain compositor settings.
+
+The browser launcher reads `screen_port` from the shared YAML; `SCREEN_PORT`
+overrides the browser destination only. `SCREEN_PYTHON` selects the interpreter
+used for configuration/readiness checks and `SCREEN_CONFIG` selects its YAML.
+Backend configuration and extra Python options belong in YAML or a systemd unit
+override, rather than arguments to the browser script. Browser overrides do
+not change the service. The browser logs append to
+`~/.local/state/feederboard-screen/{chromium,launcher}.log`; historical `server.log`
+files from the combined launcher are no longer updated. XDG directory overrides
+are respected. Separate LED and screen backends still own independent live
+trackers even when sharing the metadata cache.
+
+`scripts/screen-install-autostart.sh` installs the browser's XDG desktop autostart
+entry for the current user without modifying labwc configuration or starting
+anything immediately. Desktop autologin is needed for unattended browser
+startup, while the backend boots independently under systemd. Removing
+`~/.config/autostart/feederboard-screen.desktop` disables browser autostart only.
+
+Tests in `tests/test_screen.py` cover core projection (priority order, marketed
+flight identity, city lookup, missing telemetry), settings validation, and the
+local HTTP boundary. `test_screen_scenes.py`, `test_screen_tiles.py`, and
+`test_screen_map_presentation.py` cover rotation, zoom progression, cache policies,
+HTTP failures, and exact LED color parity. Replay can be exercised without paid calls using
+`python -m feederboard.screen --replay examples/demo.sbs --replay-loop
+--cache-database-file /tmp/feederboard-screen.sqlite3`.
 
 ## Web control panel
 
@@ -1114,3 +1505,161 @@ Maintain the short parameter comments in the example when adding or changing
 settings. Do not put credentials in that tracked example. The YAML parser is a
 runtime dependency; install or update the package before launching after this
 change. See the [parser API reference](https://yaml.dev/doc/ruamel.yaml/api/).
+
+
+## LAN peer cache sharing
+
+`core/peer_cache.py` owns a separate cache-only HTTP server, mDNS discovery,
+and bounded parallel clients. `core/peer_protocol.py` authenticates exact wire
+bytes; `core/peer_records.py` validates DTOs and imports with parameterized SQL
+inside one transaction. The shared `FlightTrackingSession` owns the service,
+so both LED and touchscreen front ends use it. There is no shared database file
+over the network and no peer endpoint for writes, configuration, or provider calls.
+
+### Lookup and data policy
+
+Normal enrichment and touch-selected refresh consult peers before external
+providers, including when provider keys are absent or their budgets are blocked.
+Existing API enable flags and quota policies still govern any provider fallback.
+Free usage monitoring remains independent. Owner-thread `metadata()`, rendering,
+and cache-only list/map views never contact peers. Disabled gathering, replay,
+configuration revisions, and shutdown inhibit new peer requests and imports;
+a paused/replay session starts no peer server or discovery sockets.
+
+A query asks for at most one callsign, one Mode S hex, and four airport codes.
+Clients query up to eight endpoints in parallel with four workers. Requests use
+numeric unicast LAN IPv4 addresses; no DNS names, URL paths, proxies or redirects
+are accepted. Each body is limited to 32 KiB, connection/body waits are bounded,
+and the server admits at most eight handler threads. Peer failures fall through
+to existing lookup policy without becoming API-error pixels. Missing peer
+flight/aircraft information is retried at most once per 30 seconds per resolver
+key; the enrichment worker retains its normal bounded queues/backoff.
+
+- Flights retain carrier, commercial number, codeshares, route and provider
+  attribution. A new import retains the supplier's expiry capped by the local
+  flight-cache lifetime. A partial local route may gain nonconflicting endpoints;
+  its existing identity and expiry are preserved or shortened, never renewed.
+  Expired/unsupported records are rejected, not relayed.
+- Aircraft metadata is requested by exact Mode S hex. Only records in the
+  supplier's verified aircraft cache are exported. Imports preserve the original
+  aircraft timestamp and fill missing fields without overriding conflicting
+  verified local values. The group secret makes peer assertions trusted; this is
+  not independent cryptographic proof that a provider verified an aircraft.
+  Flight-cache records cannot inject registration or hex into this permanent
+  cache. Observed/local provider aircraft updates retain normal precedence.
+- Airports share canonical ICAO keys, IATA labels and bounded printable names.
+  Queries can use either ICAO or IATA; imports retain canonical keys. Missing
+  names can be filled only if labels agree. Local overrides are never exported.
+  Aircraft and airport entries retain the existing permanent-cache policy.
+
+Additive SQLite tables hold a stable random node ID per cache database and
+`peer_provenance` (kind/key, origin node, receipt time). Shared cache files share
+that identity. Relays preserve the original origin node, flight expiry and
+aircraft timestamp; re-sharing cannot rejuvenate data. Provenance for an entry
+is cleared when ordinary provider/observed writes replace that cache record.
+API credentials, web/peer secrets, accounting, provider budgets and map tiles
+are never included in exports. Peer hits do not consume paid API accounting.
+Two front ends on the same host need separate peer ports if both enable sharing.
+
+### Authentication and trust boundary
+
+The protocol is version 1 at `POST /v1/cache/query` and `POST /v1/cache/scan`. Both directions use separate
+HMAC-SHA256 keys derived from the dedicated `peer_token` with distinct request
+and response domain labels. Authentication covers protocol domain, role, method,
+endpoint path, status, fresh timestamp, random 128-bit request nonce, and SHA256 of
+the exact body. Responses must match the requesting nonce. Comparison is constant
+time. The token is never sent or advertised; responses without valid
+signatures are discarded before parsing or database access.
+
+A 60-second clock-skew window and bounded, locked nonce cache reject live request
+replays. Unexpired nonces are not evicted to make room; the service refuses new
+requests at capacity. Restart loses this in-memory replay history, but requests
+are read-only and response replay still requires the new client's nonce. Boards
+should keep system clocks synchronized. JSON rejects duplicate keys/nonfinite
+numbers, and schema validation rejects extra fields, unsolicited identities,
+wrong versions, invalid timestamps, executable values and oversized strings.
+Entire response batches are validated before import; a malformed aircraft or
+airport cannot cause a partial flight write.
+
+This is a deliberately fixed signed-message protocol, not an implementation of
+the general RFC 9421 grammar. It authenticates data but does not encrypt it or
+hide callsigns/routes from other LAN users. Discovery (`_feederboard._tcp.local.`)
+is an untrusted source of candidates, not authorization; TXT records contain
+only protocol version and public node ID. `peer_addresses` supports networks
+without multicast. Discovery failure leaves static queries usable.
+
+Every token holder can sign data or impersonate a group member. Authentication
+and validation prevent outsider forgery and SQL/code injection, but cannot
+prove that a plausible route or registration is true. A compromised trusted
+board can supply plausible false data and requires group-token rotation. Use
+per-node certificates/revocation and an encrypted transport if that trust model
+is insufficient. Never reuse `web_token` or provider credentials as `peer_token`.
+The peer token is redacted from control snapshots and absent from touchscreen
+settings. Existing authenticated LED web controls may change it but never read
+its stored value. Configuration defaults remain opt-in, without a preset secret.
+
+There is no cross-node lookup lease: boards that miss simultaneously may still
+make duplicate paid calls, and offline or partitioned boards remain independent.
+Automatic sharing pulls positive cached records on demand; explicit one-time
+synchronization can enumerate those caches as described below.
+Status snapshots expose peer counts and served/query/import/failure counters,
+without payloads or authentication material. Tests in `test_peer_cache.py` cover
+real two-node exchanges, no-provider cache hits, tamper/wrong-token/replay,
+transactional rejection, provenance/expiry, and conflict handling.
+
+
+### One-time cache synchronization
+
+`python -m feederboard.sync --config feederboard.yaml` (or the installed
+`feederboard-sync` command) runs `core/sync.py`. It is a pull-only maintenance
+operation: it opens the local cache and a discovery/client session without
+binding a server port or advertising itself. It can run while either front end
+serves the same cache and uses that database's existing node ID. A one-time run
+requires a valid dedicated `peer_token` but may be invoked with automatic
+`peer_enabled` or gathering turned off; it never changes persistent settings.
+It does not create receiver, provider, credit-check, or enrichment workers.
+
+Configured addresses and mDNS candidates are used by default. `--peer IPv4:port`
+is repeatable and replaces that selection, disabling discovery for the command.
+`--discovery-seconds` controls the initial mDNS wait (default 3, range 0-30).
+`--timeout` sets each peer's total budget (default 60 seconds, range 0.1-3600).
+An additional 10,000-page cap prevents unbounded scans. Requests are paced no
+faster than one per 50 ms per peer, leaving replay-cache room for normal traffic.
+Each network request retains an absolute deadline of at most two seconds.
+
+The authenticated `/v1/cache/scan` operation accepts only `kind`, `after` and
+`limit`, for one of flights/aircraft/airports. SQL tables and conditions are
+selected from fixed internal mappings; cursor values use bound parameters and
+strict identifier validation. Pages use ascending unique keys, at most 16 rows,
+and a continuation cursor equal to the last enumerated key. Flights must be
+unexpired/current-version and aircraft verified. Invalid local records may be
+omitted while enumerated keys still advance the cursor. Each page has its own
+read-only SQLite snapshot; this is a best-effort traversal, not a frozen snapshot
+of the entire changing database. New keys inserted behind a cursor may require
+a later run. Unicode-heavy pages shrink further to fit the 32 KiB wire limit.
+
+Both request and response signatures cover the actual endpoint path, preventing
+query/scan substitution. The prior query signing format remains unchanged, so
+on-demand lookup interoperates with older boards. Older services do not support
+bulk scans: update and restart suppliers before invoking the command. Responses
+must keep the same authenticated node ID throughout each peer traversal;
+duplicate addresses for a successfully synced node are skipped.
+
+Every page is fully validated before import, with strict key order, continuation,
+record count, category and canonical airport-key checks. Imports use the existing
+transactional conflict/expiry/provenance rules. No known conflicting local
+metadata is overwritten and flight expiry is never extended. Empty tables and
+already-present records complete successfully. Each page commits independently;
+if a later request fails, prior imports remain and rerunning safely fills gaps.
+The command does not upload local records, synchronize deletions, share budgets,
+or make any external API calls.
+
+JSON output reports endpoint/node, completion/error/duplicate status, page counts,
+received/imported counts by category, and discovery errors. Payloads and secrets
+are not printed. Exit status is 0 when at least one peer completed and there were
+no peer failures, 1 for missing peers or failed/partial sync, 2 for invalid
+configuration/arguments, and 130 for Ctrl+C. Large or busy peers may need an
+increased timeout or a later retry. Tests in `test_cache_sync.py` exercise real
+localhost pagination, concurrent-server/client-only use, no-provider CLI runs,
+wire limits, path-bound signatures/replay rejection, conflicts, and partial
+failure recovery.

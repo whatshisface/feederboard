@@ -90,7 +90,7 @@ def airline_list_codes():
 
 
 def list_flight_ident(aircraft, metadata):
-    """Format only the airline prefix; leave verified numbers and raw callsigns intact."""
+    """Shared LED/touchscreen labels: customize prefixes, preserving flight numbers."""
     value = passenger_ident(aircraft, metadata)
     carrier = display_carrier(aircraft, metadata)
     brand = AIRLINES.get(carrier)

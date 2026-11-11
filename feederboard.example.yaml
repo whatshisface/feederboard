@@ -87,9 +87,10 @@ map_duration_seconds: 20
 list_duration_seconds: 20
 # Maximum number of five-flight list pages (positive).
 list_page_count: 4
-# Allow optional paid enrichment for current/following list pages.
+# Allow automatic paid list enrichment (LED pages; screen eligible list flights).
+# Explicit screen selections independently refresh missing/expired/partial FR24 routes without quota checks.
 list_api_lookups: false
-# Allow optional paid enrichment for visible map flights, up to closest_count.
+# Allow paid map enrichment up to closest_count (screen uses the effective map radius).
 map_api_lookups: false
 # Local airport labels, e.g. {KDCA: DCA}; does not rewrite cached data.
 airport_overrides: {}
@@ -148,3 +149,33 @@ replay_loop: false
 once: false
 # Print a read-only local health report and exit instead of running the display.
 diagnose: false
+# Local full-screen browser board port (loopback only; separate from LED controls).
+screen_port: 8081
+# Seconds per screen flight-list page; each list visit restarts at page one.
+screen_page_seconds: 12
+# Basemap brightness in percent; aircraft and runway overlays stay brighter.
+screen_map_brightness: 45
+# Separate local map-tile cache; does not contain flight/provider metadata.
+screen_map_cache_file: feederboard-map-tiles.sqlite3
+# Tile freshness override in seconds (31536000 = 365 days); zero follows provider expiry.
+screen_map_cache_seconds: 31536000
+# Maximum stored map tiles; least recently used tiles are evicted when full.
+screen_map_cache_max_tiles: 16384
+# HTTPS raster XYZ basemap endpoint (visible tiles only, no bulk downloads).
+screen_map_tile_url: "https://tile.opentopomap.org/{z}/{x}/{y}.png"
+# Visible map-provider credit; update this when changing the tile source.
+screen_map_attribution: "© OpenStreetMap contributors · SRTM | Map: OpenTopoMap (CC-BY-SA)"
+
+# Share cached routes, verified aircraft metadata, and airport metadata with LAN boards.
+peer_enabled: false
+# Dedicated secret shared by trusted boards (32-256 printable characters); never reuse API/web tokens.
+# Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+peer_token: ''
+# IPv4 bind address for the authenticated, cache-only peer server.
+peer_host: 0.0.0.0
+# Peer TCP port; allow it through the LAN firewall. Use a distinct port per process on one host.
+peer_port: 8787
+# Discover and advertise boards via mDNS on the local network (UDP 5353).
+peer_discovery: true
+# Optional fixed LAN IPv4:port addresses (at most eight); useful when multicast is blocked.
+peer_addresses: []

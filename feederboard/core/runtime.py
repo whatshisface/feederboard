@@ -11,13 +11,15 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 import threading
 import time
+import re
 
 from .config import AppConfig
 from .control import ControlState
 from .enrichment import MetadataLoader, REGISTRATION_CALLSIGN
 from .identity import marketing_icao
-from .marketing import MarketingCarrierResolver
+from .marketing import MarketingCarrierResolver, SelectedFlightResolver
 from .models import Aircraft, FlightMetadata
+from .peer_cache import PeerCache
 from .receiver import EmptyFeedReconnect, FeedHealth, receive_forever, replay_forever
 from .selection import FilteredTracker
 from .tracker import AircraftTracker, bearing_deg
@@ -78,6 +80,9 @@ class FlightTrackingSession:
         self._started = False
         self._ready = False
         self._final_snapshot = None
+        self._selected_loader = None
+        self._peer_cache = None
+        self._peer_closed = False
 
     def __enter__(self):
         if self._started:
@@ -91,6 +96,9 @@ class FlightTrackingSession:
             self.tracker.observer = self.control.observe
             self._feed_reconnect = EmptyFeedReconnect()
             self.health = FeedHealth(mode='replay' if args.replay else 'live')
+            if args.peer_enabled and not args.replay and self.gathering:
+                self._peer_cache = PeerCache(args, self.requests_allowed)
+                cleanup.callback(self._close_peer_cache)
             options = dict(
                 flightradar_api_key=args.flightradar_api_key, flightaware_api_key=args.flightaware_api_key,
                 cache_database_path=args.cache_database_file,
@@ -101,13 +109,18 @@ class FlightTrackingSession:
                 flightaware_monthly_limit_usd=args.flightaware_monthly_limit_usd,
                 flightaware_usage_check_seconds=args.flightaware_usage_check_seconds,
                 flightaware_request_cost_usd=args.flightaware_request_cost_usd,
-                airport_overrides=args.airport_overrides,
+                airport_overrides=args.airport_overrides, peer_cache=self._peer_cache,
                 check_credit_usage=True, credit_check_session=self.control.credit_check_session,
                 request_allowed=self.requests_allowed,
             )
+            self._resolver_options = options
             self.resolver = MarketingCarrierResolver(**options)
             cleanup.callback(self.resolver.close)
+            if self._peer_cache is not None:
+                self._peer_cache.start(self.resolver._database)
             cleanup.callback(self._capture_final_snapshot)
+            if self._peer_cache is not None:
+                cleanup.callback(self._close_peer_cache)
             self.selected = FilteredTracker(self.tracker, args, self.metadata)
             self.loader = MetadataLoader(
                 lambda: MarketingCarrierResolver(**options, legacy_metadata_path=None, legacy_airport_path=None),
@@ -115,6 +128,7 @@ class FlightTrackingSession:
                 maintenance=True,
             )
             cleanup.callback(self.loader.close)
+            cleanup.callback(self._close_selected_loader)
             if args.replay:
                 target = replay_forever
                 worker_args = (self.tracker, args.replay, self.stop, self.health)
@@ -136,9 +150,20 @@ class FlightTrackingSession:
             self.close()
             raise
 
+    def _close_peer_cache(self):
+        if self._peer_cache is not None and not self._peer_closed:
+            self._peer_closed = True
+            self._peer_cache.close()
+
     def _stop_workers(self):
         self.stop.set()
         self.loader.stop()
+        if self._selected_loader is not None:
+            self._selected_loader.stop()
+
+    def _close_selected_loader(self):
+        if self._selected_loader is not None:
+            self._selected_loader.close()
 
     def _capture_final_snapshot(self):
         # Registered before workers: run after they finish, while the owner
@@ -175,6 +200,39 @@ class FlightTrackingSession:
         if self.requests_allowed():
             submit_aircraft(self.loader, aircraft)
 
+    def _selected_requests_allowed(self):
+        return self.requests_allowed() and self.control.effective()['screen']
+
+    def refresh_selected(self, hex_id):
+        """Queue an explicit FR24-only refresh when the selected route is not current.
+
+        Unlike ordinary enrichment this user action bypasses local result and
+        FR24 credit ceilings. Provider enable, collection, freshness, replay,
+        shutdown, deduplication and bounded retry policies still apply.
+        """
+        args = self.config
+        if (not self._ready or self._cleanup is None or args.replay or not args.flightradar_enabled
+                or not args.flightradar_api_key or not self._selected_requests_allowed()):
+            return False
+        ident = str(hex_id or '').strip().upper()
+        if not re.fullmatch(r'[0-9A-F]{6}', ident):
+            return False
+        aircraft = self.tracker.aircraft(ident)
+        if (aircraft is None or aircraft.latitude is None or aircraft.longitude is None
+                or aircraft.position_seen is None or not (aircraft.callsign or '').strip()
+                or time.time() - aircraft.position_seen.timestamp() > args.position_stale_seconds):
+            return False
+        if self.resolver.metadata_current(aircraft.callsign):
+            return False
+        if self._selected_loader is None:
+            options = dict(self._resolver_options, request_allowed=self._selected_requests_allowed)
+            self._selected_loader = MetadataLoader(
+                lambda: SelectedFlightResolver(**options, legacy_metadata_path=None, legacy_airport_path=None),
+                retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
+            )
+        fallback = marketing_icao(aircraft.callsign.strip().upper()[:3])
+        return self._selected_loader.submit(aircraft.callsign, fallback, aircraft.hex_id)
+
     def flights(self, count=None):
         """Return fresh eligible flights, priorities first then nearest first."""
         args = self.config
@@ -189,16 +247,27 @@ class FlightTrackingSession:
         if self.gathering and not self.config.replay and self._feed_reconnect.update(
                 bool(self.tracker.closest(self.config.latitude, self.config.longitude, 1)), time.monotonic()):
             self.reconnect.set()
-        return bool(self.loader.drain())
+        changed = bool(self.loader.drain())
+        if self._selected_loader is not None:
+            changed = bool(self._selected_loader.drain()) or changed
+        return changed
 
     def wait_for_change(self, generation, timeout=0.5):
         return self.tracker.wait_for_change(generation, timeout)
+
+    def peer_status(self):
+        return self._peer_cache.snapshot() if self._peer_cache is not None else {'enabled': False}
 
     def snapshot(self):
         """Return transport/worker health and usage, independent of UI scenes."""
         if self._cleanup is None and self._final_snapshot is not None:
             return dict(self._final_snapshot)
-        return dict(feed=self.health.snapshot(), metadata=self.loader.snapshot(),
+        status = dict(feed=self.health.snapshot(), metadata=self.loader.snapshot(),
                     tracked=len(self.tracker.all_aircraft()), visible=len(self.selected.all_aircraft()),
                     api_usage_today_utc=self.resolver.usage(), effective=self.control.effective(),
                     applied_revision=self.revision)
+        if self._peer_cache is not None:
+            status['peer_cache'] = self._peer_cache.snapshot()
+        if self._selected_loader is not None:
+            status['selected_metadata'] = self._selected_loader.snapshot()
+        return status
