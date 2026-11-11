@@ -12,21 +12,29 @@ import time
 
 from .cache import CacheDatabase
 from .config import AppConfig, load_config
-from .peer_cache import PeerCache
+from .peer_cache import PeerCache, PeerRequestError
 from .peer_protocol import endpoint
 from . import peer_records as records
 
+DEFAULT_TIMEOUT = 300
 MAX_PAGES = 10000
 PAGE_INTERVAL = .05  # Leave replay-cache capacity for ordinary board traffic.
 
 
-def sync_peer(client, database, address, *, timeout=60, seen_nodes=None):
+def peer_timeout(seconds):
+    suggested = min(3600, max(600, math.ceil(seconds * 2)))
+    return PeerRequestError('peer_timeout',
+        f'Peer sync exceeded its {seconds:g}-second time limit; '
+        f'rerun with --timeout {suggested}. Completed pages were retained')
+
+
+def sync_peer(client, database, address, *, timeout=DEFAULT_TIMEOUT, seen_nodes=None):
     """Import bounded pages. Completed pages survive errors or interruption."""
     endpoint(address)
     seen_nodes = seen_nodes if seen_nodes is not None else set()
     report = dict(address=address, node=None, status='error', pages=0,
                   received={kind: 0 for kind in records.KINDS},
-                  imported={kind: 0 for kind in records.KINDS}, error=None)
+                  imported={kind: 0 for kind in records.KINDS}, error=None, error_code=None)
     deadline = time.monotonic() + timeout
     next_request = 0
     try:
@@ -38,14 +46,16 @@ def sync_peer(client, database, address, *, timeout=60, seen_nodes=None):
                     time.sleep(min(next_request - now, max(0, deadline - now)))
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise ValueError('Peer sync exceeded its time limit')
+                    raise peer_timeout(timeout)
                 if report['pages'] >= MAX_PAGES:
                     raise ValueError('Peer sync exceeded its page limit')
                 scan = dict(kind=kind, after=cursor, limit=records.PAGE_SIZE)
                 next_request = time.monotonic() + PAGE_INTERVAL
                 response = client.fetch_page(address, scan, timeout=min(2, remaining))
                 if response is None:
-                    raise ValueError('No authenticated sync response; check peer version, token, address and clocks')
+                    if time.monotonic() >= deadline:
+                        raise peer_timeout(timeout)
+                    raise PeerRequestError('request', 'Peer returned no sync page')
                 node = response['node']
                 if report['node'] is None:
                     report['node'] = node
@@ -66,14 +76,19 @@ def sync_peer(client, database, address, *, timeout=60, seen_nodes=None):
                 cursor = page['next_cursor']
         report['status'] = 'complete'
         seen_nodes.add(report['node'])
+    except PeerRequestError as error:
+        if time.monotonic() >= deadline:
+            error = peer_timeout(timeout)
+        report['error'], report['error_code'] = str(error), error.code
     except ValueError as error:
-        report['error'] = str(error)
+        report['error'], report['error_code'] = str(error), 'validation'
     except (OSError, sqlite3.Error) as error:
         report['error'] = f'Cache synchronization failed ({type(error).__name__})'
+        report['error_code'] = 'cache'
     return report
 
 
-def run_sync(config, *, discovery_seconds=3, timeout=60):
+def run_sync(config, *, discovery_seconds=3, timeout=DEFAULT_TIMEOUT):
     # Explicit maintenance is allowed while automatic sharing/gathering is off.
     # Validating a replaced config still requires a distinct, strong peer secret.
     config = replace(config, peer_enabled=True)
@@ -115,7 +130,7 @@ def main(argv=None):
     parser.add_argument('--config', default='feederboard.yaml', help='YAML configuration containing the shared peer_token')
     parser.add_argument('--peer', action='append', type=peer_address, help='LAN IPv4:port; repeat for multiple peers (replaces discovery/configured peers)')
     parser.add_argument('--discovery-seconds', type=bounded_number(0, 30), default=3, help='mDNS discovery wait, default 3 seconds')
-    parser.add_argument('--timeout', type=bounded_number(.1, 3600), default=60, help='Maximum seconds per peer, default 60')
+    parser.add_argument('--timeout', type=bounded_number(.1, 3600), default=DEFAULT_TIMEOUT, help='Maximum seconds per peer, default 300')
     args = parser.parse_args(argv)
     try:
         try:

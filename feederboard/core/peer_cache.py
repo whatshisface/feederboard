@@ -20,6 +20,13 @@ SERVICE = '_feederboard._tcp.local.'
 MAX_PEERS = 8
 
 
+class PeerRequestError(ValueError):
+    """Sanitized failure category for explicit maintenance; never contains payloads."""
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(message)
+
+
 def read_body(stream, length, sock, deadline):
     chunks = []
     while length:
@@ -247,7 +254,7 @@ class PeerCache:
                 self._zc.close()
             self._zc = None
 
-    def _exchange(self, address, payload, *, path=PATH, timeout=.8):
+    def _exchange(self, address, payload, *, path=PATH, timeout=.8, raise_errors=False):
         host, port = endpoint(address)
         body = encode(payload)
         headers = self.auth.sign('request', body, path=path)
@@ -256,28 +263,46 @@ class PeerCache:
         deadline = time.monotonic() + timeout
         connection = HTTPConnection(host, port, timeout=timeout)
         timer = None
+        stage = 'connection'
         try:
             connection.connect()
             sock = connection.sock
             timer = deadline_timer(sock, deadline - time.monotonic())
             connection.request('POST', path, body, headers)
             response = connection.getresponse()
+            if response.status != 200:
+                raise PeerRequestError('http', f'Peer returned HTTP {response.status}; sync request was rejected')
+            stage = 'protocol'
             size = response.getheader('Content-Length', '')
-            if (response.status != 200 or response.getheader('Transfer-Encoding')
+            if (response.getheader('Transfer-Encoding')
                     or not size.isdigit() or not 0 < int(size) <= MAX_BODY):
                 raise ValueError('invalid peer response')
             data = read_body(response, int(size), sock, deadline)
+            stage = 'authentication'
             self.auth.verify('response', response.headers, data, nonce=nonce, status=response.status, path=path)
+            stage = 'protocol'
             result = decode(data)
             records.shape(result, ('version', 'node', 'records' if path == PATH else 'page'))
             if type(result['version']) is not int or result['version'] != 1:
                 raise ValueError('unsupported peer version')
             records.text(result['node'], records.NODE)
             if result['node'] == self.node:
+                if raise_errors:
+                    raise PeerRequestError('self', 'Peer uses this local cache identity; self-sync is not needed')
                 return None
             return result
-        except (OSError, HTTPException, ValueError, RecursionError):
+        except (OSError, HTTPException, ValueError, RecursionError) as error:
             self._count('failures')
+            if raise_errors:
+                if isinstance(error, PeerRequestError):
+                    raise
+                if isinstance(error, TimeoutError) or time.monotonic() >= deadline:
+                    raise PeerRequestError('timeout', f'Peer request timed out after {timeout:g} seconds') from None
+                if isinstance(error, (OSError, HTTPException)):
+                    raise PeerRequestError('connection', f'Peer connection failed ({type(error).__name__})') from None
+                messages = {'authentication': 'Peer response authentication failed; check shared token and clocks',
+                            'protocol': 'Peer response failed protocol validation'}
+                raise PeerRequestError(stage, messages.get(stage, 'Peer request failed')) from None
             return None
         finally:
             if timer is not None:
@@ -297,15 +322,15 @@ class PeerCache:
     def fetch_page(self, address, scan, *, timeout=2):
         records.validate_scan(scan)
         result = self._exchange(address, dict(version=1, node=self.node, scan=scan),
-                                path=SCAN_PATH, timeout=timeout)
+                                path=SCAN_PATH, timeout=timeout, raise_errors=True)
         if result is None:
             return None
         try:
             records.validate_page(result['page'], scan)
             return result
-        except ValueError:
+        except ValueError as error:
             self._count('failures')
-            return None
+            raise PeerRequestError('validation', f'Peer sync page rejected: {error}') from None
 
     def lookup(self, database, *, callsign='', icao='', airports=()):
         if self._closed or not self.allowed():

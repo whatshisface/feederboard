@@ -8,7 +8,7 @@ import socket
 from tempfile import TemporaryDirectory
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -128,6 +128,25 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(report['status'], 'error')
         self.assertIsNone(self.target.get_flight('AAL0000'))
         self.assertNotIn(TOKEN, json.dumps(report))
+
+    def test_http_rejection_is_reported_with_its_status(self):
+        self.client.auth = Authentication('wrong-secret-with-more-than-32-characters')
+        report = sync_peer(self.client, self.target, self.address)
+        self.assertEqual(report['error_code'], 'http')
+        self.assertIn('HTTP 403', report['error'])
+        self.assertIsNone(self.target.get_flight('AAL0000'))
+
+    def test_response_authentication_failure_is_identified(self):
+        real_sign = self.supplier.auth.sign
+        def wrong_signature(*args, **kwargs):
+            headers = real_sign(*args, **kwargs)
+            headers['X-Feederboard-Signature'] = '0' * 64
+            return headers
+        with patch.object(self.supplier.auth, 'sign', side_effect=wrong_signature):
+            report = sync_peer(self.client, self.target, self.address)
+        self.assertEqual(report['error_code'], 'authentication')
+        self.assertEqual(report['pages'], 0)
+        self.assertNotIn(TOKEN, report['error'])
 
     def test_request_signature_is_bound_to_scan_path_and_replay_rejected(self):
         body = encode(dict(version=1, node=self.client.node, scan=dict(kind='flights', after='', limit=16)))
@@ -255,3 +274,57 @@ class ClientDiscoveryTests(unittest.TestCase):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
                 main(['--config', str(missing)])
             self.assertEqual(raised.exception.code, 2)
+
+
+class SyncTimeoutTests(unittest.TestCase):
+    def simulate(self, *, timeout=None):
+        """A thousand small pages take >60 simulated seconds, without sleeping."""
+        from types import SimpleNamespace
+        from feederboard.core.peer_cache import PeerRequestError
+        now = [0.0]
+        client = Mock(config=SimpleNamespace(flight_cache_seconds=300))
+        def fetch(address, scan, **kwargs):
+            if kwargs['timeout'] < .08:
+                now[0] += kwargs['timeout']
+                raise PeerRequestError('timeout', 'Peer request timed out')
+            now[0] += .08
+            kind = scan['kind']
+            keys = []
+            cursor = None
+            if kind == 'flights':
+                index = int(scan['after'][3:] or 0) + 1
+                keys = [f'AAL{index:04}']
+                cursor = keys[-1] if index < 1000 else None
+            return dict(node='a' * 32, page=dict(kind=kind, keys=keys,
+                next_cursor=cursor, records={name: [] for name in records.KINDS}))
+        client.fetch_page.side_effect = fetch
+        with patch('feederboard.core.sync.time.monotonic', side_effect=lambda: now[0]), \
+             patch('feederboard.core.sync.time.sleep', side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)):
+            kwargs = {} if timeout is None else {'timeout': timeout}
+            report = sync_peer(client, Mock(), '127.0.0.1:8787', **kwargs)
+        return report, now[0]
+
+    def test_default_budget_completes_a_transfer_longer_than_one_minute(self):
+        report, elapsed = self.simulate()
+        self.assertEqual(report['status'], 'complete')
+        self.assertGreater(elapsed, 60)
+        self.assertEqual(report['pages'], 1002)
+
+    def test_overall_deadline_does_not_claim_authentication_failure(self):
+        report, elapsed = self.simulate(timeout=60)
+        self.assertEqual(report['status'], 'error')
+        self.assertEqual(report['error_code'], 'peer_timeout')
+        self.assertIn('60-second time limit', report['error'])
+        self.assertIn('--timeout', report['error'])
+        self.assertIn('retained', report['error'])
+        self.assertNotIn('authentication', report['error'])
+        self.assertGreater(report['pages'], 0)
+        self.assertAlmostEqual(elapsed, 60)
+
+    def test_transport_timeout_is_separate_from_the_total_sync_budget(self):
+        from feederboard.core.peer_cache import PeerRequestError
+        client = Mock()
+        client.fetch_page.side_effect = PeerRequestError('timeout', 'Peer request timed out after 2 seconds')
+        report = sync_peer(client, Mock(), '127.0.0.1:8787')
+        self.assertEqual(report['error_code'], 'timeout')
+        self.assertNotIn('authentication', report['error'])
