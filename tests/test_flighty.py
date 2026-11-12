@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -270,6 +271,61 @@ class SynchronizationTests(unittest.TestCase):
                 BoardClient(url, token)
 
 
+class NetworkDiagnosticTests(unittest.TestCase):
+    def test_macos_read_retries_lan_denial_then_succeeds(self):
+        import errno
+        from urllib.error import URLError
+
+        client = BoardClient('http://127.0.0.1:8888', 'private-token')
+        with patch('feederboard.flighty.sync.sys.platform', 'darwin'), \
+             patch.object(client, '_request', side_effect=[URLError(OSError(errno.EHOSTUNREACH, 'private-token')), {'ok': True}]) as request, \
+             patch('feederboard.flighty.sync.time.sleep') as sleep, \
+             self.assertLogs('feederboard.flighty.sync', level='WARNING') as logs:
+            self.assertEqual(client.request('/api/state'), {'ok': True})
+        self.assertEqual(request.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertNotIn('private-token', '\n'.join(logs.output))
+
+    def test_denial_is_bounded_and_error_keeps_errno_without_sensitive_message(self):
+        import errno
+        from urllib.error import URLError
+
+        client = BoardClient('http://127.0.0.1:8888', 'private-token')
+        with patch('feederboard.flighty.sync.sys.platform', 'darwin'), \
+             patch.object(client, '_request', side_effect=URLError(OSError(errno.EHOSTUNREACH, 'private-token'))) as request, \
+             patch('feederboard.flighty.sync.time.sleep') as sleep, \
+             self.assertLogs('feederboard.flighty.sync', level='WARNING'):
+            with self.assertRaises(SyncError) as raised:
+                client.request('/api/state')
+        self.assertEqual(request.call_count, 6)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4, 8, 15])
+        self.assertIn('EHOSTUNREACH', str(raised.exception))
+        self.assertIn('Local Network', str(raised.exception))
+        self.assertNotIn('private-token', str(raised.exception))
+
+    def test_post_is_not_repeated_after_an_ambiguous_connection_failure(self):
+        import errno
+        from urllib.error import URLError
+
+        client = BoardClient('http://127.0.0.1:8888', 'private-token')
+        with patch('feederboard.flighty.sync.sys.platform', 'darwin'), \
+             patch.object(client, '_request', side_effect=URLError(OSError(errno.EHOSTUNREACH, 'unreachable'))) as request, \
+             patch('feederboard.flighty.sync.time.sleep') as sleep:
+            with self.assertRaises(SyncError):
+                client.request('/api/config', {'config': {'priority_flights': []}, 'revision': 0})
+        request.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_non_os_url_error_does_not_expose_proxy_credentials(self):
+        from urllib.error import URLError
+
+        client = BoardClient('http://127.0.0.1:8888', 'private-token')
+        with patch.object(client, '_request', side_effect=URLError('http://user:private-token@proxy')):
+            with self.assertRaises(SyncError) as raised:
+                client.request('/api/state')
+        self.assertNotIn('private-token', str(raised.exception))
+
+
 class HealthTests(unittest.TestCase):
     def setUp(self):
         from feederboard.flighty.app import load_settings
@@ -340,13 +396,15 @@ class HealthTests(unittest.TestCase):
         import plistlib
         from feederboard.flighty.macos import launchagent
 
-        with patch('feederboard.flighty.macos.sys.executable', '/path with spaces/.venv/bin/python'):
+        with patch('feederboard.flighty.macos.sys.executable', '/path with spaces/.venv/bin/python'), \
+             patch('feederboard.flighty.macos.python_bundle_identifier', return_value='org.python.python'):
             definition = launchagent(self.config, self.settings, Path('/tmp/test logs'))
         self.assertEqual(definition['ProgramArguments'][0], '/path with spaces/.venv/bin/python')
         self.assertEqual(definition['ProgramArguments'][4], 'sync')
         self.assertEqual(definition['StartInterval'], 300)
         self.assertTrue(definition['RunAtLoad'])
         self.assertNotIn('KeepAlive', definition)
+        self.assertEqual(definition['AssociatedBundleIdentifiers'], ['org.python.python'])
         encoded = plistlib.dumps(definition)
         self.assertEqual(plistlib.loads(encoded), definition)
         self.assertNotIn(b'private-test-token', encoded)
@@ -378,6 +436,51 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(main(['status', '--config', str(self.config)]), 1)
         self.assertIn('"healthy": false', output.getvalue())
         self.assertIn('"sync_healthy": true', output.getvalue())
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'Native app launcher requires macOS')
+class BundleTests(unittest.TestCase):
+    def test_native_app_launches_worker_and_preserves_identity_across_repairs(self):
+        import hashlib
+        import plistlib
+        import subprocess
+        from feederboard.flighty.bundle import BUNDLE_ID, ensure_bundle, run_tool
+        from feederboard.flighty.macos import launchagent
+
+        def build_tool(arguments):
+            if arguments[0].endswith('/lsregister'):
+                return
+            return run_tool(arguments)
+
+        with TemporaryDirectory() as folder, patch('feederboard.flighty.bundle.run_tool', side_effect=build_tool) as command:
+            executable = ensure_bundle(Path(folder))
+            signature = hashlib.sha256(executable.read_bytes()).hexdigest()
+            self.assertEqual(ensure_bundle(Path(folder)), executable)
+            self.assertEqual(hashlib.sha256(executable.read_bytes()).hexdigest(), signature)
+            compiles = [call for call in command.call_args_list if call.args[0][0] == '/usr/bin/clang']
+            self.assertEqual(len(compiles), 1)
+            info = plistlib.loads((executable.parents[1] / 'Info.plist').read_bytes())
+            self.assertEqual(info['CFBundleIdentifier'], BUNDLE_ID)
+            self.assertTrue(info['NSLocalNetworkUsageDescription'])
+            result = subprocess.run([str(executable), sys.executable, '-c', 'raise SystemExit(23)'])
+            self.assertEqual(result.returncode, 23)
+            definition = launchagent(Path(folder) / 'flighty.yaml', {'interval_seconds': 300}, Path(folder), launcher=executable)
+            self.assertEqual(definition['ProgramArguments'][0], str(executable))
+            self.assertEqual(definition['ProgramArguments'][1], sys.executable)
+            self.assertEqual(definition['AssociatedBundleIdentifiers'], [BUNDLE_ID])
+
+    def test_existing_unrelated_app_is_not_overwritten(self):
+        import plistlib
+        from feederboard.flighty.bundle import BUNDLE_NAME, ensure_bundle
+
+        with TemporaryDirectory() as folder:
+            info = Path(folder) / BUNDLE_NAME / 'Contents' / 'Info.plist'
+            info.parent.mkdir(parents=True)
+            original = plistlib.dumps({'CFBundleIdentifier': 'other.app'})
+            info.write_bytes(original)
+            with self.assertRaisesRegex(ValueError, 'unrelated app'):
+                ensure_bundle(Path(folder))
+            self.assertEqual(info.read_bytes(), original)
 
 
 class HttpIntegrationTests(unittest.TestCase):

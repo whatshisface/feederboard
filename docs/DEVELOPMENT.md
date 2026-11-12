@@ -1487,10 +1487,34 @@ during sleep are skipped; the next interval runs after wake. Flighty must also
 keep its local data synced; this companion does not launch or refresh Flighty.
 
 The installer validates the YAML, token presence, and local extraction before
-registering the agent. It does not call the board itself during preflight, but
+registering the agent. `macos repair` may update an already-installed agent for
+the same exact config without reading the source in the repairing process;
+Terminal, developer tools, and launchd can have different container permissions.
+It refuses to repair another config's job. It does not call the board during preflight, but
 the agent's immediate first run saves remote priorities. It captures the current
 Python interpreter's absolute path without resolving the venv symlink, the
 absolute config path, config-directory working directory, and log paths.
+The installer builds a small native parent in
+`~/Applications/Feederboard Flighty.app`, with bundle ID `local.feederboard.flighty`.
+The app is selectable in macOS privacy settings and is registered with
+LaunchServices. Its `Info.plist` includes `NSLocalNetworkUsageDescription`, and
+the agent declares `AssociatedBundleIdentifiers` for this app per
+[Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+The native executable spawns the venv worker and waits for it, retaining a real
+bundled responsible parent. It propagates worker exit codes and termination
+signals. It does not exec the Python launcher or copy Python's binary/UUID.
+
+The wrapper is compiled with the local Xcode Command Line Tools and ad-hoc
+signed for local use. No downloaded executable or new Python runtime is added.
+An existing wrapper with the same source hash is verified/reused, preserving
+its code identity when configuration or interpreter paths change. Rebuilding a
+changed wrapper or moving its app can require renewed macOS permission. Apple
+recommends an Apple-issued signing identity for reliably tracking distributed
+apps; local ad-hoc signing does not provide that distribution guarantee. An
+unrelated app at the target path is never overwritten. The launcher C source is
+included in the Python package. Uninstall retains the selectable app and logs,
+as well as configuration/state; it does not alter privacy preferences.
+
 The plist contains no token; background processes do not inherit a Terminal
 shell's token environment variable, so use `board_token` in the ignored YAML.
 Each run reloads config and exits, so edits apply on the next run. Reinstall
@@ -1531,10 +1555,33 @@ be archived/truncated manually if needed. Runtime state lives alongside config
 by default. On a background-only failure, inspect these logs and `macos status`:
 an SQLite `OperationalError` may mean the source path is wrong or macOS denied
 container access. Terminal permission is not proof that launchd's Python has
-access. Review macOS privacy access for the actual Python executable running
-the job; the installer does not change OS privacy settings. A source-read
+access. Grant Full Disk Access to **Feederboard Flighty.app**, not just Terminal
+or the underlying Python interpreter; the installer does not change OS privacy
+settings. A source-read
 failure leaves remote priorities unchanged. Do not work around it by scheduling
 sync against an aging copied database.
+
+A reachable board can still fail from launchd with `EHOSTUNREACH` (macOS errno
+65) when Local Network privacy blocks the app. Full Disk Access and Local
+Network are independent permissions. A successful foreground request cannot
+prove background permission: Terminal's children are exempt from the local
+network gate, but LaunchAgents are not. A real observed failure had both a
+`Local network allowed by preference for Python` log and blocked notifications
+for the running Python UUID; associating the shared Homebrew Python alone and
+retrying was insufficient. The dedicated app gives this service its own
+responsible identity, rather than sharing permissions with arbitrary Python
+installations. The user must approve this new app in both privacy categories.
+
+Board connection failures now retain a sanitized errno/type and OS description,
+without dumping arbitrary URL errors that may contain proxy credentials. On
+macOS, GET requests encountering host/network-unreachable or permission errors
+retry after 1, 2, 4, 8 and 15 seconds. This keeps a short-lived agent alive for
+network-privacy evaluation/approval, as TN3179 requires. Retries are bounded and
+never applied to an ambiguous config POST; its existing revision/ownership
+reconciliation remains authoritative. An explicit HTTP rejection or invalid
+JSON is not treated as a transport failure. After approving access, use
+`macos run-now` and require a successful recent `macos status` before declaring
+the background setup verified.
 
 ## YAML configuration and comment preservation
 

@@ -1,8 +1,12 @@
 """Send priority-only revision-checked changes to the existing board API."""
 import json
+import errno
+import logging
 import os
 from pathlib import Path
+import sys
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -10,6 +14,25 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 class SyncError(Exception):
     pass
+
+
+LAN_RETRY_DELAYS = (1, 2, 4, 8, 15)
+LAN_ERRORS = {errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EACCES, errno.EPERM}
+log = logging.getLogger(__name__)
+
+
+def connection_error(error):
+    """Keep the OS cause without echoing URLs, proxy credentials, or bodies."""
+    reason = error.reason if isinstance(error, URLError) else error
+    number = getattr(reason, 'errno', None)
+    if isinstance(number, int):
+        description = f'{errno.errorcode.get(number, "OS error")} ({number}): {os.strerror(number)}'
+    else:
+        description = type(reason).__name__
+    message = f'Board connection failed: {description}'
+    if sys.platform == 'darwin' and number in LAN_ERRORS:
+        message += '; check the app\'s Local Network access in System Settings > Privacy & Security'
+    return message
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -37,20 +60,38 @@ class BoardClient:
             body = json.dumps(payload).encode()
             headers['Content-Type'] = 'application/json'
         request = Request(self.url + path, body, headers)
+        for attempt in range(len(LAN_RETRY_DELAYS) + 1):
+            try:
+                return self._request(request)
+            except (URLError, OSError) as error:
+                reason = error.reason if isinstance(error, URLError) else error
+                # A macOS agent must stay alive long enough for local-network
+                # permission evaluation/the prompt. Retry reads only: repeating
+                # an ambiguously completed configuration POST is not safe.
+                if (payload is None and sys.platform == 'darwin'
+                        and getattr(reason, 'errno', None) in LAN_ERRORS
+                        and attempt < len(LAN_RETRY_DELAYS)):
+                    delay = LAN_RETRY_DELAYS[attempt]
+                    log.warning('%s; retrying in %ss', connection_error(error), delay)
+                    time.sleep(delay)
+                    continue
+                raise SyncError(connection_error(error)) from None
+
+    def _request(self, request):
         try:
             with self.opener.open(request, timeout=10) as response:
                 return json.load(response)
         except HTTPError as error:
             with error:
-                if error.code == 400 and payload is not None:
+                if error.code == 400 and request.data is not None:
                     # Only a stale revision merits retrying; other validation failures
                     # must not be treated as successful synchronization.
                     message = error.read(65536)
                     if b'Configuration changed' in message:
                         raise SyncError('revision conflict') from None
                 raise SyncError(f'Board returned HTTP {error.code}; check its address/token/settings') from None
-        except (URLError, OSError, ValueError) as error:
-            raise SyncError(f'Board request failed ({type(error).__name__})') from None
+        except ValueError:
+            raise SyncError('Board returned an invalid JSON response') from None
 
 
 def write_state(path, value):
