@@ -895,8 +895,8 @@ settling transition. Preview rows are inert and hidden from accessibility APIs.
 The outgoing rows stay stable during settling, then the latest live data renders
 on completion. Mode changes, resizing, and stale snapshots cancel the motion.
 Swipes reset the page deadline to a full `screen_page_seconds` interval; automatic
-paging then continues. The carousel phase timer is independent and may still
-switch to the map before that interval ends. Automatic page changes wait during
+paging then continues once the 60-second interaction hold expires. The carousel
+phase timer is independent of paging but shares the interaction hold. Automatic page changes wait during
 a list gesture and its settling animation so the swipe cannot skip a page. Swipes preserve the selected
 flight and never act as row taps. Flight-number text uses the map color supplied
 by core, including priority rows; the priority border remains amber.
@@ -908,14 +908,65 @@ After five seconds without a fresh local snapshot, the browser clears the old
 flight rows and reports unavailable data, retrying automatically. Screen-off
 schedules blank the board while collection can continue.
 
+Every non-configuration touch pauses automatic modes and list pages until 60
+seconds after the latest touch activity. Taps on aircraft/rows, empty space,
+the detail panel and its close button, list swipes, map drags and pinches all
+count. Pointer-down and pointer-up send authenticated `POST /api/interaction`
+with an empty JSON object. Active pointer movement extends the browser hold
+immediately and sends at most one backend update per second. Configuration menu,
+overlay and keyboard input neither start nor extend a hold, including the events
+that open/close the overlay. An existing hold can expire while configuration is
+open. Manual paging and map manipulation, telemetry, selection refreshes, stale
+cleanup and schedule blanking retain their existing behavior.
+
+The browser uses a monotonic deadline and retains the displayed scene during
+the hold, covering backend request/polling latency. Automatic paging is gated
+on the same deadline; an overdue page advances on the next render after expiry.
+`BoardServer` coalesces interaction times into one locked value. The tracking
+owner drains it and calls `ScreenRotation.pause()`; HTTP threads never access
+tracking or SQLite. Rotation shifts its epoch by only the actual held interval,
+then resumes the remaining phase time without skipping configured zoom visits.
+The pause survives in-process tracking-session restarts, but a process restart
+clears it. No provider work is triggered by the pause endpoint. HTTP tests check
+Host/origin/token validation and bounded coalescing; browser and rotation tests
+check resumption, repeated touches, manual gestures and configuration exemptions.
+
+Two-finger horizontal swipes navigate modes, left forward and right backward,
+from the map, list or selected-flight panel. Both fingers must travel at least
+80 CSS pixels in the same horizontal direction and at least 1.5 times their
+vertical travel. Separating/closing the fingers by more than 20% (with a 24-pixel
+minimum tolerance) classifies the gesture as a pinch for its entire lifetime.
+Sampling on animation frames coalesces the two pointer updates so parallel
+movement does not appear to be a momentary pinch. Short, vertical, canceled,
+three-finger and configuration gestures never select a new mode. Both pointers
+are consumed through release, preventing row selection or one-finger paging.
+Existing map pinch zoom still receives its pointer updates; changing modes
+cancels its active gesture when the swipe finishes. No aircraft lookup is
+requested by a mode swipe, and the selected-flight panel follows the new view.
+
+`POST /api/mode` accepts only a map/list target and a ±1 direction under the same
+Host/origin/token checks. A 16-command queue preserves request order with
+monotonic IDs. The tracking owner applies `ScreenRotation.choose()`, publishes
+the last applied ID in `scene.manual_request_id`, and starts the chosen phase at
+its beginning under the 60-second interaction hold. The browser adopts the new
+scene only after its request ID is acknowledged in a snapshot; stale responses
+cannot overwrite a newer request, and pending acknowledgments time out after
+five seconds. Manual map visits advance/reverse the configured zoom cycle and
+reset manual map zoom/pan through the usual scene transition. Zero-duration
+views remain disabled. A fixed `scene: map/list` setting can be overridden during
+the interaction hold and resumes afterward; swipes do not rewrite YAML. Tests
+cover forward/backward rotation, cycle wrapping, fixed/disabled views, bounded
+authenticated HTTP commands and browser gesture arbitration.
+
 ### Touchscreen configuration
 
 An invisible 112×56 CSS-pixel button at the top center reveals a menu icon on
 the first tap. The second tap opens configuration; the icon hides again after
 eight seconds if unused. Keyboard focus also reveals the entry point. The modal
 overlay lives outside the rendered scenes and above the selected-flight panel.
-Background polling, map/list rotation, telemetry and list paging continue while
-it is open. Background elements become inert; pointer, click and key handlers
+Background polling and telemetry continue while it is open. Map/list rotation
+and paging continue unless a prior flight-screen touch hold is still active;
+configuration input itself does not pause them. Background elements become inert; pointer, click and key handlers
 exclude configuration events, including the final event that closes the overlay.
 Opening configuration cancels any in-progress list/map gesture without clearing
 the selected flight. Edits and the active category survive scene changes.

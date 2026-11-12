@@ -28,13 +28,53 @@ class ScreenSelectionTests(unittest.TestCase):
         self.worker.join()
         self.server.server_close()
 
-    def post(self, payload=None, **headers):
+    def post(self, payload=None, path='/api/selection', **headers):
         values = {'Content-Type': 'application/json', 'Origin': self.base,
                   'X-Feederboard-Token': self.server.selection_token}
         values.update(headers)
-        request = Request(self.base + '/api/selection', data=json.dumps(
+        request = Request(self.base + path, data=json.dumps(
             payload if payload is not None else dict(hex_id='ABC123')).encode(), headers=values)
         return urlopen(request)
+
+    def test_interaction_pause_requires_authentication_and_coalesces_input(self):
+        for clock in (100, 105):
+            with patch('feederboard.screen.app.time.monotonic', return_value=clock):
+                with self.post({}, path='/api/interaction') as response:
+                    self.assertEqual(response.status, 204)
+        self.assertEqual(self.server.drain_interaction(), 105)
+        self.assertIsNone(self.server.drain_interaction())
+        self.assertEqual(self.server.drain_selections(), [])
+        for headers in ({'Host': 'evil.example'}, {'Origin': 'https://evil.example'}, {'X-Feederboard-Token': 'wrong'}):
+            with self.subTest(headers=headers), self.assertRaises(HTTPError) as error:
+                self.post({}, path='/api/interaction', **headers)
+            self.assertEqual(error.exception.code, 403)
+        with self.assertRaises(HTTPError) as error:
+            self.post({'seconds': 3600}, path='/api/interaction')
+        self.assertEqual(error.exception.code, 400)
+        self.assertIsNone(self.server.drain_interaction())
+
+    def test_mode_requests_are_authenticated_bounded_and_keep_order(self):
+        for index in range(16):
+            with self.post({'mode': 'map' if index%2 else 'list', 'direction': 1}, path='/api/mode') as response:
+                self.assertEqual(response.status, 202)
+                self.assertEqual(json.load(response)['request_id'], index+1)
+        with self.assertRaises(HTTPError) as error:
+            self.post({'mode': 'map', 'direction': 1}, path='/api/mode')
+        self.assertEqual(error.exception.code, 503)
+        self.assertEqual(self.server.drain_modes(), [(index+1, 'map' if index%2 else 'list', 1) for index in range(16)])
+        self.assertEqual(self.server.drain_modes(), [])
+        self.assertEqual(self.server.drain_selections(), [])
+        self.assertIsNotNone(self.server.drain_interaction())
+        for headers in ({'Host': 'evil.example'}, {'Origin': 'https://evil.example'}, {'X-Feederboard-Token': 'wrong'}):
+            with self.subTest(headers=headers), self.assertRaises(HTTPError) as error:
+                self.post({'mode': 'map', 'direction': 1}, path='/api/mode', **headers)
+            self.assertEqual(error.exception.code, 403)
+        for payload in ({'mode': 'off', 'direction': 1}, {'mode': 'map', 'direction': True},
+                        {'mode': 'map', 'direction': 0}, {'mode': 'map', 'direction': -1, 'seconds': 999}):
+            with self.subTest(payload=payload), self.assertRaises(HTTPError) as error:
+                self.post(payload, path='/api/mode')
+            self.assertEqual(error.exception.code, 400)
+        self.assertEqual(self.server.drain_modes(), [])
 
     def test_tap_is_queued_and_deduplicated_without_running_core_on_http_thread(self):
         for _ in range(2):
@@ -86,13 +126,20 @@ class ScreenSelectionTests(unittest.TestCase):
         with patch('feederboard.screen.app.FlightTrackingSession') as tracking, \
                 patch('feederboard.screen.app.BoardServer') as server, \
                 patch('feederboard.screen.app.TileCache'), \
+                patch('feederboard.screen.app.ScreenRotation') as rotation, \
                 patch('feederboard.screen.app.board_snapshot', return_value=dict(screen=True, gathering=True, flights=[])), \
                 redirect_stdout(io.StringIO()):
             session = tracking.return_value.__enter__.return_value
             session.needs_restart.return_value = False
             server.return_value.__enter__.return_value.drain_selections.return_value = ['ABC123', 'DEF456']
+            server.return_value.__enter__.return_value.drain_interaction.return_value = 100
+            server.return_value.__enter__.return_value.drain_modes.return_value = [(11, 'map', 1)]
+            rotation.return_value.update.return_value = dict(mode='list', visit=0)
             self.assertEqual(run(config), 0)
             self.assertEqual(session.refresh_selected.call_args_list, [call('ABC123'), call('DEF456')])
+            rotation.return_value.pause.assert_called_once_with(100)
+            self.assertEqual(rotation.return_value.choose.call_args.args[1:3], ('map', 1))
+            self.assertEqual(server.return_value.__enter__.return_value.publish.call_args.args[0]['scene']['manual_request_id'], 11)
 
 
 if __name__ == '__main__':

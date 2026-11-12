@@ -127,6 +127,7 @@ class ScreenSettingsTests(unittest.TestCase):
                 patch('feederboard.screen.app.board_snapshot', return_value=dict(screen=True, gathering=True, flights=[])), \
                 redirect_stdout(io.StringIO()):
             server.return_value.__enter__.return_value.drain_selections.return_value = []
+            server.return_value.__enter__.return_value.drain_interaction.return_value = None
             self.assertEqual(run(config), 0)
         self.assertEqual(len(sessions), 2)
         self.assertIs(sessions[0][1], sessions[1][1])

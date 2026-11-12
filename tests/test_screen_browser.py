@@ -71,7 +71,7 @@ setTimeout(async () => {
   const rows=()=>[...document.querySelectorAll('[data-flight-id]')];
   const row=id=>document.querySelector(`[data-flight-id="${id}"]`);
   const detail=()=>document.getElementById('flight-detail');
-  const scene=(mode,visit=0)=>{data.scene=mode==='map'?{mode,visit,zoom:5,radius_miles:50}:{mode,visit};render();};
+  const scene=(mode,visit=0)=>{interactionUntil=0;heldScene=null;data.scene=mode==='map'?{mode,visit,zoom:5,radius_miles:50}:{mode,visit};render();};
   const click=(target,x=0,y=0)=>target.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:x,clientY:y}));
   const initialRows=rows().length;
   check('initial panel hidden',!selected()&&detail().hidden);
@@ -128,7 +128,9 @@ setTimeout(async () => {
   document.getElementById('rows').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:19,pointerType:'touch',isPrimary:true,button:0,clientX:listBox.left+250,clientY:listBox.top+20}));
   document.dispatchEvent(new PointerEvent('lostpointercapture',{bubbles:true,pointerId:19}));
   deadline=Date.now()-1;render();
-  check('lost capture resumes automatic paging',page===1&&selected()==='ABC000');
+  check('lost capture preserves interaction pause',page===0&&selected()==='ABC000');
+  interactionUntil=0;render();
+  check('automatic paging resumes after interaction pause',page===1&&selected()==='ABC000');
   changeListPage(-1);
   data.flights[0].altitude_ft=23100; render();
   check('selected telemetry updates',detail().textContent.includes('23,100'));
@@ -328,8 +330,176 @@ setTimeout(async()=>{
 '''
 
 
+PAUSE_PROBE = r'''
+<script>
+setTimeout(async()=>{
+ const checks=[];
+ const check=(name,ok)=>{checks.push({name,ok:!!ok});document.body.dataset.testResults=JSON.stringify({checks,finished:false});};
+ try{
+  let clock=1000;Object.defineProperty(performance,'now',{configurable:true,value:()=>clock});
+  const requests=[];
+  window.fetch=(url,options={})=>{
+   if(options.method==='POST'){requests.push({url,options});return Promise.resolve({ok:true});}
+   return new Promise(()=>{});
+  };
+  data=__SNAPSHOT__;lastSuccess=Date.now();data.updated_at=Date.now()/1000;render();
+  const get=id=>document.getElementById(id),selected=()=>FlightDetail.selected();
+  const pointer=(target,type,id=91,x=30,y=20)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:'touch',isPrimary:true,button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:y}));
+  const tap=target=>{const rect=target.getBoundingClientRect(),x=rect.left+30,y=rect.top+20;pointer(target,'pointerdown',91,x,y);pointer(target,'pointerup',91,x,y);};
+  const interactions=()=>requests.filter(request=>request.url==='/api/interaction');
+  check('rotation starts unpaused',!rotationPaused());
+  data.scene={mode:'map',visit:1,zoom:5,radius_miles:50};
+  tap(document.querySelector('[data-flight-id="ABC000"]'));
+  check('touch holds last rendered scene across pending snapshot',heldScene.mode==='list'&&get('map-scene').hidden);
+  check('flight touch starts sixty second pause',interactionUntil===clock+60000);
+  check('flight selection still works',selected()==='ABC000');
+  check('pause is sent to backend on press and release',interactions().length===2);
+  check('pause requests use local token and fixed duration',interactions().every(request=>request.options.body==='{}'&&!!request.options.headers['X-Feederboard-Token']));
+  const heldPage=page;deadline=Date.now()-1;render();
+  check('automatic list page is held',page===heldPage);
+  data.flights[0].altitude_ft=33100;render();
+  check('live flight telemetry continues while held',get('flight-detail').textContent.includes('33,100'));
+  data.scene={mode:'map',visit:1,zoom:5,radius_miles:50};render();
+  check('in flight scene snapshot does not switch touched list',get('map-scene').hidden&&!get('board').hidden);
+  clock+=59000;render();
+  check('pause is still active before sixty seconds',rotationPaused()&&page===heldPage);
+  tap(document.querySelector('header'));
+  check('empty space touch restarts full pause',interactionUntil===clock+60000);
+  check('empty space tap still closes flight details',!selected());
+  clock+=1001;deadline=Date.now()-1;render();
+  check('repeated touch extends past original expiry',rotationPaused()&&get('map-scene').hidden);
+  changeListPage(1);
+  check('manual page change remains available while held',page===1&&rotationPaused());
+  clock=interactionUntil;render();
+  check('automatic modes resume after inactivity',!rotationPaused()&&!get('map-scene').hidden);
+  tap(get('map-overlay'));
+  check('map background touch also pauses rotation',rotationPaused()&&heldScene.mode==='map');
+  data.scene={mode:'list',visit:2};render();
+  check('map stays visible through incoming list phase',!get('map-scene').hidden&&get('board').hidden);
+  const expiry=interactionUntil,count=interactions().length;
+  clock+=1000;tap(get('settings-trigger'));get('settings-trigger').click();
+  check('revealing configuration does not extend pause',interactionUntil===expiry&&interactions().length===count);
+  tap(get('settings-trigger'));get('settings-trigger').click();
+  check('opening configuration does not extend pause',interactionUntil===expiry&&interactions().length===count&&!get('settings-overlay').hidden);
+  tap(get('settings-dialog'));
+  check('configuration touches do not extend pause',interactionUntil===expiry&&interactions().length===count);
+  clock=expiry+1;render();
+  check('background mode resumes with configuration open',!get('board').hidden&&!get('settings-overlay').hidden);
+  deadline=Date.now()-1;render();
+  check('background automatic pages run during configuration',page===1);
+  get('settings-close').click();
+  check('closing configuration does not start pause',!rotationPaused()&&get('settings-overlay').hidden);
+  tap(document.querySelector('header'));
+  data.screen=false;render();
+  check('schedule blanking still applies during pause',get('board').hidden&&get('map-scene').hidden);
+  data.screen=true;render();
+  check('display returns without ending touch pause',!get('board').hidden&&rotationPaused());
+  const before=interactions().length;const target=document.querySelector('header');
+  pointer(target,'pointerdown',92);clock+=500;pointer(target,'pointermove',92,30,100);clock+=500;pointer(target,'pointermove',92,30,150);
+  check('gesture movement extends pause without per pixel requests',interactionUntil===clock+60000&&interactions().length-before===2);
+  clock+=10;pointer(target,'pointerup',92,30,150);
+  check('release leaves full sixty second pause',interactionUntil===clock+60000);
+  const oldPage=page;clock=interactionUntil;deadline=Date.now()-1;render();
+  check('automatic pages resume after final release pause',page!==oldPage&&!rotationPaused());
+  check('pause does not cause extra flight lookups',requests.filter(request=>request.url==='/api/selection').length===1);
+  document.body.dataset.testResults=JSON.stringify({checks,finished:true});
+ }catch(error){document.body.dataset.testResults=JSON.stringify({checks,finished:true,error:String(error),stack:error.stack});}
+},200);
+</script>
+'''
+
+
+MODE_PROBE = r'''
+<script>
+setTimeout(async()=>{
+ const checks=[];
+ const check=(name,ok)=>{checks.push({name,ok:!!ok});document.body.dataset.testResults=JSON.stringify({checks,finished:false});};
+ try{
+  window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),16);
+  window.cancelAnimationFrame=id=>clearTimeout(id);
+  const requests=[];let sequence=0;
+  window.fetch=(url,options={})=>{
+   if(options.method!=='POST')return new Promise(()=>{});
+   requests.push({url,options});
+   if(url!=='/api/mode')return Promise.resolve({ok:true});
+   const payload=JSON.parse(options.body),id=++sequence;
+   setTimeout(()=>{data.scene={mode:payload.mode,visit:id,zoom:2,radius_miles:25,manual_request_id:id};render();},20);
+   return Promise.resolve({ok:true,json:async()=>({request_id:id})});
+  };
+  data=__SNAPSHOT__;data.updated_at=Date.now()/1000;lastSuccess=Date.now();render();
+  setInterval(()=>{lastSuccess=Date.now();data.updated_at=Date.now()/1000;},500);
+  const get=id=>document.getElementById(id),modes=()=>requests.filter(request=>request.url==='/api/mode');
+  const wait=async condition=>{for(let i=0;i<50&&!condition();i++)await new Promise(resolve=>setTimeout(resolve,20));if(!condition())throw Error('Mode acknowledgment timed out');};
+  document.querySelector('[data-flight-id="ABC000"]').click();
+  const lookups=()=>requests.filter(request=>request.url==='/api/selection').length;
+  const initialLookups=lookups();
+  const gesture=async(target,dx1,dx2=dx1,dy=0,{cancel=false,third=false,restore=false}={})=>{
+   const rect=target.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
+   const send=(type,id,x,y)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:'touch',isPrimary:id===101,button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:y}));
+   const before=modes().length,oldMode=renderedScene.mode;
+   send('pointerdown',101,cx-100,cy);send('pointerdown',102,cx+100,cy);
+   if(third)send('pointerdown',103,cx,cy+100);
+   send('pointermove',101,cx-100+dx1,cy+dy);send('pointermove',102,cx+100+dx2,cy+dy);
+   await new Promise(requestAnimationFrame);
+   if(restore){dx1=-160;dx2=-160;send('pointermove',101,cx-100+dx1,cy);send('pointermove',102,cx+100+dx2,cy);await new Promise(requestAnimationFrame);}
+   send(cancel?'pointercancel':'pointerup',101,cx-100+dx1,cy+dy);
+   if(modes().length>before)check('mode waits for acknowledged snapshot',!!requestedMode&&renderedScene.mode===oldMode);
+   send('pointerup',102,cx+100+dx2,cy+dy);
+   if(third)send('pointerup',103,cx,cy+100);
+   if(modes().length>before)await wait(()=>!requestedMode);
+   check('gesture releases all tracked pointers',modePointers.size===0&&!modeGesture);
+  };
+  check('initial view is list',renderedScene.mode==='list');
+  await gesture(get('rows'),-160);
+  check('two finger swipe left opens map',!get('map-scene').hidden&&get('board').hidden);
+  check('left swipe requests next mode',JSON.parse(modes()[0].options.body).direction===1&&JSON.parse(modes()[0].options.body).mode==='map');
+  check('selected details survive mode swipe',FlightDetail.selected()==='ABC000'&&!get('flight-detail').hidden);
+  check('manual mode remains under interaction hold',rotationPaused()&&heldScene.mode==='map');
+  check('map starts at acknowledged zoom',Math.abs(FlightMap.currentRadius()-25)<.01);
+  await gesture(get('map-overlay'),160);
+  check('two finger swipe right opens list',!get('board').hidden&&get('map-scene').hidden);
+  check('right swipe requests previous mode',JSON.parse(modes()[1].options.body).direction===-1);
+  check('list restarts on first page',page===0);
+  check('two finger swipe did not leave list preview',!document.querySelector('.swipe-preview'));
+  await gesture(get('rows'),-160);
+  const before=modes().length,radius=FlightMap.currentRadius();
+  await gesture(get('map-overlay'),-80,80);
+  check('spreading fingers still zooms map',FlightMap.currentRadius()<radius);
+  check('pinch does not switch mode',modes().length===before&&renderedScene.mode==='map');
+  await gesture(get('map-overlay'),-80,80,0,{restore:true});
+  check('pinch followed by parallel motion stays a pinch',modes().length===before);
+  await gesture(get('map-overlay'),0,0,160);
+  check('vertical two finger gesture does not switch mode',modes().length===before);
+  await gesture(get('map-overlay'),40);
+  check('short two finger gesture does not switch mode',modes().length===before);
+  await gesture(get('map-overlay'),-160,-160,0,{cancel:true});
+  check('canceled gesture does not switch mode',modes().length===before);
+  await gesture(get('map-overlay'),-160,-160,0,{third:true});
+  check('three finger gesture does not switch mode',modes().length===before);
+  await gesture(get('flight-detail'),-160);
+  check('mode swipe works on detail panel',renderedScene.mode==='list'&&FlightDetail.selected()==='ABC000');
+  const menuCount=modes().length,interactions=requests.filter(request=>request.url==='/api/interaction').length;
+  get('settings-trigger').click();get('settings-trigger').click();
+  await gesture(get('settings-dialog'),-160);
+  check('configuration gesture does not change modes',modes().length===menuCount&&!get('settings-overlay').hidden);
+  check('configuration gesture does not extend touch pause',requests.filter(request=>request.url==='/api/interaction').length===interactions);
+  check('mode gestures do not queue selected flight lookups',lookups()===initialLookups);
+  check('mode requests include local token',modes().every(request=>!!request.options.headers['X-Feederboard-Token']));
+  document.body.dataset.testResults=JSON.stringify({checks,finished:true});
+ }catch(error){document.body.dataset.testResults=JSON.stringify({checks,finished:true,error:String(error),stack:error.stack});}
+},200);
+</script>
+'''
+
+
 @unittest.skipUnless(shutil.which('chromium'), 'Chromium is optional for browser integration tests')
 class ScreenBrowserTests(unittest.TestCase):
+    def test_two_finger_swipes_change_modes_without_breaking_pinch_or_selection(self):
+        self.run_probe(MODE_PROBE)
+
+    def test_non_configuration_touch_pauses_modes_and_pages_for_sixty_seconds(self):
+        self.run_probe(PAUSE_PROBE)
+
     def test_touch_selection_layout_and_lifecycle(self):
         self.run_probe(PROBE)
 
