@@ -3,6 +3,73 @@ from feederboard.screen.scenes import ScreenRotation
 
 
 class ScreenRotationTests(unittest.TestCase):
+    def test_manual_modes_advance_and_reverse_zoom_cycle(self):
+        rotation = ScreenRotation()
+        args = (20, 20, (1, 2, 4), 200)
+        rotation.update(100, *args)
+        rotation.choose(105, 'list', 1, *args)
+        self.assertEqual(rotation.update(106, *args)['mode'], 'list')
+        rotation.choose(110, 'map', 1, *args)
+        self.assertEqual(rotation.update(111, *args)['radius_miles'], 100)
+        rotation.choose(115, 'list', -1, *args)
+        previous = rotation.update(116, *args)
+        self.assertEqual((previous['mode'], previous['visit']), ('list', 0))
+        rotation.choose(120, 'map', -1, *args)
+        self.assertEqual(rotation.update(121, *args)['radius_miles'], 200)
+
+    def test_previous_from_first_mode_wraps_and_manual_phase_resumes_after_hold(self):
+        rotation = ScreenRotation()
+        args = (20, 20, (1, 2, 4), 200)
+        rotation.update(100, *args)
+        rotation.choose(105, 'list', -1, *args)
+        self.assertEqual(rotation.update(164, *args)['visit'], 2)
+        self.assertEqual(rotation.update(184, *args)['mode'], 'list')
+        self.assertEqual(rotation.update(185, *args)['radius_miles'], 200)
+
+    def test_manual_mode_temporarily_overrides_fixed_view_and_skips_disabled_views(self):
+        rotation = ScreenRotation()
+        args = (20, 20, (1, 2), 200, 'map')
+        rotation.update(100, *args)
+        rotation.choose(110, 'list', 1, *args)
+        self.assertEqual(rotation.update(169, *args)['mode'], 'list')
+        self.assertEqual(rotation.update(170, *args)['mode'], 'map')
+        rotation.choose(180, 'list', 1, 20, 0, (1, 2), 200)
+        self.assertEqual(rotation.update(181, 20, 0, (1, 2), 200)['mode'], 'map')
+
+    def test_touch_pauses_elapsed_time_then_resumes_without_skipping_visits(self):
+        rotation = ScreenRotation()
+        args = (30, 20, (5, 3, 1), 250)
+        rotation.update(100, *args)
+        rotation.pause(125)
+        self.assertEqual(rotation.update(180, *args)['radius_miles'], 50)
+        self.assertEqual(rotation.update(185, *args)['pause_remaining_seconds'], 0)
+        self.assertEqual(rotation.update(189, *args)['mode'], 'map')
+        self.assertEqual(rotation.update(190, *args)['mode'], 'list')
+        self.assertEqual(rotation.update(210, *args)['radius_miles'], 250/3)
+
+    def test_repeated_touch_extends_pause_and_large_clock_steps_preserve_phase(self):
+        rotation = ScreenRotation()
+        args = (20, 20, (1, 2), 100)
+        rotation.update(100, *args)
+        rotation.pause(130)
+        rotation.update(140, *args)
+        rotation.pause(175)
+        frozen = rotation.update(234, *args)
+        self.assertEqual((frozen['mode'], frozen['elapsed_seconds']), ('list', 10))
+        self.assertEqual(frozen['pause_remaining_seconds'], 1)
+        self.assertEqual(rotation.update(244, *args)['mode'], 'list')
+        self.assertEqual(rotation.update(245, *args)['radius_miles'], 50)
+
+    def test_input_received_just_before_snapshot_does_not_rewind_clock(self):
+        rotation = ScreenRotation()
+        args = (20, 20, (1, 2), 100)
+        rotation.update(100, *args)
+        rotation.update(110, *args)
+        rotation.pause(109)
+        self.assertEqual(rotation.last_update, 110)
+        self.assertEqual(rotation.update(178, *args)['mode'], 'map')
+        self.assertEqual(rotation.update(179, *args)['mode'], 'list')
+
     def test_map_list_then_next_zoom_and_wrap(self):
         rotation = ScreenRotation()
         args = (30, 20, (5, 3, 1), 250)

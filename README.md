@@ -76,6 +76,13 @@ Spread two fingers on the map to zoom in, or pinch them together to zoom out.
 Drag empty map space with one finger to pan. Manual pan and zoom last for the
 current map visit; the next visit restores the configured center and zoom cycle.
 Dragging and pinching keep the selected-flight panel open.
+Swipe horizontally with two fingers to change modes: left for the next view,
+right for the previous view. Keep the fingers the same distance apart to swipe;
+spread or pinch them to zoom the map. Views with zero duration are skipped.
+
+Touching the display pauses automatic mode rotation and list paging for
+60 seconds after your last touch. Manual swipes, map gestures, and live flight
+updates continue. Configuration touches do not start or extend this pause.
 
 Tap an aircraft icon or flight row to open its live details in a compact panel
 at the bottom of the screen. The panel fits its content with a small margin. The panel follows that aircraft across map/list changes

@@ -57,9 +57,10 @@ class ScreenTests(unittest.TestCase):
                                flightaware_daily_limit_usd=2, flightaware_monthly_limit_usd=10)
             snapshot = dict(screen=True, gathering=True, flights=[])
             with self.subTest(fr24=enabled), patch('feederboard.screen.app.FlightTrackingSession') as tracking, \
-                    patch('feederboard.screen.app.BoardServer'), patch('feederboard.screen.app.TileCache') as tiles, \
+                    patch('feederboard.screen.app.BoardServer') as server, patch('feederboard.screen.app.TileCache') as tiles, \
                     patch('feederboard.screen.app.board_snapshot', return_value=snapshot), redirect_stdout(io.StringIO()):
                 tracking.return_value.__enter__.return_value.needs_restart.return_value = False
+                server.return_value.__enter__.return_value.drain_interaction.return_value = None
                 self.assertEqual(run(config), 0)
                 self.assertEqual(tracking.call_args.args[0], config)
                 tiles.assert_called_once_with(config.screen_map_cache_file, config.screen_map_tile_url,

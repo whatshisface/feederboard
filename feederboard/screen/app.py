@@ -138,6 +138,9 @@ class BoardServer(ThreadingHTTPServer):
         self._visible_hexes = set()
         self._selection_available = False
         self._published_at = 0
+        self._interaction_at = None
+        self._mode_requests = queue.Queue(maxsize=16)
+        self._mode_sequence = 0
         self._map_js = Path(__file__).with_name('map.js').read_bytes()
         self._detail_js = Path(__file__).with_name('detail.js').read_bytes()
         self._detail_css = Path(__file__).with_name('detail.css').read_bytes()
@@ -181,6 +184,32 @@ class BoardServer(ThreadingHTTPServer):
                 self._selection_pending.discard(hex_id)
                 pending.append(hex_id)
         return pending
+
+    def note_interaction(self):
+        with self._lock:
+            # Coalesce input in bounded storage; only the owner adjusts rotation.
+            self._interaction_at = time.monotonic()
+
+    def drain_interaction(self):
+        with self._lock:
+            touched, self._interaction_at = self._interaction_at, None
+            return touched
+
+    def queue_mode(self, mode, direction):
+        with self._lock:
+            if self._mode_requests.full():
+                return None
+            self._mode_sequence += 1
+            self._mode_requests.put_nowait((self._mode_sequence, mode, direction))
+            self._interaction_at = time.monotonic()
+            return self._mode_sequence
+
+    def drain_modes(self):
+        with self._lock:
+            requests = []
+            while not self._mode_requests.empty():
+                requests.append(self._mode_requests.get_nowait())
+            return requests
 
 
 class BoardHandler(BaseHTTPRequestHandler):
@@ -261,7 +290,7 @@ class BoardHandler(BaseHTTPRequestHandler):
         if self.path == '/api/settings' and self.server.control is not None:
             self.save_settings()
             return
-        if self.path != '/api/selection':
+        if self.path not in {'/api/selection', '/api/interaction', '/api/mode'}:
             self.send_error(404)
             return
         try:
@@ -269,6 +298,29 @@ class BoardHandler(BaseHTTPRequestHandler):
             if not 0 < length <= 512 or self.headers.get_content_type() != 'application/json':
                 raise ValueError
             request = json.loads(self.rfile.read(length))
+            if self.path == '/api/mode':
+                if (not isinstance(request, dict) or set(request) != {'mode', 'direction'}
+                        or request['mode'] not in ('map', 'list')
+                        or type(request['direction']) is not int or request['direction'] not in (-1, 1)):
+                    raise ValueError
+                sequence = self.server.queue_mode(request['mode'], request['direction'])
+                payload = json.dumps({'request_id': sequence}).encode('utf-8')
+                self.send_response(202 if sequence is not None else 503)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if self.path == '/api/interaction':
+                if request != {}:
+                    raise ValueError
+                self.server.note_interaction()
+                self.send_response(204)
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             if (not isinstance(request, dict) or set(request) != {'hex_id'}
                     or not isinstance(request['hex_id'], str)
                     or not re.fullmatch(r'[A-Fa-f0-9]{6}', request['hex_id'])):
@@ -345,17 +397,27 @@ def run(config):
         cleanup.callback(server.shutdown)
         logging.info('Screen available at http://127.0.0.1:%s', config.screen_port)
         rotation = ScreenRotation()
+        manual_request_id = 0
         while not shutdown.is_set():
             config, revision = control.settings()
             with FlightTrackingSession(config, control=control, revision=revision, shutdown=shutdown) as session:
                 while not shutdown.is_set() and not session.needs_restart():
                     session.poll()
+                    touched = server.drain_interaction()
+                    if touched is not None:
+                        rotation.pause(touched)
+                    for sequence, mode, direction in server.drain_modes():
+                        rotation.choose(time.monotonic(), mode, direction, config.map_duration_seconds,
+                                        config.list_duration_seconds, config.map_zoom_levels,
+                                        config.map_radius_miles, config.scene)
+                        manual_request_id = sequence
                     for hex_id in server.drain_selections():
                         session.refresh_selected(hex_id)
                     snapshot = board_snapshot(session, config)
                     snapshot['scene'] = rotation.update(time.monotonic(), config.map_duration_seconds,
                                                         config.list_duration_seconds, config.map_zoom_levels,
                                                         config.map_radius_miles, config.scene)
+                    snapshot['scene']['manual_request_id'] = manual_request_id
                     enrich_scene(session, config, snapshot)
                     server.publish(snapshot)
                     if config.once:
