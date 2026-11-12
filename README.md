@@ -281,9 +281,14 @@ tail -n 20 ~/Library/Logs/FeederboardFlighty/{sync,error}.log
 .venv/bin/python -m feederboard.flighty.macos uninstall
 ```
 
-Background Python may need its own macOS permission to read Flighty's container,
-even when Terminal can read it. See [background operation and troubleshooting](docs/DEVELOPMENT.md#macos-background-operation)
-if status reports an error.
+The installer creates `~/Applications/Feederboard Flighty.app`. In **System
+Settings → Privacy & Security**, allow this app in **Full Disk Access** and
+**Local Network**. Use ⌘⇧G in the app picker to enter `~/Applications`; select
+**Feederboard Flighty.app**. Then request a fresh run with `macos run-now`.
+Terminal/Python permissions alone do not establish this background app's access.
+Existing installations can run `.venv/bin/python -m feederboard.flighty.macos repair`
+to update their launcher. First-time app builds need the Xcode Command Line Tools
+(`xcode-select --install` if missing). See [background troubleshooting](docs/DEVELOPMENT.md#macos-background-operation).
 
 ## Start on boot
 

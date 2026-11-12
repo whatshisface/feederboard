@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from .app import error_message, load_settings, read_flights
+from .bundle import BUNDLE_ID, ensure_bundle
 from .health import health_report
 from .sync import BoardClient
 
@@ -17,15 +18,32 @@ from .sync import BoardClient
 LABEL = 'local.feederboard.flighty'
 
 
-def launchagent(config_path, settings, log_directory):
+def python_bundle_identifier():
+    """Associate framework Python with its real app, not an invented identity."""
+    info = Path(sys.base_prefix) / 'Resources' / 'Python.app' / 'Contents' / 'Info.plist'
+    try:
+        identifier = plistlib.loads(info.read_bytes()).get('CFBundleIdentifier')
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return identifier if isinstance(identifier, str) and identifier else None
+
+
+def launchagent(config_path, settings, log_directory, *, launcher=None):
     """Preserve the venv interpreter path: resolving its symlink loses the venv."""
-    return dict(Label=LABEL,
+    definition = dict(Label=LABEL,
                 ProgramArguments=[os.path.abspath(sys.executable), '-u', '-m', 'feederboard.flighty',
                                   'sync', '--config', str(config_path)],
                 WorkingDirectory=str(config_path.parent), RunAtLoad=True,
                 StartInterval=settings['interval_seconds'], ProcessType='Background', Umask=0o077,
                 StandardOutPath=str(log_directory / 'sync.log'),
                 StandardErrorPath=str(log_directory / 'error.log'))
+    identifier = python_bundle_identifier()
+    if launcher:
+        definition['ProgramArguments'].insert(0, str(launcher))
+        definition['AssociatedBundleIdentifiers'] = [BUNDLE_ID]
+    elif identifier:
+        definition['AssociatedBundleIdentifiers'] = [identifier]
+    return definition
 
 
 def launchctl(*args, check=True):
@@ -37,7 +55,7 @@ def launchctl(*args, check=True):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Manage the Flighty macOS login agent.')
-    parser.add_argument('command', choices=('install', 'status', 'run-now', 'uninstall'))
+    parser.add_argument('command', choices=('install', 'repair', 'status', 'run-now', 'uninstall'))
     parser.add_argument('--config', default='flighty.yaml')
     args = parser.parse_args(argv)
     if sys.platform != 'darwin':
@@ -81,10 +99,24 @@ def main(argv=None):
         BoardClient(settings['board_url'], token)
         if not settings['board_token']:
             raise ValueError('Set board_token in flighty.yaml; a LaunchAgent does not inherit your shell token')
-        flights = read_flights(settings)
+        flights = None
+        if args.command == 'repair':
+            # A repair process (e.g. a developer tool) may not share Terminal's
+            # or the agent's container permission. Only skip source preflight
+            # for our existing agent bound to this exact configuration.
+            if not plist.is_file():
+                raise ValueError('No installed Flighty agent to repair; use install first')
+            existing = plistlib.loads(plist.read_bytes())
+            arguments = existing.get('ProgramArguments', [])
+            if (existing.get('Label') != LABEL or '--config' not in arguments
+                    or arguments[arguments.index('--config') + 1:] != [str(config)]):
+                raise ValueError('Installed agent uses another configuration; refusing to replace it')
+        else:
+            flights = read_flights(settings)
         logs.mkdir(parents=True, exist_ok=True, mode=0o700)
         plist.parent.mkdir(parents=True, exist_ok=True)
-        definition = plistlib.dumps(launchagent(config, settings, logs))
+        launcher = ensure_bundle()
+        definition = plistlib.dumps(launchagent(config, settings, logs, launcher=launcher))
         # Our fixed label is the only service this installer replaces.
         if launchctl('print', target, check=False).returncode == 0:
             launchctl('bootout', target)
@@ -94,7 +126,11 @@ def main(argv=None):
         launchctl('enable', target)
         launchctl('bootstrap', domain, str(plist))
         print(f'Installed {plist}; syncs at login and every {settings["interval_seconds"]} seconds.')
-        print(f'Live-source preflight found {len(flights)} upcoming records. Logs: {logs}')
+        if flights is not None:
+            print(f'Live-source preflight found {len(flights)} upcoming records. Logs: {logs}')
+        else:
+            print(f'Existing agent repaired; live-source access is checked by its next sync. Logs: {logs}')
+        print(f'Privacy app: {launcher.parents[2]}; allow this app in Full Disk Access and Local Network.')
         print('Check macos status after the first sync; launchd source permissions may differ from Terminal.')
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
