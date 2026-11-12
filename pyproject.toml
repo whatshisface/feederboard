@@ -28,6 +28,7 @@ include-package-data = false
 include = ["feederboard*"]
 
 [tool.setuptools.package-data]
+"feederboard.flighty" = ["launcher.c"]
 "feederboard.led" = ["web.html"]
 "feederboard.screen" = ["board.html", "map.js", "detail.js", "detail.css", "settings.js", "settings.css"]
 "feederboard.core" = ["assets/*.json", "assets/*.geojson", "assets/README.md", "assets/airline-logos/flightaware_logos/*.png", "assets/airline-logos/radarbox_logos/AIB.png", "assets/airline-logos/radarbox_logos/RCH.png", "assets/airline-logos/radarbox_banners/BBA.png", "assets/airline-logos/fr24_banners/EMB.png", "assets/airline-logos/fr24_banners/GLF.png"]
