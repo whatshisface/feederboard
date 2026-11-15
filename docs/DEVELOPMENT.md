@@ -1357,231 +1357,30 @@ map coverage are unchanged.
 
 ## Flighty priority companion
 
-`feederboard.flighty` is a separate Mac-side application, with its own
-`flighty.yaml` (full commented example: `flighty.example.yaml`). It uses the
-existing board HTTP interface, and does not start SBS receivers, enrichment
-providers, LED drivers, or tracking workers locally. The `feederboard-flighty`
-console command and `python -m feederboard.flighty` are equivalent.
+The Mac companion lives in the separate
+[feederboard-remotes repository](https://github.com/whatshisface/feederboard-remotes), under
+`feederboard_remotes.flighty`. It has no Python dependency on this repository.
+Source mapping, ownership recovery, and macOS background-operation details are
+maintained in that repository's `docs/DEVELOPMENT.md`.
 
-### Source access and database mapping
+### Remote priority API contract
 
-The live source defaults to
-`~/Library/Containers/com.flightyapp.flighty/Data/Documents`, in the signed-in
-user's Library rather than the system-level `/Library/Containers`. The current
-GRDB schema and extraction were verified against a user-provided Documents copy.
-The active store is `MainFlightyDatabase.db`, not the older Core Data store
-`Flighty.sqlite`, which can coexist in the same folder. Live directory access
-from the agent remained blocked by macOS; a successful copy preview establishes
-schema compatibility, not ongoing live access.
+The companion authenticates with the board's `web_token` using a Bearer token.
+GET `/api/state` returns `config.priority_flights` and an integer `revision`.
+POST `/api/config` accepts `{"config":{"priority_flights":[...]},"revision":N}`
+and returns `{"ok":true,"revision":N+1}`. The update preserves other settings
+and uses the normal save path, which briefly restarts tracking workers.
+Stale revisions return HTTP 400 containing `Configuration changed`; invalid
+authentication returns HTTP 401. The board accepts up to 256 priority callsigns.
+Keep this contract compatible with independently installed remotes.
+`tests/test_remote_priority_api.py` verifies the real server without importing
+companion code. The companion separately tests its HTTP client and sync logic.
 
-The default `source_database` is `MainFlightyDatabase.db`. Empty `source_query`
-selects `FLIGHTY_QUERY` in `flighty/source.py`, with `timestamp_format: unix`.
-It joins the enabled main `Account`, its `User`, `UserFlight`, `Flight`, and
-`Airline` (all within the same `accountId`). It includes non-random, non-archived,
-undeleted memberships and undeleted flights. Local records with
-`UserFlight.userId = User.remoteId` and `isMyFlight = 1` are classified as `self`.
-Connected-friend passenger records require `isMyFlight = 1` and an undeleted
-incoming `ConnectedFriendRelationship` from that passenger to the local user
-with `senderHidingFlights = 0`; an outgoing invite alone does not establish
-access to a friend's flights.
-
-The default `include_manually_tracked_flights: true` also includes local-user
-records with `isMyFlight = 0` and `importSource = 'MANUAL'`, classified as `friend`.
-This is the representation verified for the user-identified friend flight
-AA4582 in a refreshed Documents copy. These records are not connected-friend
-passenger records, so requiring `isMyFlight = 1` globally incorrectly excluded
-them. This policy includes any manually tracked non-personal flight, even if
-it is not actually a friend's trip; set the option to `false` to use
-`PASSENGER_FLIGHTY_QUERY` and retain only explicit passenger/sharing records.
-Other non-personal imports and random flights remain excluded. An explicit
-custom `source_query` defines its own membership policy and overrides this flag.
-`UserManualFlight` and `ManualFlight` use equivalent membership filtering.
-Cancellations are read from
-`isCancelled`. The departure uses `departureScheduleGateOriginal`, falling back
-to `lastKnownDepartureDate`; verified values are Unix seconds. Commercial
-numbers combine `Airline.iata` (or ICAO if IATA is absent) with `Flight.number`.
-The adapter never reads tokens, bookings, passenger names, or contact details.
-
-`inspect` discovers SQLite files by header, reports tables/views and columns,
-and prints no flight/traveler rows. Configure `source_database` relative to
-`source_root` (absolute paths also work). `--source-root PATH` overrides the root
-for one command, resolving the database underneath it; this supports copy
-verification without rewriting the live configuration. Use current copies for
-inspection, not unattended syncing from an aging snapshot. If a future Flighty
-version changes the schema, extraction must fail rather than clear priorities.
-Custom `source_query` may adapt another schema; its projection must contain:
-
-| Column | Contract |
-| --- | --- |
-| `flight_number` | Complete commercial number, such as `AA123` or `BA456`; airline prefix is required. |
-| `departure_utc` | Scheduled departure with an explicit UTC offset, or numeric seconds in the configured epoch. |
-| `traveler_kind` | Explicit `self` or `friend` passenger membership; other values are excluded. |
-| `cancelled` | Explicit integer `0` or `1`; canceled flights are excluded. |
-
-The query is a version-specific source adapter. Tracking a flight does not
-establish passenger membership; manually tracked flights are included by an
-explicit policy setting. A custom query should reflect the intended scope and
-handle deleted memberships and friend sharing explicitly. No
-Flighty network requests or credential extraction are used.
-
-SQLite connections use `mode=ro`, query-only protection, a five-second lock
-timeout, and a ten-second query progress budget. They retain normal WAL behavior
-so committed records from a running Flighty are visible; do not use immutable
-mode or copy only the main database file. Each extraction uses a single SELECT
-snapshot. A 100,000-row cap guards accidental unbounded queries.
-
-`timestamp_format` selects `iso8601`, Unix seconds since 1970, or Apple seconds
-since 2001. Epochs are explicit, never guessed. The rolling window is
-`now <= departure < now + days`, with timezone-aware UTC instants. Date-only or
-offset-free ISO values fail extraction. Records deduplicate by flight number,
-departure, and traveler kind; board priorities deduplicate by number, since its
-existing priority interface has no flight-date scope. That means another sighting
-of the same commercial number can also match during the seven-day window.
-
-### Board synchronization and ownership
-
-`preview` reads only Flighty and prints upcoming numbers, departure timestamps,
-and self/friend category, without traveler names. `sync` runs once; `watch`
-refreshes every `interval_seconds` (default 300). Use the existing board
-`web_token`, either in the ignored YAML or `FEEDERBOARD_WEB_TOKEN`. Bearer tokens
-are sent only to the configured origin; HTTP redirects are rejected. As with
-the board panel, HTTP is intended for a trusted local network or SSH tunnel.
-
-Each update GETs `/api/state` and POSTs only
-`{"config":{"priority_flights":[...]},"revision":N}` to `/api/config`.
-Unchanged lists cause no save/restart. Stale revisions retry up to three times,
-merging the latest manual changes. Other board settings are untouched, but the
-existing configuration-save path still briefly restarts board tracking workers.
-Flights with cached commercial numbers/codeshares match according to the normal
-priority rules above; the companion makes no paid flight identity lookups.
-
-The owner-only `state_file` records the board origin and numbers introduced by
-this companion. Preexisting matching manual priorities are never claimed. A
-successful empty extraction retires owned priorities while keeping manual ones.
-Source/parse failures prevent all board updates. The app records ownership intent
-atomically before a remote write, then commits current ownership after the board
-acknowledges it. This allows recovery after a timeout or crash between sending
-and local bookkeeping. Ambiguous writes cannot distinguish a later manual
-addition of the same number; avoid manually adding a number already managed by
-the companion. Preserve the state file across runs and use one per board. A
-nonblocking file lock prevents competing processes from racing the same state.
-Deleting the state forfeits ownership knowledge; it does not remove remote entries.
-
-Extraction/sync tests use inspected-schema fixtures, live WAL databases and board responses to
-verify membership filtering, boundary instants, cancellations, readonly behavior,
-manual-priority preservation, expiry, conflict retry, and failed-write recovery:
-
-```sh
-python3 -m unittest discover -s tests -p test_flighty.py -v
-```
-
-### macOS background operation
-
-`python -m feederboard.flighty.macos install` creates a per-user LaunchAgent
-`~/Library/LaunchAgents/local.feederboard.flighty.plist`. This is the timed-job
-model recommended in [Apple's launchd guide](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/ScheduledJobs.html).
-It starts `sync` once at load/login, then every `interval_seconds` using
-`StartInterval`. It does not run a permanently resident `watch` process or need
-root. The Mac must be awake and the user logged in. Interval firings missed
-during sleep are skipped; the next interval runs after wake. Flighty must also
-keep its local data synced; this companion does not launch or refresh Flighty.
-
-The installer validates the YAML, token presence, and local extraction before
-registering the agent. `macos repair` may update an already-installed agent for
-the same exact config without reading the source in the repairing process;
-Terminal, developer tools, and launchd can have different container permissions.
-It refuses to repair another config's job. It does not call the board during preflight, but
-the agent's immediate first run saves remote priorities. It captures the current
-Python interpreter's absolute path without resolving the venv symlink, the
-absolute config path, config-directory working directory, and log paths.
-The installer builds a small native parent in
-`~/Applications/Feederboard Flighty.app`, with bundle ID `local.feederboard.flighty`.
-The app is selectable in macOS privacy settings and is registered with
-LaunchServices. Its `Info.plist` includes `NSLocalNetworkUsageDescription`, and
-the agent declares `AssociatedBundleIdentifiers` for this app per
-[Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
-The native executable spawns the venv worker and waits for it, retaining a real
-bundled responsible parent. It propagates worker exit codes and termination
-signals. It does not exec the Python launcher or copy Python's binary/UUID.
-
-The wrapper is compiled with the local Xcode Command Line Tools and ad-hoc
-signed for local use. No downloaded executable or new Python runtime is added.
-An existing wrapper with the same source hash is verified/reused, preserving
-its code identity when configuration or interpreter paths change. Rebuilding a
-changed wrapper or moving its app can require renewed macOS permission. Apple
-recommends an Apple-issued signing identity for reliably tracking distributed
-apps; local ad-hoc signing does not provide that distribution guarantee. An
-unrelated app at the target path is never overwritten. The launcher C source is
-included in the Python package. Uninstall retains the selectable app and logs,
-as well as configuration/state; it does not alter privacy preferences.
-
-The plist contains no token; background processes do not inherit a Terminal
-shell's token environment variable, so use `board_token` in the ignored YAML.
-Each run reloads config and exits, so edits apply on the next run. Reinstall
-after changing interval, interpreter/venv, or config location. Do not move or
-delete that venv while the agent is installed.
-
-`macos status` reports whether launchd has registered the job, its state and last
-exit code when available, then persistent sync health. Its overall `healthy`
-also requires a loaded job and no known nonzero last exit code, so a recent
-foreground success cannot mask a failed background run. A waiting/not-running job
-is normal between runs. `macos run-now` kickstarts a sync without killing an
-existing one; `macos uninstall` unloads this fixed service and removes its plist,
-retaining config, ownership, status, and logs. A second sync/watch using the same
-ownership state is still rejected by the existing process lock.
-
-`sync` and `watch` atomically write owner-only `status_file` JSON (default
-`flighty-status.json`). It records attempt/completion times, last successful
-sync time, submitted Flighty numbers, whether a save was needed, and a sanitized
-latest error. Failed attempts retain the previous success time/list but report
-`state: error`. An unchanged board and a valid zero-flight result both count as
-successful syncs. No credentials or traveler names are saved there. Status is
-scoped to the board origin and source path, preventing a status from another
-configuration being reported as current.
-
-`python -m feederboard.flighty status` reads status only, contacting neither
-Flighty nor the board. It exits zero only if a success exists, the latest attempt
-has not failed, and success age is at most `max(900, 3 * interval_seconds)`.
-Otherwise it returns one, suitable for a monitoring script. A recent success
-while another attempt is in progress remains healthy until it becomes stale.
-This confirms completed API synchronization, not physical panel rendering or
-freshness of Flighty's upstream cloud data. Config parse/lock failures occurring
-before an attempt are visible in stderr and launchd's last exit code; an old
-success eventually becomes stale.
-
-Stdout/stderr go to `~/Library/Logs/FeederboardFlighty/sync.log` and `error.log`.
-These are low-volume, append-only logs; they are retained on uninstall and can
-be archived/truncated manually if needed. Runtime state lives alongside config
-by default. On a background-only failure, inspect these logs and `macos status`:
-an SQLite `OperationalError` may mean the source path is wrong or macOS denied
-container access. Terminal permission is not proof that launchd's Python has
-access. Grant Full Disk Access to **Feederboard Flighty.app**, not just Terminal
-or the underlying Python interpreter; the installer does not change OS privacy
-settings. A source-read
-failure leaves remote priorities unchanged. Do not work around it by scheduling
-sync against an aging copied database.
-
-A reachable board can still fail from launchd with `EHOSTUNREACH` (macOS errno
-65) when Local Network privacy blocks the app. Full Disk Access and Local
-Network are independent permissions. A successful foreground request cannot
-prove background permission: Terminal's children are exempt from the local
-network gate, but LaunchAgents are not. A real observed failure had both a
-`Local network allowed by preference for Python` log and blocked notifications
-for the running Python UUID; associating the shared Homebrew Python alone and
-retrying was insufficient. The dedicated app gives this service its own
-responsible identity, rather than sharing permissions with arbitrary Python
-installations. The user must approve this new app in both privacy categories.
-
-Board connection failures now retain a sanitized errno/type and OS description,
-without dumping arbitrary URL errors that may contain proxy credentials. On
-macOS, GET requests encountering host/network-unreachable or permission errors
-retry after 1, 2, 4, 8 and 15 seconds. This keeps a short-lived agent alive for
-network-privacy evaluation/approval, as TN3179 requires. Retries are bounded and
-never applied to an ambiguous config POST; its existing revision/ownership
-reconciliation remains authoritative. An explicit HTTP rejection or invalid
-JSON is not treated as a transport failure. After approving access, use
-`macos run-now` and require a successful recent `macos status` before declaring
-the background setup verified.
+Existing installations must retain their ownership state when moving to the
+new repository; otherwise the companion loses knowledge of priorities it owns.
+Stop the old login agent before copying runtime files. The new module is
+`feederboard_remotes.flighty`; the command remains `feederboard-flighty` and the
+macOS app identity and launchd label remain `local.feederboard.flighty`.
 
 ## YAML configuration and comment preservation
 
