@@ -92,6 +92,7 @@ def parse_friends_flights(value):
 
 @dataclass(frozen=True)
 class AppConfig:
+    board_name: str = 'Feederboard'
     peer_enabled: bool = False
     peer_token: str = ''
     peer_host: str = '0.0.0.0'
@@ -224,6 +225,11 @@ class AppConfig:
                     raise ValueError(f'{field.name} must be true or false (without quotes)')
             elif not isinstance(value, str):
                 raise ValueError(f'{field.name} must be a string')
+        name = self.board_name.strip()
+        if (not name or len(name.encode('utf-8')) > 63
+                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in name)):
+            raise ValueError('board_name must contain 1-63 UTF-8 bytes without control characters')
+        object.__setattr__(self, 'board_name', name)
         import ipaddress
         try:
             ipaddress.IPv4Address(self.peer_host)

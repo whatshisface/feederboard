@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import logging
 from pathlib import Path
 import socket
@@ -18,6 +19,22 @@ from .peer_protocol import Authentication, MAX_BODY, PATH, SCAN_PATH, decode, en
 log = logging.getLogger(__name__)
 SERVICE = '_feederboard._tcp.local.'
 MAX_PEERS = 8
+
+
+def discovery_properties(config, node):
+    """Extend the cache advertisement with a LAN-accessible control API endpoint."""
+    properties = {'version': '1', 'node': node}
+    host = config.web_host.strip()
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host.rstrip('.').lower() == 'localhost'
+    if config.web_enabled and not loopback:
+        properties['web_port'] = str(config.web_port)
+        # A wildcard bind uses the addresses already carried by the service.
+        if host != '0.0.0.0':
+            properties['web_host'] = host
+    return properties
 
 
 class PeerRequestError(ValueError):
@@ -244,10 +261,10 @@ class PeerCache:
                     addresses = [self.config.peer_host]
                 if not addresses:
                     raise OSError('no LAN address available for discovery')
-                self._info = ServiceInfo(SERVICE, f'{self.node}-{self.config.peer_port}.{SERVICE}',
+                self._info = ServiceInfo(SERVICE, f'{self.config.board_name}.{SERVICE}',
                                          addresses=[socket.inet_aton(address) for address in addresses],
                                          port=self._server.server_port,
-                                         properties={'version': '1', 'node': self.node})
+                                         properties=discovery_properties(self.config, self.node))
                 self._zc.register_service(self._info, allow_name_change=True)
             self._browser = ServiceBrowser(self._zc, SERVICE, Listener())
         except (OSError, RuntimeError):

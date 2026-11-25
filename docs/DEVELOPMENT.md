@@ -1306,6 +1306,35 @@ The panel includes:
   current UTC day. Unique counters cap at 65,536 each to bound memory. API counters
   persist in the selected cache database; observation totals reset on process restart.
 
+The authenticated `GET /api/state` response's `status.flights` rows also expose
+cached telemetry for remote companions. Existing identity fields remain unchanged.
+`hex_id` is the stable aircraft key; `list_flight` uses the display list alias,
+and `airline_icao`, `logo_key`, `manufacturer_key`, and `service_key` identify
+the same local artwork choices used by the display. Logo keys are bare identifiers,
+not download URLs; the LED control server does not serve artwork. Rows include
+`aircraft_type`, `registration`, raw `origin`/`destination`, `latitude`/`longitude`,
+`altitude_ft`, `speed_kts`, `track_deg`, `vertical_rate_fpm`, `on_ground`,
+`distance_nm`, `bearing_deg`, and ISO-8601 `last_seen`/`position_seen` timestamps.
+Unknown or non-finite telemetry is JSON null. Bearings and tracks are degrees
+clockwise from true north. `color` is the three-channel RGB display accent,
+including local overrides. Serialization performs no provider lookups; nearest
+selection supplies distance and bearing from the configured receiver location.
+
+Selected-flight trails use authenticated `GET /api/flights/{hex_id}/trail` with
+an optional opaque `cursor` query parameter. `status.trail_api_version: 1`
+advertises support. Ordinary state responses never contain trail coordinates.
+The first request, an expired cursor, a different aircraft cursor, or a restarted
+process returns `reset: true` and all available cached points (at most 64).
+Responses contain `cursor`, `reset`, `remove_prefix`, `remove_suffix`, and
+`points` (latitude/longitude pairs). For a delta, remove the indicated prefix,
+then suffix, then append points. Suffix removal replaces an unsampled moving
+endpoint without retransmitting earlier history. Unchanged responses reuse their
+cursor and have empty points and zero removals. The service retains 128 cursor
+snapshots globally; an expired cursor safely resets. Trails include all positions
+still cached by the tracker, independent of map-details and display filtering,
+and initiate no metadata or provider requests. Untracked aircraft return 404;
+the companion should retain its last trail. Malformed queries return 400.
+
 Changing web host/port/token requires reconnecting at the new address with the new
 credentials. Disabling `web_enabled` closes the server; to enable it again, edit
 YAML and restart. `once` and `diagnose` are command-line/launch conveniences;
@@ -1431,6 +1460,14 @@ inside one transaction. The shared `FlightTrackingSession` owns the service,
 so both LED and touchscreen front ends use it. There is no shared database file
 over the network and no peer endpoint for writes, configuration, or provider calls.
 
+The `_feederboard._tcp.local.` service keeps its cache port and version/node TXT
+fields. When web controls are enabled on a non-loopback bind, it also publishes
+`web_port` and, for a specific bind address, `web_host`. For `0.0.0.0`, clients
+use the service's resolved addresses with `web_port`. Disabled or loopback-only
+web controls publish neither field. API clients must not use the cache port or
+assume a default API port when these fields are absent. No tokens are published.
+Configuration changes recreate the tracking session and its advertisement.
+
 ### Lookup and data policy
 
 Normal enrichment and touch-selected refresh consult peers before external
@@ -1535,6 +1572,14 @@ without payloads or authentication material. Tests in `test_peer_cache.py` cover
 real two-node exchanges, no-provider cache hits, tamper/wrong-token/replay,
 transactional rejection, provenance/expiry, and conflict handling.
 
+
+### Board discovery name
+
+`board_name` defaults to `Feederboard`. Remote apps can save it through
+`POST /api/config`. The next tracking session advertises the new name using
+Bonjour. Names are trimmed and may contain 1–63 UTF-8 bytes without control
+characters. Bonjour resolves duplicate names while the node TXT field keeps
+each board's cache identity stable.
 
 ### One-time cache synchronization
 

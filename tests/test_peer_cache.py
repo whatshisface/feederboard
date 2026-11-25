@@ -17,7 +17,7 @@ from feederboard.core.config import AppConfig, build_parser, load_config
 from feederboard.core.control import ControlState
 from feederboard.core.marketing import MarketingCarrierResolver, SelectedFlightResolver
 from feederboard.core.models import FlightMetadata
-from feederboard.core.peer_cache import PeerCache
+from feederboard.core.peer_cache import PeerCache, discovery_properties
 from feederboard.core.peer_protocol import Authentication, PATH, MAX_BODY, decode, encode
 from feederboard.core import peer_records as records
 
@@ -356,6 +356,20 @@ class NetworkTests(unittest.TestCase):
 
 
 class DiscoveryAndLifecycleTests(unittest.TestCase):
+    def test_api_endpoint_advertisement(self):
+        for enabled, host, expected in (
+            (True, '0.0.0.0', {'web_port': '9123'}),
+            (True, '192.168.1.25', {'web_host': '192.168.1.25', 'web_port': '9123'}),
+            (False, '0.0.0.0', {}),
+            (True, '127.0.0.1', {}),
+            (True, '127.0.0.2', {}),
+            (True, 'localhost', {}),
+        ):
+            with self.subTest(enabled=enabled, host=host):
+                cfg = config('unused.db', web_enabled=enabled, web_host=host, web_port=9123, web_token='test-web-token')
+                self.assertEqual(discovery_properties(cfg, 'node-id'),
+                                 {'version': '1', 'node': 'node-id', **expected})
+
     def test_discovery_registers_no_secrets_and_validates_candidates(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -365,7 +379,8 @@ class DiscoveryAndLifecycleTests(unittest.TestCase):
             path = Path(folder) / 'cache.db'
             db = CacheDatabase(str(path), None, None)
             self.addCleanup(db.close)
-            peer = PeerCache(config(path, peer_host='127.0.0.1', peer_port=unused_port()))
+            peer = PeerCache(config(path, peer_host='127.0.0.1', peer_port=unused_port(),
+                                    web_enabled=True, web_host='192.168.1.25', web_port=9123, web_token='test-web-token'))
             self.addCleanup(peer.close)
             peer.start(db)
             with patch('zeroconf.Zeroconf') as zc_factory, patch('zeroconf.ServiceBrowser') as browsing:
@@ -374,6 +389,9 @@ class DiscoveryAndLifecycleTests(unittest.TestCase):
                 info = zc.register_service.call_args.args[0]
                 self.assertNotIn(TOKEN.encode(), repr(info.properties).encode())
                 self.assertEqual(info.type, SERVICE)
+                self.assertEqual(info.port, peer._server.server_port)
+                self.assertEqual(info.properties[b'web_host'], b'192.168.1.25')
+                self.assertEqual(info.properties[b'web_port'], b'9123')
                 listener = browsing.call_args.args[2]
                 zc.get_service_info.return_value = SimpleNamespace(
                     properties={b'version': b'1', b'node': b'f' * 32}, port=8787,
