@@ -1355,6 +1355,24 @@ refreshes the list ranking; flight rotation keeps the current dwell before
 advancing. Explicit `pin` selects that aircraft during the single phase without interrupting the map/list cycle. Map positions and
 map coverage are unchanged.
 
+### Friends flights
+
+`friends_flights` maps flight identifiers to integer UTC Unix expiration
+seconds. The board checks expiration during selection, including while it
+is running offline. Expired entries can remain stored until the owner or user
+removes them. Active friends rank ahead of standing priorities, with distance
+breaking ties within each group. A flight on both lists uses friends styling
+until it expires, then returns to its standing priority. Both lists use the
+same cached alias matching.
+
+LED and browser lists distinguish friends in blue and standing priorities in
+amber. The friends logo replaces carrier art on the single-flight LED view and
+browser details. The LED friends underline spans only the rendered identifier.
+The default logo is the supplied friends PNG, resized for the board. The original
+logo SVG is also kept under `feederboard/core/assets`. An optional `friends_logo` names an
+RGBA PNG beside the config file (at most 512×512 and 1 MiB). Missing files fall
+back to the bundled PNG.
+
 ## Flighty priority companion
 
 The Mac companion lives in the separate
@@ -1366,15 +1384,15 @@ maintained in that repository's `docs/DEVELOPMENT.md`.
 ### Remote priority API contract
 
 The companion authenticates with the board's `web_token` using a Bearer token.
-GET `/api/state` returns `config.priority_flights` and an integer `revision`.
-POST `/api/config` accepts `{"config":{"priority_flights":[...]},"revision":N}`
-and returns `{"ok":true,"revision":N+1}`. The update preserves other settings
-and uses the normal save path, which briefly restarts tracking workers.
-Stale revisions return HTTP 400 containing `Configuration changed`; invalid
-authentication returns HTTP 401. The board accepts up to 256 priority callsigns.
-Keep this contract compatible with independently installed remotes.
-`tests/test_remote_priority_api.py` verifies the real server without importing
-companion code. The companion separately tests its HTTP client and sync logic.
+GET `/api/state` exposes `config.friends_flights`, `config.priority_flights`,
+and an integer `revision`. POST `/api/config` accepts a revision-checked
+`friends_flights` patch containing up to 256 identifiers and their expirations.
+The standing-list field remains separately editable. Flighty's first successful
+sync can update both lists atomically to migrate entries it previously owned.
+The normal configuration save briefly restarts tracking workers. Later
+expiration happens in selection and requires no save or restart. Stale
+revisions return HTTP 400 containing `Configuration changed`; invalid
+authentication returns HTTP 401.
 
 Existing installations must retain their ownership state when moving to the
 new repository; otherwise the companion loses knowledge of priorities it owns.

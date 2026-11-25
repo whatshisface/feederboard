@@ -125,7 +125,7 @@ class ListPagingTests(unittest.TestCase):
             worker.snapshot.return_value = {'last_error': None, 'alive': False}
             worker.drain.return_value = False
             rendered = []
-            def render(rows):
+            def render(rows, *, highlights=None):
                 rendered.append([a.hex_id for a, _, _ in rows])
                 if len(rendered) == 1:
                     tracker.update(Aircraft('ABC001', utcnow(), on_ground=True))

@@ -192,7 +192,7 @@ CLI flag.
 | `brightness`, `night_enabled`, `night_brightness`, `night_start`, `night_end` | Output brightness, 0–100%, and optional local-time night dimming. |
 | `map_background_brightness` | Outline brightness: `100` preserves the default, `0` hides outlines, `1000` is ten times brighter. |
 | `airborne_only`, `min_altitude_ft`, `max_altitude_ft`, `max_distance_nm` | Optional filters; distances outside map configuration use nautical miles. |
-| `priority_flights`, `pin` | Prioritize callsigns such as `["AAL123", "DL789"]`, or hold one flight in single view. Cached commercial numbers and codeshares also match. |
+| `priority_flights`, `pin` | Set standing priorities for callsigns such as `["AAL123", "DL789"]`, or hold one flight in single view. Cached commercial numbers and codeshares also match. |
 | `screen_enabled`, `gathering_enabled` | Independently enable display and data collection. |
 | `schedule_enabled`, `schedule_start`, `schedule_end` | Daily operating hours in the Pi's local timezone; overnight ranges work. |
 | `cache_database_file`, `flight_cache_seconds` | Cache path and flight-metadata lifetime; default lifetime is 30 days. |
@@ -234,11 +234,17 @@ schedule until **Follow schedule** is selected or the app restarts. Saving setti
 briefly restarts tracking workers. Changes to web host, port, or token require
 reconnecting; disabling the panel requires YAML editing and a restart to re-enable.
 
+Friends flights appear first, in blue, followed by standing priorities in
+amber. The board displays the bundled friends logo for friends flights. To use
+another mark, put a transparent RGBA PNG beside the board configuration and
+set `friends_logo` to its filename. Flighty syncs the separate friends list and
+its expiration times.
+
 ### Flighty priority companion
 
 The optional Mac companion now lives in the separate
 [feederboard-remotes repository](https://github.com/whatshisface/feederboard-remotes). It syncs
-upcoming Flighty flights to this board's priority list through the existing
+eligible Flighty flights to this board's expiring friends list through the existing
 HTTP API. See that repository for installation, configuration, and macOS login
 agent instructions. Enable the board's web interface and give the companion
 its address and `web_token`.

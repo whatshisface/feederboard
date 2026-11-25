@@ -15,6 +15,7 @@ import time
 from ..core.control import ControlState
 from .web import ControlServer
 from ..core.config import AppConfig, PANEL_CONFIG_KEYS, build_parser, load_config
+from ..core.identity import friends_logo_path
 from ..core.diagnostics import diagnose, write_status
 from .display import PanelDisplay, TerminalDisplay, build_frame, flight_list_color
 from ..core.runtime import (
@@ -238,7 +239,9 @@ def _render_session(session, control, revision, shutdown, display):
                 last_key = key
                 rendered = f'map ({len(aircraft_colors)} tracked aircraft, radius={active_radius:g}mi)'
         elif scene == 'list':
-            current_priorities = tuple(sorted(a.hex_id for a in selected.all_aircraft() if selected.priority(a)))
+            highlights = {a.hex_id: kind for a in selected.all_aircraft()
+                          if (kind := selected.priority_kind(a))}
+            current_priorities = tuple(sorted(highlights.items()))
             if current_priorities != priority_ids:
                 snapshot = None
                 priority_ids = current_priorities
@@ -260,10 +263,10 @@ def _render_session(session, control, revision, shutdown, display):
             for aircraft, distance, _ in snapshot.live_page(now, selected, args.latitude, args.longitude, {}):
                 metadata = cached_flight_metadata(aircraft, marketing)
                 rows.append((aircraft, distance, cache_aircraft_metadata(aircraft, metadata, marketing)))
-            key = (scene, snapshot.page_index(now), decoration,
+            key = (scene, snapshot.page_index(now), decoration, current_priorities,
                    tuple((a.hex_id, a.callsign, a.altitude_ft, d, m) for a, d, m in rows))
             if key != last_key:
-                display.render_flight_list(rows)
+                display.render_flight_list(rows, highlights=highlights)
                 last_key = key
                 rendered = f'flight list ({len(rows)} visible rows)'
         else:
@@ -280,11 +283,12 @@ def _render_session(session, control, revision, shutdown, display):
                 metadata = cache_aircraft_metadata(aircraft,
                     cached_flight_metadata(aircraft, marketing), marketing)
                 bearing = bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude)
+                friend_logo = friends_logo_path(args) if selected.priority_kind(aircraft) == 'friend' else None
                 frame = build_frame(aircraft, distance, bearing, metadata.marketing_icao,
                                     metadata.origin, metadata.destination, metadata.aircraft_type, metadata.registration,
-                                    metadata.marketed_ident)
+                                    metadata.marketed_ident, friend_logo=friend_logo)
                 key = (scene, decoration, aircraft.hex_id, aircraft.callsign, aircraft.latitude, aircraft.longitude,
-                       aircraft.altitude_ft, aircraft.groundspeed_kts, aircraft.track_deg, aircraft.vertical_rate_fpm, metadata)
+                       aircraft.altitude_ft, aircraft.groundspeed_kts, aircraft.track_deg, aircraft.vertical_rate_fpm, metadata, friend_logo)
                 if key != last_key:
                     display.render(frame)
                     last_key = key

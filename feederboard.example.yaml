@@ -21,6 +21,10 @@ schedule_start: "07:00"
 schedule_end: "22:00"
 # Callsigns or cached commercial/codeshare numbers to show before other flights.
 priority_flights: []
+# Expiring friends flights, keyed by flight number with a UTC Unix expiration in seconds.
+friends_flights: {}
+# Optional RGBA PNG filename beside this config. Empty uses the bundled friends logo.
+friends_logo: ""
 # Output backend: terminal preview or panel hardware (128x64).
 display: terminal
 # GPIO layout: regular, adafruit-hat, adafruit-hat-pwm, or classic.
