@@ -73,6 +73,23 @@ def parse_priority_flights(value):
     return flights
 
 
+def parse_friends_flights(value):
+    """Normalize identifiers paired with absolute Unix expiration times."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, dict) or len(value) > 256:
+        raise ValueError('friends_flights must map up to 256 callsigns to Unix expiration times')
+    flights = {}
+    for name, expires in value.items():
+        names = parse_priority_flights([name])
+        if len(names) != 1 or type(expires) is not int or not 0 < expires <= 253402300799:
+            raise ValueError('friends_flights requires a callsign and a positive integer Unix expiration')
+        if names[0] in flights:
+            raise ValueError('friends_flights contains a duplicate callsign')
+        flights[names[0]] = expires
+    return flights
+
+
 @dataclass(frozen=True)
 class AppConfig:
     peer_enabled: bool = False
@@ -99,6 +116,8 @@ class AppConfig:
     schedule_start: str = '07:00'
     schedule_end: str = '22:00'
     priority_flights: tuple[str, ...] = ()
+    friends_flights: dict[str, int] = field(default_factory=dict)
+    friends_logo: str = ''
     display: str = 'terminal'
     led_hardware_mapping: str = 'regular'
     led_rgb_sequence: str = 'RGB'
@@ -182,6 +201,11 @@ class AppConfig:
                 for address in addresses:
                     endpoint(address)
                 object.__setattr__(self, field.name, addresses)
+            elif field.name == 'friends_flights':
+                object.__setattr__(self, field.name, parse_friends_flights(value))
+            elif field.name == 'friends_logo':
+                if not isinstance(value, str) or (value and not re.fullmatch(r'[A-Za-z0-9_-]+\.png', value)):
+                    raise ValueError('friends_logo must be a PNG filename beside the configuration file')
             elif field.name == 'priority_flights':
                 object.__setattr__(self, field.name, parse_priority_flights(value))
             elif field.name in {'airport_overrides', 'airline_color_overrides'}:
@@ -424,6 +448,8 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.yam
             kwargs['action'] = argparse.BooleanOptionalAction
         elif name == 'peer_addresses':
             kwargs['type'] = lambda value: tuple(value.split(','))
+        elif name == 'friends_flights':
+            kwargs['type'] = parse_friends_flights
         elif name == 'priority_flights':
             kwargs['type'] = parse_priority_flights
         elif name == 'map_zoom_levels':

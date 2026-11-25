@@ -55,6 +55,7 @@ class TrackedFlight:
     distance_nm: float
     bearing_deg: float
     priority: bool
+    priority_kind: str | None = None
 
 
 class FlightTrackingSession:
@@ -241,11 +242,15 @@ class FlightTrackingSession:
     def flights(self, count=None):
         """Return fresh eligible flights, priorities first then nearest first."""
         args = self.config
-        return tuple(TrackedFlight(
-            aircraft=aircraft, metadata=self.metadata(aircraft), distance_nm=distance,
-            bearing_deg=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
-            priority=self.selected.priority(aircraft),
-        ) for aircraft, distance in self.selected.closest(args.latitude, args.longitude, count))
+        flights = []
+        for aircraft, distance in self.selected.closest(args.latitude, args.longitude, count):
+            kind = self.selected.priority_kind(aircraft)
+            flights.append(TrackedFlight(
+                aircraft=aircraft, metadata=self.metadata(aircraft), distance_nm=distance,
+                bearing_deg=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
+                priority=kind is not None, priority_kind=kind,
+            ))
+        return tuple(flights)
 
     def poll(self):
         """Drain completed enrichment; return whether cached presentation changed."""

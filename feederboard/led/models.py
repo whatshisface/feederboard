@@ -1,5 +1,6 @@
 """Frame data specific to the low-resolution LED front end."""
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 from ..core.models import Aircraft
@@ -17,3 +18,4 @@ class DisplayFrame:
     aircraft_type: Optional[str] = None
     registration: Optional[str] = None
     marketed_ident: Optional[str] = None
+    friend_logo: Path | None = None

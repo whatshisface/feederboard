@@ -35,7 +35,8 @@ GROUPS = (
         dict(key='max_distance_nm', label='Maximum distance', type='number', min=0, step='any', unit='NM', optional=True),
         dict(key='position_stale_seconds', label='Position freshness', type='number', min=0, step='any', unit='seconds'),
         dict(key='stale_seconds', label='Aircraft expiry', type='number', min=0, step='any', unit='seconds'),
-        dict(key='priority_flights', label='Priority flights', type='text', help='Comma-separated callsigns or known flight numbers, for example AAL123, UA456.'),
+        dict(key='friends_logo', label='Friends logo', type='text', help='Optional PNG filename beside the board configuration.'),
+        dict(key='priority_flights', label='Standing priority flights', type='text', help='Comma-separated callsigns or known flight numbers, for example AAL123, UA456.'),
     ]),
 )
 SETTING_KEYS = frozenset(field['key'] for group in GROUPS for field in group['fields'])

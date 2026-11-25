@@ -32,7 +32,7 @@ from ..core.identity import (
     airline_for_callsign, marketing_icao, military_service_for_flight,
     manufacturer_for_aircraft_type, operator_logo, manufacturer_logo,
     military_logo, flight_number,
-    airline_display_color,
+    airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
 )
 from ..core.presentation import display_carrier, list_flight_ident, route_label
 from .presentation import single_flight_ident
@@ -79,7 +79,7 @@ def build_frame(
     marketing_carrier: str | None = None, origin: str | None = None,
     destination: str | None = None, aircraft_type: str | None = None,
     registration: str | None = None,
-    marketed_ident: str | None = None,
+    marketed_ident: str | None = None, *, friend_logo: Path | None = None,
 ) -> DisplayFrame:
     altitude = f"{aircraft.altitude_ft:,} FT" if aircraft.altitude_ft is not None else "ALT UNKNOWN"
     speed = f"{aircraft.groundspeed_kts:.0f} KT" if aircraft.groundspeed_kts is not None else "SPD UNKNOWN"
@@ -87,7 +87,7 @@ def build_frame(
     state = "GROUND" if aircraft.on_ground else "AIRBORNE" if aircraft.on_ground is False else "UNKNOWN"
     return DisplayFrame(
         aircraft, distance, (altitude, speed, heading, state), bearing,
-        marketing_carrier, origin, destination, aircraft_type, registration, marketed_ident,
+        marketing_carrier, origin, destination, aircraft_type, registration, marketed_ident, friend_logo,
     )
 
 
@@ -186,7 +186,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
         manufacturer_for_aircraft_type(frame.aircraft_type)
         if not service and not logo else None
     )
-    flight = single_flight_ident(aircraft, metadata, display_icao if logo else None)[:9]
+    flight = single_flight_ident(aircraft, metadata, display_icao if logo and frame.friend_logo is None else None)[:9]
     flight_scale = 2 if len(flight) <= 4 else 1
     route = route_label(frame.origin, frame.destination, airport_overrides)
     color = service.accent if service else airline_display_color(display_icao, color_overrides)
@@ -198,7 +198,10 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     distance_x = round(arrow_x - distance_width / 2)
 
     matrix.rect(0, 0, matrix.width, 2, color)
-    if service:
+    if frame.friend_logo is not None:
+        if image := friends_logo(frame.friend_logo):
+            matrix.logo_contain(image, 2, 3, 38, 38)
+    elif service:
         draw_military_mark(matrix, service, 2, 3, 38, 38)
     elif logo:
         matrix.logo(logo, 2, 3, 38, 38)
@@ -389,7 +392,7 @@ def flight_list_color(aircraft: Aircraft, metadata: FlightMetadata, overrides=No
 def draw_flight_list(
     flights: list[tuple[Aircraft, float, FlightMetadata]],
     color_overrides=None,
-    airport_overrides=None,
+    airport_overrides=None, *, highlights=None,
 ) -> Matrix:
     """Draw the five closest flights as a compact, cache-backed table."""
     matrix = Matrix()
@@ -409,10 +412,21 @@ def draw_flight_list(
             aircraft, distance, metadata, airport_overrides,
         )
         color = flight_list_color(aircraft, metadata, color_overrides)
+        kind = highlights.get(aircraft.hex_id) if highlights else None
+        if kind:
+            color = FRIEND_COLOR if kind == 'friend' else PRIORITY_COLOR
         if len(identifier) <= 7:
             matrix.text(0, y, identifier, color)
         else:
             matrix.compact_text(0, y + 1, identifier[:10], color)
+        if kind == 'friend':
+            # Match the actual glyph edges, including narrow glyphs and compact text.
+            glyph_rows = matrix.pixels[y:y + 8]
+            columns = [x for x in range(route_x - 2) if any(row[x] == color for row in glyph_rows)]
+            if columns:
+                matrix.rect(columns[0], y + 8, columns[-1] - columns[0] + 1, 1, color)
+        elif kind == 'priority':
+            matrix.rect(0, y + 8, 41, 1, color)
         if len(route) <= 7:
             matrix.text(route_x + (route_width - (len(route) * 6 - 1)) // 2, y, route, color)
         else:
@@ -540,7 +554,7 @@ class Display(Protocol):
     def render(self, frame: DisplayFrame) -> None: ...
     def render_matrix(self, matrix: Matrix) -> None: ...
     def render_overview(self, aircraft_with_colors: list[tuple[Aircraft, RGB]], latitude: float, longitude: float, radius_miles: float) -> None: ...
-    def render_flight_list(self, flights: list[tuple[Aircraft, float, FlightMetadata]]) -> None: ...
+    def render_flight_list(self, flights: list[tuple[Aircraft, float, FlightMetadata]], *, highlights=None) -> None: ...
 
 class MatrixDisplay:
     """Draw identical content for terminal and hardware outputs."""
@@ -558,9 +572,10 @@ class MatrixDisplay:
         ))
 
     def render_flight_list(
-        self, flights: list[tuple[Aircraft, float, FlightMetadata]],
+        self, flights: list[tuple[Aircraft, float, FlightMetadata]], *, highlights=None,
     ) -> None:
-        self.render_matrix(draw_flight_list(flights, self.airline_color_overrides, self.airport_overrides))
+        self.render_matrix(draw_flight_list(flights, self.airline_color_overrides, self.airport_overrides,
+                                           highlights=highlights))
 
     def render_waiting(self, title="WAITING FOR", detail="AIRCRAFT") -> None:
         matrix = Matrix()

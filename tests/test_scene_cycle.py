@@ -42,7 +42,7 @@ class SceneCycleTests(unittest.TestCase):
                     shutdown.set()
             display.render_waiting = single
             display.render_overview = lambda *_: scenes.append('map')
-            display.render_flight_list = lambda *_: scenes.append('list')
+            display.render_flight_list = lambda *_, **__: scenes.append('list')
             timer = threading.Timer(3, shutdown.set)
             timer.start()
             try:

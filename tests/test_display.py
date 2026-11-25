@@ -421,3 +421,35 @@ class DisplayTests(unittest.TestCase):
         matrix.text(2, 2, "A", WHITE, scale=2)
         self.assertEqual(matrix.pixels[2][6], WHITE)
         self.assertEqual(matrix.pixels[2][3], BLACK)
+
+
+class FriendsArtworkTests(unittest.TestCase):
+    def test_logo_replaces_airline_art_and_list_colors_differ(self):
+        from feederboard.core.models import FlightMetadata
+        from feederboard.core.identity import FRIEND_COLOR, PRIORITY_COLOR, friends_logo_path
+
+        aircraft = Aircraft('ABC123', utcnow(), callsign='DAL456')
+        ordinary = draw_matrix(build_frame(aircraft, 1))
+        friend = draw_matrix(build_frame(aircraft, 1, friend_logo=friends_logo_path(None)))
+        self.assertNotEqual([row[2:40] for row in ordinary.pixels[3:41]],
+                            [row[2:40] for row in friend.pixels[3:41]])
+        self.assertTrue(any(all(abs(a - b) <= 2 for a, b in zip(pixel, FRIEND_COLOR))
+                            for row in friend.pixels[3:41] for pixel in row[2:40]))
+        rows = [(aircraft, 1, FlightMetadata('DAL'))]
+        self.assertEqual(draw_flight_list(rows, highlights={'ABC123': 'priority'}).pixels[20][0], PRIORITY_COLOR)
+
+    def test_friends_underline_matches_regular_and_compact_ident_glyphs(self):
+        from feederboard.core.identity import FRIEND_COLOR
+        from feederboard.core.models import FlightMetadata
+
+        for ident in ('AF1', 'AB123456789'):
+            with self.subTest(ident=ident):
+                aircraft = Aircraft('ABC123', utcnow(), callsign=ident)
+                rows = [(aircraft, 1, FlightMetadata(''))]
+                with patch('feederboard.led.display.flight_list_identifier', return_value=ident):
+                    matrix = draw_flight_list(rows, highlights={'ABC123': 'friend'})
+                glyphs = [x for x in range(41) if any(row[x] == FRIEND_COLOR for row in matrix.pixels[12:20])]
+                underline = [x for x in range(41) if matrix.pixels[20][x] == FRIEND_COLOR]
+                self.assertTrue(glyphs)
+                self.assertEqual(underline, list(range(glyphs[0], glyphs[-1] + 1)))
+                self.assertLess(glyphs[-1], 40)

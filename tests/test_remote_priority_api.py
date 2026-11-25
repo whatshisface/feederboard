@@ -47,6 +47,21 @@ class RemotePriorityApiTests(unittest.TestCase):
         self.assertEqual(self.control.settings()[0].brightness, 42)
         self.assertEqual(self.request('/api/state')['revision'], 1)
 
+    def test_friends_save_is_independent_and_rejects_invalid_expiration(self):
+        state = self.request('/api/state')
+        self.assertEqual(state['config']['friends_flights'], {})
+        self.assertEqual(self.request('/api/config', {
+            'config': {'friends_flights': {'aa123': 1800000000}}, 'revision': state['revision'],
+        }), {'ok': True, 'revision': 1})
+        saved = load_config(str(self.config_path))
+        self.assertEqual(saved['priority_flights'], ('MANUAL1',))
+        self.assertEqual(saved['friends_flights'], {'AA123': 1800000000})
+        with self.assertRaises(HTTPError) as raised:
+            self.request('/api/config', {'config': {'friends_flights': {'AA123': True}}, 'revision': 1})
+        with raised.exception as error:
+            self.assertEqual(error.code, 400)
+        self.assertEqual(self.request('/api/state')['config']['friends_flights'], {'AA123': 1800000000})
+
     def test_stale_revision_is_rejected_with_compatible_message(self):
         self.request('/api/config', {'config': {'priority_flights': ['AA123']}, 'revision': 0})
         with self.assertRaises(HTTPError) as raised:

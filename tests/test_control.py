@@ -118,6 +118,26 @@ class ControlTests(unittest.TestCase):
         with patch('feederboard.core.tracker.utcnow', return_value=now + timedelta(seconds=61)):
             self.assertEqual(selected.closest(0, 0, None), [])
 
+    def test_friends_rank_above_standing_priorities_and_expire_without_reload(self):
+        tracker = AircraftTracker()
+        now = utcnow()
+        for hex_id, callsign, latitude in [
+            ('ABC001', 'DAL9', .01), ('ABC002', 'AF1', .1),
+            ('ABC003', 'AAL123', .2), ('ABC004', 'UAL456', .3),
+        ]:
+            tracker.update(Aircraft(hex_id, now, callsign=callsign, latitude=latitude, longitude=0))
+        selected = FilteredTracker(tracker, AppConfig(
+            priority_flights=('AF1', 'UA456'), friends_flights={'AA123': 200, 'UA456': 200},
+        ))
+        with patch('feederboard.core.selection.time.time', return_value=199):
+            self.assertEqual([a.callsign for a, _ in selected.closest(0, 0, 1)],
+                             ['AAL123', 'UAL456', 'AF1'])
+            self.assertEqual(selected.priority_kind(tracker.aircraft('ABC004')), 'friend')
+        with patch('feederboard.core.selection.time.time', return_value=200):
+            self.assertEqual([a.callsign for a, _ in selected.closest(0, 0, None)],
+                             ['AF1', 'UAL456', 'DAL9', 'AAL123'])
+            self.assertEqual(selected.priority_kind(tracker.aircraft('ABC004')), 'priority')
+
     def test_paused_transport_does_not_reserve_budget_or_request(self):
         from feederboard.core.providers import ApiTransport
         database = Mock()

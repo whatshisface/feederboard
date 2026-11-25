@@ -21,7 +21,7 @@ from ..core import AppConfig, FlightTrackingSession, bearing_deg, distance_nm, l
 from ..core.config import build_parser
 from ..core.control import ControlState
 from ..core.airports import airport_city
-from ..core.identity import ASSET_DIRECTORY, military_service_for_flight
+from ..core.identity import ASSET_DIRECTORY, friends_logo_path, military_service_for_flight
 from ..core.presentation import display_carrier, flight_summary, list_flight_ident
 from .presentation import map_aircraft_color, aircraft_icon
 from .scenes import ScreenRotation
@@ -68,7 +68,7 @@ def enrich_scene(session, config, snapshot):
     session.enrich([flight for flight in aircraft if flight is not None])
 
 
-def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, include_trail=True):
+def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, include_trail=True, priority_kind=None):
     """Serialize cached identity and telemetry consistently for rows and details."""
     summary = flight_summary(aircraft, metadata, config.airport_overrides)
     return dict(
@@ -77,11 +77,11 @@ def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, 
         destination=summary['destination_name'] or metadata.destination or 'Unknown destination',
         origin_city=airport_city(metadata.origin), destination_city=airport_city(metadata.destination),
         altitude_ft=aircraft.altitude_ft, speed_kts=aircraft.groundspeed_kts,
-        distance_nm=round(distance, 1), priority=priority,
+        distance_nm=round(distance, 1), priority=priority, priority_kind=priority_kind,
         latitude=aircraft.latitude, longitude=aircraft.longitude, track_deg=aircraft.track_deg,
         bearing_deg=bearing, vertical_rate_fpm=aircraft.vertical_rate_fpm,
         aircraft_type=metadata.aircraft_type, registration=metadata.registration,
-        logo=flight_logo(aircraft, metadata),
+        logo='/logos/friends.png' if priority_kind == 'friend' else flight_logo(aircraft, metadata),
         color=map_aircraft_color(aircraft, metadata, config.airline_color_overrides),
         icon=aircraft_icon(metadata.aircraft_type),
         trail=aircraft.trail if include_trail and config.map_details else (),
@@ -92,7 +92,7 @@ def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, 
 def board_snapshot(session, config):
     """Project cached core data into a credential-free display contract."""
     flights = [flight_snapshot(flight.aircraft, flight.metadata, flight.distance_nm,
-                               flight.bearing_deg, flight.priority, config)
+                               flight.bearing_deg, flight.priority, config, priority_kind=flight.priority_kind)
                for flight in session.flights()]
     tracked = session.tracker.all_aircraft()
     shown = {flight['hex_id'] for flight in flights}
@@ -242,6 +242,14 @@ class BoardHandler(BaseHTTPRequestHandler):
             payload, kind = self.server._settings_js, 'text/javascript; charset=utf-8'
         elif self.path == '/settings.css':
             payload, kind = self.server._settings_css, 'text/css; charset=utf-8'
+        elif self.path == '/logos/friends.png':
+            config = self.server.control.settings()[0] if self.server.control is not None else None
+            try:
+                payload = friends_logo_path(config).read_bytes()
+            except OSError:
+                self.send_error(404)
+                return
+            kind = 'image/png'
         elif match := re.fullmatch(r'/logos/([A-Z]{3})\.png', self.path):
             path = airline_logo_path(match.group(1))
             try:
