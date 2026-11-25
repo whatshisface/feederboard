@@ -308,13 +308,20 @@ def _render_session(session, control, revision, shutdown, display):
         if now >= next_status:
             try:
                 status = {'running': True, 'scene': scene, 'feed': feed, 'metadata': worker,
+                    'trail_api_version': 1,
                     'tracked': len(tracker.all_aircraft()), 'visible': len(selected.all_aircraft()),
                     'brightness': display.brightness, 'pin': args.pin, 'api_usage_today_utc': marketing.usage(),
                     'effective': effective, 'applied_revision': revision,
-                    'flights': [flight_summary(aircraft, cached_flight_metadata(aircraft, marketing), args.airport_overrides)
-                                for aircraft, _ in selected.closest(args.latitude, args.longitude, args.list_page_count * 5)],
+                    'flights': [flight_summary(
+                        aircraft, cached_flight_metadata(aircraft, marketing), args.airport_overrides,
+                        distance=distance,
+                        bearing=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
+                        color_overrides=args.airline_color_overrides)
+                        for aircraft, distance in selected.closest(
+                            args.latitude, args.longitude, args.list_page_count * 5)],
                     'display': display_snapshot(display), 'peer_cache': session.peer_status()}
-                control.publish(status)
+                control.publish(status, trails={aircraft.hex_id: aircraft.trail
+                                                for aircraft in tracker.all_aircraft()})
                 write_status(status_path, dict(status, stats=control.snapshot()['stats']))
             except OSError as error:
                 log.warning('Unable to write runtime status: %s', type(error).__name__)

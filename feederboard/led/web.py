@@ -5,10 +5,11 @@ from email.utils import formatdate
 import hashlib
 import hmac
 import json
+import re
 from pathlib import Path
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 SESSION_COOKIE = 'feederboard_session'
@@ -91,6 +92,21 @@ class ControlServer:
                 elif self.path == '/':
                     html = Path(__file__).with_name('web.html').read_text(encoding='utf-8')
                     self.respond(200, html.replace('__LOCAL_TOKEN__', json.dumps(owner.token if owner.local else '')), 'text/html')
+                elif (match := re.fullmatch(r'/api/flights/([A-Fa-f0-9]{6})/trail', urlsplit(self.path).path)):
+                    if not self.authorized():
+                        self.respond(401, {'error': 'Enter the configured web token'})
+                        return
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if (set(query) - {'cursor'} or len(query.get('cursor', [])) > 1
+                            or any(len(value) > 128 for value in query.get('cursor', []))):
+                        self.respond(400, {'error': 'Invalid trail cursor query'})
+                        return
+                    cursor = query.get('cursor', [None])[0]
+                    try:
+                        self.respond(200, control.flight_trail(match[1].upper(), cursor),
+                                     session=self.bearer_authorized())
+                    except KeyError:
+                        self.respond(404, {'error': 'Aircraft is no longer tracked'})
                 elif self.path == '/api/state':
                     if not self.authorized():
                         self.respond(401, {'error': 'Enter the configured web token'})

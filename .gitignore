@@ -28,3 +28,7 @@ feederboard-status.json.tmp
 build/
 dist/
 *.egg-info/
+
+# Finder metadata and the logo clone from before the assets directory moved.
+.DS_Store
+/feederboard/assets/airline-logos/

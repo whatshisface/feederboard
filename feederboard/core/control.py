@@ -10,6 +10,7 @@ import threading
 import time
 
 from .config import serialize_config
+from .trails import TrailDeltas
 
 SECRET_FIELDS = {'flightradar_api_key', 'flightaware_api_key', 'web_token', 'peer_token'}
 
@@ -33,6 +34,7 @@ class ControlState:
         self.revision = 0
         self.overrides = {'screen': None, 'gathering': None}
         self.status = {}
+        self._trails = TrailDeltas()
         self.started = time.time()
         self.messages = 0
         self.aircraft = set()
@@ -103,9 +105,15 @@ class ControlState:
                 altitude_ft=aircraft.altitude_ft, last_seen=aircraft.last_seen.isoformat()))
             del self.recent[20:]
 
-    def publish(self, status):
+    def publish(self, status, *, trails=None):
         with self._lock:
             self.status = status
+            if trails is not None:
+                self._trails.publish(trails)
+
+    def flight_trail(self, hex_id, cursor=None):
+        with self._lock:
+            return self._trails.delta(hex_id, cursor)
 
     def snapshot(self):
         with self._lock:

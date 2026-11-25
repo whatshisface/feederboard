@@ -232,6 +232,13 @@ class PassengerBoardTests(unittest.TestCase):
                 summary = control.snapshot()['status']['flights'][0]
                 self.assertEqual((summary['flight'], summary['route'], summary['identity']),
                                  ('DL4567', 'DCA-LGA', 'Codeshare'))
+                self.assertEqual((summary['latitude'], summary['longitude']), (39, -77))
+                self.assertIsInstance(summary['distance_nm'], float)
+                self.assertIsInstance(summary['bearing_deg'], float)
+                self.assertEqual(summary['airline_icao'], 'DAL')
+                self.assertEqual(control.snapshot()['status']['trail_api_version'], 1)
+                self.assertNotIn('trail', summary)
+                self.assertTrue(control.flight_trail('ABC123')['reset'])
 
     def test_unmapped_route_and_long_ident_fit_without_column_overlap(self):
         self.aircraft.callsign = 'RPA12345'

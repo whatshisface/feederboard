@@ -1,6 +1,8 @@
 # Feederboard configuration. Copy to feederboard.yaml and edit.
 # Use --config PATH to select another file. Quote times and strings that look numeric.
 # API keys are optional; API lookups can incur charges. Browser saves retain comments.
+# Friendly Bonjour name (1–63 UTF-8 bytes), editable from the iPhone remote.
+board_name: Feederboard
 # Enable the browser control panel.
 web_enabled: false
 # Browser bind address; non-loopback addresses require web_token.

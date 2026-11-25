@@ -1,11 +1,16 @@
 """Consistent passenger-facing identities and readable route labels."""
 from functools import lru_cache
 import json
+import math
 from pathlib import Path
 import re
 
 from .airports import airport_label, airport_name
-from .identity import AIRLINES, marketing_icao, military_service_for_flight
+from .identity import (
+    AIRLINES, ASSET_DIRECTORY, MANUFACTURERS, MILITARY_SERVICES,
+    airline_display_color, manufacturer_for_aircraft_type, marketing_icao,
+    military_service_for_flight,
+)
 
 
 def normalize_ident(value):
@@ -117,7 +122,13 @@ def route_label(origin, destination, airport_overrides=None):
     return f'{airport_label(origin, airport_overrides) or "???"}-{airport_label(destination, airport_overrides) or "???"}'
 
 
-def flight_summary(aircraft, metadata, airport_overrides=None):
+def flight_summary(aircraft, metadata, airport_overrides=None, *, distance=None,
+                   bearing=None, color_overrides=None):
+    """Serialize cached identity and telemetry without fetching provider data.
+
+    Optional geometry is supplied by the caller's existing nearest selection;
+    no receiver location is inferred when it is unavailable.
+    """
     carrier = display_carrier(aircraft, metadata)
     brand = AIRLINES.get(carrier)
     labels = dict(provider_ident='Verified flight number', commercial_number='Verified flight number',
@@ -132,4 +143,32 @@ def flight_summary(aircraft, metadata, airport_overrides=None):
                 hex_id=aircraft.hex_id, airline=brand.name if brand else carrier or 'Unknown',
                 route=route_label(metadata.origin, metadata.destination, airport_overrides),
                 origin_name=airport_name(metadata.origin), destination_name=airport_name(metadata.destination),
-                identity=identity)
+                identity=identity, **flight_telemetry(
+                    aircraft, metadata, carrier, distance, bearing, color_overrides))
+
+
+def flight_telemetry(aircraft, metadata, carrier, distance, bearing, color_overrides):
+    def finite(value):
+        return value if value is not None and math.isfinite(value) else None
+
+    service = military_service_for_flight(aircraft.callsign, carrier)
+    manufacturer = manufacturer_for_aircraft_type(metadata.aircraft_type)
+    logo_key = (carrier if not service and re.fullmatch(r'[A-Z]{3}', carrier)
+                and (ASSET_DIRECTORY / f'{carrier}.png').is_file() else None)
+    return dict(
+        list_flight=list_flight_ident(aircraft, metadata), airline_icao=carrier,
+        logo_key=logo_key,
+        manufacturer_key=next((key for key, value in MANUFACTURERS.items()
+                               if value == manufacturer), None),
+        service_key=next((key for key, value in MILITARY_SERVICES.items()
+                          if value == service), None),
+        aircraft_type=metadata.aircraft_type, registration=metadata.registration,
+        origin=metadata.origin, destination=metadata.destination,
+        latitude=finite(aircraft.latitude), longitude=finite(aircraft.longitude),
+        altitude_ft=finite(aircraft.altitude_ft), speed_kts=finite(aircraft.groundspeed_kts),
+        track_deg=finite(aircraft.track_deg), vertical_rate_fpm=finite(aircraft.vertical_rate_fpm),
+        on_ground=aircraft.on_ground, distance_nm=finite(distance), bearing_deg=finite(bearing),
+        last_seen=aircraft.last_seen.isoformat(),
+        position_seen=aircraft.position_seen.isoformat() if aircraft.position_seen else None,
+        color=service.accent if service else airline_display_color(carrier, color_overrides),
+    )
