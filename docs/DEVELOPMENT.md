@@ -71,7 +71,7 @@ journalctl -u feederboard -f
 After changing `feederboard.yaml`, apply the change with:
 
 ```sh
-sudo systemctl restart feederboard
+sudo -n systemctl restart feederboard
 ```
 
 To stop it from starting on boot, run `sudo systemctl disable --now feederboard`.
@@ -84,6 +84,52 @@ different display or test site:
 ```sh
 python3 -m feederboard --latitude 40.7128 --longitude -74.0060
 ```
+
+### Passwordless service restart
+
+Both service installers also install a narrow sudoers rule for the unit's
+`User=` account. The service continues to run as that unprivileged user. Only
+`sudo -n /usr/bin/systemctl restart feederboard` (or `feederboard-screen` for the
+screen installer) is authorized without a password; the `.service` spelling is
+also accepted. Stop, enable/disable, edits to units, other services, and extra
+systemctl arguments retain normal authorization. Plain `systemctl restart`
+still follows systemd/Polkit authorization; use `sudo -n` for this rule.
+
+For an existing install, grant permission without restarting or reinstalling the
+service, running on the board itself:
+
+```sh
+sudo sh systemd/install-feederboard-restart-permission.sh feederboard
+# For the screen backend instead:
+sudo sh systemd/install-feederboard-restart-permission.sh feederboard-screen
+```
+
+These installation commands require administrator privileges once. By default
+the standalone installer grants the user invoking sudo; an optional second
+argument selects another existing local username (required when invoked
+directly as root). It accepts only these two unit names and simple lowercase
+local usernames (avoiding sudoers aliases), refuses UID zero, validates the
+fragment with `visudo -cf`, and atomically installs it with mode 0440. Repeating
+installation replaces the same
+rule. It does not restart the service or change its unit/configuration.
+
+Rules live at `/etc/sudoers.d/feederboard-restart-feederboard-USERNAME` and
+`/etc/sudoers.d/feederboard-restart-feederboard-screen-USERNAME`. Remove the
+appropriate file with administrator privileges to revoke this grant; reinstalling
+the corresponding service grants it again. Grants to other usernames persist
+until removed. The root-owned systemd unit must keep an unprivileged `User=`;
+the supplied units reference a user-writable checkout and are not suitable for
+running as root with delegated restart access. No rule is installed merely by
+updating the checkout: an administrator must run an installer on each board.
+
+Validate the privilege boundary and generated fragments without changing `/etc`:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p test_service_restart_permission.py -v
+```
+
+These checks use the real `visudo` parser when sudo/systemd are installed and
+otherwise skip; all installation destinations are redirected to a temporary directory.
 
 ## Configuration file
 
@@ -430,8 +476,11 @@ presented with `SwapOnVSync`; the returned canvas is reused for the next frame.
 The native driver continuously scans the LEDs independently of the app's scene
 update rate. Brightness/night schedules remain in the shared renderer, so driver
 brightness stays at 100% and dimming is not applied twice. Shutdown blanks both
-buffers and releases the native refresh thread/GPIO. Mode or LED-setting changes
-close the old adapter before creating a new one; other settings reuse it.
+buffers directly and releases the matrix, whose destructor stops the refresh
+thread, sends a final blank frame, and releases GPIO. Shutdown skips a final
+VSync swap because a stalled refresh thread cannot complete it. Mode or
+LED-setting changes close the old adapter before creating a new one. Other
+settings reuse it.
 
 LED options work in YAML, CLI, and the web configuration editor:
 
@@ -456,6 +505,45 @@ PIO is the app's default on Pi 5 and uses less CPU; RIO favors speed. Use
 quality must be tested on the installed panels; these defaults are a starting
 point, not a measured refresh-rate guarantee. Upstream documents the Pi 5
 backends and tuning in its [README](https://github.com/hzeller/rpi-rgb-led-matrix).
+
+#### GPIO access for RIO
+
+RIO needs read and write access to `/dev/gpiomem0`. On Raspberry Pi OS, check
+that the service user belongs to `gpio` and that the device is writable by
+that group. A local `/etc/udev/rules.d/99-com.rules` can shadow the packaged
+rule that normally grants access. If the device is root-only, install the
+Feederboard rule from the repository root:
+
+```sh
+sudo install -m 0644 systemd/99-feederboard-rio.rules /etc/udev/rules.d/99-feederboard-rio.rules
+sudo udevadm control --reload
+sudo udevadm trigger --action=add --subsystem-match=gpiomem0 --sysname-match=gpiomem0 --settle
+```
+
+The rule can stay installed while PIO is active. Select the backend in
+`feederboard.yaml` and restart the service to apply the selection.
+
+#### Pi 5 restarts with PIO DMA errors
+
+On the Raspberry Pi 5 with kernel `6.18.50+rpt-rpi-v8-rt`, stopping the PIO
+display could leave its DMA channel stuck. The kernel journal reported
+`dma2chan0 failed to stop`, `is non-idle`, and `DMA bounce interrupted`. The
+replacement process stalled in the panel driver until systemd killed it on
+the next stop. A five-second delay after stopping reproduced the same failure.
+Raspberry Pi tracks the failure in [issue #7642](https://github.com/raspberrypi/linux/issues/7642)
+and added DMA channel abort support in [PR #7654](https://github.com/raspberrypi/linux/pull/7654).
+
+Keep `led_rp1_pio: true` for panels that flicker with RIO. If affected, install
+a Raspberry Pi OS kernel containing the fix and reboot. On the Pi that uses
+the real-time kernel package `linux-image-rpi-v8-rt`, the `6.18.60` package is
+newer than the fix's first firmware build (`6.18.54`). After boot, check
+`uname -r`, then verify two service restarts by looking for fresh panel frames
+in `feederboard-status.json` and no new DMA errors in the kernel journal. A
+service can be active while still stalled in the panel driver.
+
+Verified on this Pi with `6.18.60+rpt-rpi-v8-rt` and PIO enabled. Two
+consecutive manual restarts stopped cleanly, rendered new frames, and logged
+no new DMA errors. The service used its standard unit without a stop delay.
 
 Do not run two panel processes at once: stop the existing service before running
 diagnostics or a second instance. Hardware access permissions and real-time
@@ -1224,7 +1312,9 @@ combined kiosk launcher or manually launched Python server first to free the
 port. For an existing desktop kiosk migration, stop the old launcher (which
 also stops its children), install the service, then launch the updated browser
 script from the graphical session. Reinstalling updates the unit and restarts
-it. YAML changes require `sudo systemctl restart feederboard-screen`.
+it. The installer grants its service user passwordless restart; YAML changes
+require `sudo -n systemctl restart feederboard-screen`. Existing installs can
+add the grant with the [restart permission installer](#passwordless-service-restart).
 Backend output goes to the journal: `journalctl -u feederboard-screen -f`.
 Use `sudo systemctl disable --now feederboard-screen` to disable backend startup.
 

@@ -1,0 +1,2 @@
+# Raspberry Pi 5: allow the gpio group to use the RIO panel backend.
+SUBSYSTEM=="gpiomem0", KERNEL=="gpiomem0", GROUP="gpio", MODE="0660"

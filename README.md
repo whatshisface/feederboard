@@ -122,8 +122,8 @@ sudo systemd/install-feederboard-screen-service.sh
 ```
 
 The backend starts immediately and runs without desktop login. After editing
-YAML, apply changes with `sudo systemctl restart feederboard-screen`. Check logs
-with `journalctl -u feederboard-screen -f`.
+YAML, apply changes with `sudo -n systemctl restart feederboard-screen` (no password
+after installation). Check logs with `journalctl -u feederboard-screen -f`.
 
 For fullscreen Chromium under Wayland/labwc, run from a desktop terminal:
 
@@ -262,8 +262,22 @@ systemctl status feederboard
 journalctl -u feederboard -f
 ```
 
-After editing YAML, run `sudo systemctl restart feederboard`.
+The installer lets the service user restart it without a password. After editing
+YAML, run `sudo -n systemctl restart feederboard`.
+For an existing installation, enable this once (administrator password required):
+
+```sh
+sudo sh systemd/install-feederboard-restart-permission.sh feederboard
+```
+
+Use `feederboard-screen` instead for the screen backend. This grants restart
+permission only; see [service permissions](docs/DEVELOPMENT.md#passwordless-service-restart)
+for details and removal.
+
 To stop and disable automatic startup: `sudo systemctl disable --now feederboard`.
+
+If the LED panel hangs on a Pi 5 restart, see the
+[PIO restart troubleshooting notes](docs/DEVELOPMENT.md#pi-5-restarts-with-pio-dma-errors).
 
 ## Share caches between boards
 

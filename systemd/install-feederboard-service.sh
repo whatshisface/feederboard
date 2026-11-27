@@ -11,6 +11,8 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 install -D -m 0644 "$unit_file" /etc/systemd/system/feederboard.service
+sh "$repository_dir/systemd/install-feederboard-restart-permission.sh" \
+    feederboard "$(sed -n 's/^User=//p' "$unit_file")"
 systemctl daemon-reload
 systemctl enable --now feederboard.service
 systemctl --no-pager --full status feederboard.service
