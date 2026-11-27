@@ -133,11 +133,12 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(display.render_count, 4)
         display.close()
         self.assertFalse(any(self.matrix.active.pixels))
-        self.assertEqual(self.matrix.swaps, 5)
+        self.assertFalse(any(self.matrix.spare.pixels))
+        self.assertEqual(self.matrix.swaps, 4)
         self.assertIsNone(display.canvas)
         self.assertIsNone(display.matrix)
         display.close()
-        self.assertEqual(self.matrix.swaps, 5)
+        self.assertEqual(self.matrix.clears, 1)
         with self.assertRaisesRegex(RuntimeError, 'closed'):
             display.render_waiting()
 

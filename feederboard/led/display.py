@@ -701,8 +701,9 @@ class PanelDisplay(MatrixDisplay):
     def close(self) -> None:
         if self.matrix is not None:
             self.canvas.Clear()
-            self.canvas = self.matrix.SwapOnVSync(self.canvas)
-            self.canvas.Clear()
+            # Clear the active frame directly. Waiting for another VSync can
+            # hang if the native refresh thread is stuck. The native destructor
+            # also blanks the panel as it stops the refresh thread.
             self.matrix.Clear()
             # Releasing the native matrix stops its refresh thread and frees GPIO.
             self.canvas = None
