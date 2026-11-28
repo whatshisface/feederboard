@@ -5,11 +5,10 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=boarduser
-Group=boarduser
-WorkingDirectory=/path/to/feederboard
+User=@SERVICE_USER@
+WorkingDirectory=@CHECKOUT@
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/path/to/feederboard/.venv/bin/python -m feederboard.screen --config /path/to/feederboard/feederboard.yaml
+ExecStart=/usr/bin/env .venv/bin/python -m feederboard.screen --config feederboard.yaml
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=45

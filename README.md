@@ -98,11 +98,12 @@ using the built-in touch keyboard. The overlay stays open while views rotate
 behind it. **Save and apply** writes the YAML settings and applies them immediately;
 × closes without saving remaining edits. **Reload** restores the saved settings.
 
-Selecting a flight also requests a background FR24 refresh when its route cache
-is missing, expired, or incomplete. Complete, unexpired routes are reused.
-This explicit refresh bypasses local hourly/daily result limits and the FR24
-credit ceiling, while still respecting `flightradar_enabled` and counting usage.
-It does not use FlightAware. Automatic lookups retain their configured limits.
+When a selected flight's route is missing, expired, or incomplete, the board
+checks enabled LAN peers in the background, even without an API key. If the
+route still needs a refresh, the board uses FR24 when enabled and configured
+with a key. This explicit FR24 lookup counts toward recorded usage and bypasses
+the local hourly/daily result limits and FR24 credit ceiling. Automatic lookups
+retain their configured limits.
 
 Map tiles download as needed and are cached in `screen_map_cache_file`, separate
 from the flight cache. Tiles stay fresh for 365 days (`screen_map_cache_seconds`),
@@ -124,6 +125,8 @@ sudo systemd/install-feederboard-screen-service.sh
 The backend starts immediately and runs without desktop login. After editing
 YAML, apply changes with `sudo -n systemctl restart feederboard-screen` (no password
 after installation). Check logs with `journalctl -u feederboard-screen -f`.
+The installer uses your current checkout and the account that invoked `sudo`.
+Pass a username as the first argument to choose a different local account.
 
 For fullscreen Chromium under Wayland/labwc, run from a desktop terminal:
 
@@ -251,10 +254,7 @@ its address and `web_token`.
 
 ## Start on boot
 
-The supplied [systemd unit](systemd/feederboard.service) currently uses user/group
-`boarduser` and checkout `/path/to/feederboard`. Edit its `User`, `Group`,
-`WorkingDirectory`, and `ExecStart` for your installation. Set `display` to
-`panel` in YAML, then install from the repository root:
+Set `display` to `panel` in YAML, then install from the repository root:
 
 ```sh
 sudo sh systemd/install-feederboard-service.sh
@@ -262,6 +262,8 @@ systemctl status feederboard
 journalctl -u feederboard -f
 ```
 
+The installer uses your current checkout and the account that invoked `sudo`.
+Pass a username as the first argument to choose a different local account.
 The installer lets the service user restart it without a password. After editing
 YAML, run `sudo -n systemctl restart feederboard`.
 For an existing installation, enable this once (administrator password required):

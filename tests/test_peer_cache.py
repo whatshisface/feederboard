@@ -240,6 +240,34 @@ class NetworkTests(unittest.TestCase):
         finally:
             resolver.close()
 
+    def test_session_tap_imports_peer_route_without_available_fr24(self):
+        from feederboard.core.models import Aircraft, utcnow
+        from feederboard.core.runtime import FlightTrackingSession
+
+        for enabled, key in ((True, ''), (False, 'unused')):
+            cfg = config(Path(self.directory.name) / f'touch-{enabled}.db',
+                         peer_host='127.0.0.1', peer_port=unused_port(),
+                         peer_addresses=[self.address], flightradar_enabled=enabled,
+                         flightradar_api_key=key)
+            with self.subTest(fr24_enabled=enabled), \
+                 patch('feederboard.core.runtime.receive_forever'), \
+                 patch('feederboard.core.providers.urlopen') as api, \
+                 patch('feederboard.core.credit_usage.urlopen') as credits, \
+                 FlightTrackingSession(cfg) as session:
+                aircraft = Aircraft('A4E8EF', utcnow(), callsign='RPA4570', latitude=39, longitude=-77)
+                session.tracker.update(aircraft)
+                self.assertIsNone(session.metadata(aircraft).destination)
+                self.assertTrue(session.refresh_selected(aircraft.hex_id))
+                deadline = time.monotonic() + 3
+                while session._selected_loader.has_pending() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(session.poll())
+                result = session.metadata(aircraft)
+                self.assertEqual((result.origin, result.destination, result.registration), ('DCA', 'BOS', 'N415YX'))
+                self.assertFalse(session.refresh_selected(aircraft.hex_id))
+                api.assert_not_called()
+                credits.assert_not_called()
+
     def test_airport_lookup_uses_peer_before_airport_api(self):
         from feederboard.core.providers import AirportCodeResolver
         self.origin.put_airport('ZZZZ', 'ZZZ', 'Unlisted Airport')

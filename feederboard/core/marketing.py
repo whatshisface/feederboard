@@ -224,11 +224,7 @@ class MarketingCarrierResolver:
 
 
 class SelectedFlightResolver(MarketingCarrierResolver):
-    """Explicit selected-flight FR24 refresh, with usage accounting but no quota gate.
-
-    This policy is used only by the session's explicit-selection worker. It
-    never enables a disabled provider and never falls back to FlightAware.
-    """
+    """Refresh selected routes from peers, then enabled FR24 with usage accounting and a quota bypass."""
 
     def __init__(self, **options):
         options.update(api_hourly_limit=0, api_daily_limit=0, check_credit_usage=False,

@@ -94,7 +94,7 @@ list_duration_seconds: 20
 # Maximum number of five-flight list pages (positive).
 list_page_count: 4
 # Allow automatic paid list enrichment (LED pages; screen eligible list flights).
-# Explicit screen selections independently refresh missing/expired/partial FR24 routes without quota checks.
+# Screen taps independently check peers first, then enabled and keyed FR24 with a quota bypass.
 list_api_lookups: false
 # Allow paid map enrichment up to closest_count (screen uses the effective map radius).
 map_api_lookups: false

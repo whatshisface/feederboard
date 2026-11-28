@@ -1,6 +1,7 @@
 """Exercise the sudoers installer without touching the host's /etc files."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -27,7 +28,7 @@ if [ "$#" -eq 1 ] && [ "$1" = -u ]; then
     echo "${TEST_INSTALLER_UID:-0}"
 elif [ "$#" -eq 2 ] && [ "$1" = -u ]; then
     case "$2" in
-        boarduser|ALL|ADMINS) echo 1000 ;;
+        boarduser|displayuser|ALL|ADMINS) echo 1000 ;;
         root|root_alias) echo 0 ;;
         *) exit 1 ;;
     esac
@@ -96,3 +97,42 @@ fi
         self.assertNotEqual(self.run_installer().returncode, 0)
         self.assertEqual(rule.read_bytes(), before)
         self.assertEqual(list(self.rules.iterdir()), [rule])
+
+    def test_service_installers_use_the_checkout_and_selected_account(self):
+        checkout = self.root / 'flight board & display % test'
+        systemd = checkout / 'systemd'
+        shutil.copytree(INSTALLER.parent, systemd)
+        (systemd / INSTALLER.name).write_text(self.script.read_text())
+        units = self.root / 'units'
+        helper = systemd / 'install-service.sh'
+        helper.write_text(helper.read_text().replace('/etc/systemd/system', str(units)))
+        python = checkout / '.venv' / 'bin' / 'python'
+        python.parent.mkdir(parents=True)
+        python.touch(mode=0o755)
+        (checkout / 'feederboard.yaml').touch()
+        systemctl = self.bin / 'systemctl'
+        systemctl.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_SYSTEMCTL_LOG"\n')
+        systemctl.chmod(0o755)
+        log = self.root / 'systemctl.log'
+        self.environment['TEST_SYSTEMCTL_LOG'] = str(log)
+
+        for service, module, username, arguments in (
+            ('feederboard', 'feederboard', 'boarduser', []),
+            ('feederboard-screen', 'feederboard.screen', 'displayuser', ['displayuser']),
+        ):
+            with self.subTest(service=service):
+                installer = systemd / f'install-{service}-service.sh'
+                result = subprocess.run(['sh', str(installer), *arguments], env=self.environment,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                unit = (units / f'{service}.service').read_text().splitlines()
+                self.assertIn(f'User={username}', unit)
+                self.assertIn(f"WorkingDirectory={str(checkout).replace('%', '%%')}", unit)
+                self.assertIn(f'ExecStart=/usr/bin/env .venv/bin/python -m {module} --config feederboard.yaml', unit)
+                self.assertTrue((self.rules / f'feederboard-restart-{service}-{username}').is_file())
+                self.assertIn(f'restart {service}.service', log.read_text().splitlines())
+
+        result = subprocess.run(['sh', str(systemd / 'install-feederboard-service.sh'), 'root'],
+                                env=self.environment, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.rules / 'feederboard-restart-feederboard-root').exists())

@@ -35,9 +35,8 @@ python3 -m feederboard
 
 ## Start on boot (Raspberry Pi)
 
-This checkout includes a systemd unit at
-[`systemd/feederboard.service`](../systemd/feederboard.service). It runs Feederboard
-as the current Pi user, `boarduser`, from this repository and restarts it after an
+The [LED unit template](../systemd/feederboard.service.in) runs Feederboard from
+its checkout under an unprivileged service account and restarts it after an
 unexpected exit. It waits for the network-online target so the receiver and
 optional API checks have networking available.
 
@@ -47,21 +46,23 @@ dependencies into the existing virtual environment if they are not already
 present (see [panel mode](#raspberry-pi-panel-mode) for native build prerequisites):
 
 ```sh
-cd /path/to/feederboard
 .venv/bin/pip install -r requirements-panel.txt
 ```
 
 Install and start the service:
 
 ```sh
-cd /path/to/feederboard
-chmod +x systemd/install-feederboard-service.sh
 sudo systemd/install-feederboard-service.sh
 ```
 
-The installer copies the unit to `/etc/systemd/system/`, reloads systemd,
-enables the service for boot, and starts it immediately. Check its state and
-live logs with:
+Both service installers fill in the unit template with the checkout's absolute
+path and the user invoking `sudo`. Pass a local username as the first argument
+to select a different service account. This argument is required when running
+directly as root. The service uses that user's primary group. The account needs
+access to the checkout, writable runtime paths, and any panel devices it uses.
+The installer writes the unit to `/etc/systemd/system/`, reloads systemd,
+enables startup, and restarts the service immediately. Check its state and live
+logs with:
 
 ```sh
 systemctl status feederboard
@@ -547,8 +548,8 @@ no new DMA errors. The service used its standard unit without a stop delay.
 
 Do not run two panel processes at once: stop the existing service before running
 diagnostics or a second instance. Hardware access permissions and real-time
-scheduling requirements differ from PioMatter. Keep the service's existing
-`User=boarduser`; this change does not install a root service or modify device access.
+scheduling requirements differ from PioMatter. Keep the service under an
+unprivileged user with access to the panel devices.
 If initialization reports insufficient permissions, check upstream's setup notes
 and device permissions before restarting it. An interactive `sudo` invocation
 may be needed on some systems, but **Feederboard retains the launching user's
@@ -1124,14 +1125,14 @@ response header so backend restarts do not require a browser reload. Requests ar
 queue; the owner thread drains them into `FlightTrackingSession.refresh_selected`.
 Unknown/stale/off-screen-for-filtering targets cannot be newly requested.
 
-The core owns the explicit lookup policy. A complete unexpired flight-cache
-entry is current under `flight_cache_seconds` and causes no FR24 request.
-Missing/expired entries or incomplete routes are eligible. The lazy dedicated
-selection worker avoids delays behind ordinary enrichment cooldowns and does
-not run periodic usage checks. It respects gathering/screen controls, shutdown,
-replay suppression, the FR24 enable flag, and presence of its API key. It uses
-FR24 only, with the same observed-hex/registration matching and provider error
-handling as ordinary lookups; there is no FlightAware fallback.
+The core reuses complete, unexpired local routes. For missing or expired entries
+and incomplete routes, the dedicated selection worker checks enabled LAN peers
+first. Peer lookup works with FR24 disabled or without a provider key. If the
+route still needs a refresh, FR24 is the only paid fallback and requires both
+the enable flag and an API key. FR24 uses the same observed-hex and registration
+matching and provider error handling as ordinary lookups. The worker respects
+gathering and screen controls, shutdown, and replay suppression. Periodic usage
+checks run through the ordinary enrichment worker.
 
 For this explicit action only, local hourly/daily result limits and the FR24
 rolling-credit gate are bypassed. Requests, returned results and errors are
@@ -1297,14 +1298,13 @@ maps, currently 49 major U.S. airports. They draw at actual projected positions
 and length with a bright 3-pixel stroke and 6-pixel dark outline above the dim tiles;
 coverage outside that set depends on the basemap. Runway names and labels are not added.
 
-`systemd/feederboard-screen.service` starts the Python screen backend as user
-`boarduser` at `multi-user.target`, after `network-online.target`. It uses this
-checkout's `.venv/bin/python`, absolute YAML path, and repository working
+The [screen unit template](../systemd/feederboard-screen.service.in) starts the
+Python screen backend at `multi-user.target`, after `network-online.target`.
+It uses `.venv/bin/python` and `feederboard.yaml` from the installed working
 directory so relative cache paths retain their meaning. It restarts after
 unexpected exits and allows 45 seconds for core worker cleanup on shutdown.
-It needs no Wayland credentials and continues tracking without a desktop login.
-The existing `feederboard.service` remains the separate LED backend service.
-The units target this Pi's checkout; adapt User/Group/paths for other installs.
+The backend continues tracking without a desktop login. The LED backend runs
+as the separate `feederboard.service`.
 
 `sudo systemd/install-feederboard-screen-service.sh` installs the unit, reloads
 systemd, enables startup, and restarts the backend immediately. Stop any older
@@ -1562,7 +1562,8 @@ Configuration changes recreate the tracking session and its advertisement.
 
 Normal enrichment and touch-selected refresh consult peers before external
 providers, including when provider keys are absent or their budgets are blocked.
-Existing API enable flags and quota policies still govern any provider fallback.
+Any provider fallback follows the enable flags and the quota policy for that
+lookup, including the [FR24 exception for flight taps](#touch-selected-flight-details).
 Free usage monitoring remains independent. Owner-thread `metadata()`, rendering,
 and cache-only list/map views never contact peers. Disabled gathering inhibits
 outbound peer requests/imports, SBS reception, API requests, and usage checks.

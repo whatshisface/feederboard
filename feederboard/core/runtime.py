@@ -210,15 +210,16 @@ class FlightTrackingSession:
         return self.requests_allowed() and self.control.effective()['screen']
 
     def refresh_selected(self, hex_id):
-        """Queue an explicit FR24-only refresh when the selected route is not current.
+        """Queue a refresh for a missing, expired, or incomplete selected route.
 
-        Unlike ordinary enrichment this user action bypasses local result and
-        FR24 credit ceilings. Provider enable, collection, freshness, replay,
-        shutdown, deduplication and bounded retry policies still apply.
+        Try LAN peers first when enabled. Paid fallback requires FR24 to be
+        enabled and keyed, and bypasses local result and FR24 credit ceilings.
         """
         args = self.config
-        if (not self._ready or self._cleanup is None or args.replay or not args.flightradar_enabled
-                or not args.flightradar_api_key or not self._selected_requests_allowed()):
+        if not self._ready or self._cleanup is None or args.replay or not self._selected_requests_allowed():
+            return False
+        fr24_available = args.flightradar_enabled and bool(args.flightradar_api_key)
+        if self._peer_cache is None and not fr24_available:
             return False
         ident = str(hex_id or '').strip().upper()
         if not re.fullmatch(r'[0-9A-F]{6}', ident):
