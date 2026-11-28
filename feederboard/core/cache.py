@@ -5,12 +5,34 @@ import math
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any
+from typing import Any, NamedTuple
+from .airports import airport_label
+from .identity import ON_DEMAND_OPERATORS, is_military_flight, is_registration_callsign
 from .models import FlightMetadata
 
 CACHE_VERSION = 5
 DEFAULT_FLIGHT_CACHE_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_CACHE_DATABASE = "feederboard-cache.sqlite3"
+SHORT_FLIGHT_CACHE_SECONDS = 5 * 60 * 60
+ON_DEMAND_FLIGHT_CACHE_SECONDS = 24 * 60 * 60
+
+
+class RouteGeneration(NamedTuple):
+    expires_at: float
+    updated_at: float
+
+
+def flight_cache_expiry(callsign: str, carrier: str, origin: str | None, destination: str | None,
+                        *, now: float, expires_at: float, registration: str | None = None) -> float:
+    """Cap a new entry's configured or supplier-provided expiry."""
+    origin, destination = airport_label(origin), airport_label(destination)
+    callsign, carrier = callsign.strip().upper(), str(carrier or '').strip().upper()
+    if (not origin or not destination or origin == destination or is_registration_callsign(callsign, registration)
+            or is_military_flight(callsign, carrier)):
+        return min(expires_at, now + SHORT_FLIGHT_CACHE_SECONDS)
+    if carrier in ON_DEMAND_OPERATORS or (callsign[:3] in ON_DEMAND_OPERATORS and callsign[3:4].isdigit()):
+        return min(expires_at, now + ON_DEMAND_FLIGHT_CACHE_SECONDS)
+    return expires_at
 
 
 def _icao_prefix(value):
@@ -43,12 +65,14 @@ class CacheDatabase:
                     destination TEXT,
                     aircraft_type TEXT,
                     expires_at REAL NOT NULL,
-                    version INTEGER NOT NULL
+                    version INTEGER NOT NULL,
+                    updated_at REAL NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS airport_metadata (
                     icao TEXT PRIMARY KEY,
                     iata TEXT NOT NULL,
-                    name TEXT
+                    name TEXT,
+                    updated_at REAL NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS aircraft_metadata (
                     icao TEXT PRIMARY KEY,
@@ -95,16 +119,7 @@ class CacheDatabase:
                     self._connection.execute(f'ALTER TABLE api_usage ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0')
             self._connection.execute("DELETE FROM api_usage WHERE hour < ?", (int(time.time() // 3600) - 24 * 90,))
             self._connection.commit()
-            self._migrate_flights()
-            old_airport_table = self._connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'airport_codes'"
-            ).fetchone()
-            if old_airport_table:
-                self._connection.execute(
-                    """INSERT OR IGNORE INTO airport_metadata (icao, iata)
-                       SELECT icao, iata FROM airport_codes"""
-                )
-                self._connection.execute("DROP TABLE airport_codes")
+            self._migrate_metadata()
             if is_new:
                 self._import_legacy(legacy_metadata_path, legacy_airport_path)
             self._connection.execute(
@@ -116,10 +131,11 @@ class CacheDatabase:
             self._connection.close()
             raise
 
-    def _migrate_flights(self):
-        # Serialize migration with other connections and replace the table atomically.
+    def _migrate_metadata(self):
+        # Serialize metadata migrations with other connections.
         with self._connection:
             self._connection.execute('BEGIN IMMEDIATE')
+            now = time.time()
             columns = {row[1] for row in self._connection.execute('PRAGMA table_info(flight_metadata)')}
             if {'lookup_icao', 'hex_id', 'registration'} & columns or not {'flight_id', 'source'} <= columns:
                 if {'lookup_icao', 'hex_id', 'registration'} <= columns:
@@ -140,20 +156,22 @@ class CacheDatabase:
                             registration = CASE WHEN aircraft_metadata.verified = 1
                                 THEN COALESCE(aircraft_metadata.registration, excluded.registration)
                                 ELSE excluded.registration END, verified = 1""",
-                            (hex_id, aircraft_type, registration, time.time()))
+                            (hex_id, aircraft_type, registration, now))
                 self._connection.execute("""CREATE TABLE flight_metadata_new (
                     callsign TEXT PRIMARY KEY, flight_id TEXT, source TEXT,
                     carrier TEXT NOT NULL, origin TEXT, destination TEXT, aircraft_type TEXT,
-                    expires_at REAL NOT NULL, version INTEGER NOT NULL)""")
+                    expires_at REAL NOT NULL, version INTEGER NOT NULL, updated_at REAL NOT NULL)""")
                 # Retain the freshest route/type for each flight number, without
                 # renewing its expiry or transferring an old aircraft's identity.
                 flight_id = 'flight_id' if 'flight_id' in columns else 'NULL'
                 source = 'source' if 'source' in columns else 'NULL'
+                updated_at = 'updated_at' if 'updated_at' in columns else 'NULL'
                 self._connection.execute(f"""INSERT OR REPLACE INTO flight_metadata_new
                     SELECT callsign, {flight_id}, {source}, carrier, origin, destination,
-                           aircraft_type, expires_at, ? FROM flight_metadata
+                           aircraft_type, expires_at, ?, COALESCE(NULLIF({updated_at}, 0), ?)
+                    FROM flight_metadata
                     WHERE expires_at > ? ORDER BY expires_at ASC, callsign ASC""",
-                    (CACHE_VERSION, time.time()))
+                    (CACHE_VERSION, now, now))
                 self._connection.execute('DROP TABLE flight_metadata')
                 self._connection.execute('ALTER TABLE flight_metadata_new RENAME TO flight_metadata')
             # Serialize additive migrations too, without invalidating the 30-day cache.
@@ -161,9 +179,17 @@ class CacheDatabase:
             for name in ('marketed_ident', 'identity_basis', 'codeshares'):
                 if name not in columns:
                     self._connection.execute(f'ALTER TABLE flight_metadata ADD COLUMN {name} TEXT')
-            if 'route_retry_after' not in columns:
-                self._connection.execute('ALTER TABLE flight_metadata ADD COLUMN route_retry_after REAL NOT NULL DEFAULT 0')
             self._connection.execute('CREATE INDEX IF NOT EXISTS idx_flight_metadata_expires_at ON flight_metadata (expires_at)')
+            for table in ('flight_metadata', 'airport_metadata'):
+                columns = {row[1] for row in self._connection.execute(f'PRAGMA table_info({table})')}
+                if 'updated_at' not in columns:
+                    self._connection.execute(f'ALTER TABLE {table} ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
+                self._connection.execute(f'UPDATE {table} SET updated_at = ? WHERE updated_at IS NULL OR updated_at = 0',
+                                         (now,))
+            if self._connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='airport_codes'").fetchone():
+                self._connection.execute('''INSERT OR IGNORE INTO airport_metadata (icao, iata, updated_at)
+                                            SELECT icao, iata, ? FROM airport_codes''', (now,))
+                self._connection.execute('DROP TABLE airport_codes')
 
     @staticmethod
     def _read_legacy(path: str | None) -> dict[str, Any]:
@@ -186,15 +212,18 @@ class CacheDatabase:
                     or saved["expires_at"] <= now
                     or not _icao_prefix(saved.get("carrier"))):
                 continue
+            callsign = str(callsign).strip().upper()
+            expiry = flight_cache_expiry(callsign, saved['carrier'], saved.get('origin'), saved.get('destination'),
+                                         now=now, expires_at=saved['expires_at'])
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
                    (callsign, carrier, origin, destination, aircraft_type,
-                    expires_at, version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    expires_at, version, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(callsign).strip().upper(), saved["carrier"], saved.get("origin"),
+                    callsign, saved["carrier"], saved.get("origin"),
                     saved.get("destination"), saved.get("aircraft_type"),
-                    saved["expires_at"], CACHE_VERSION,
+                    expiry, CACHE_VERSION, now,
                 ),
             )
         for icao, iata in self._read_legacy(airport_path).items():
@@ -202,61 +231,72 @@ class CacheDatabase:
             iata = str(iata).strip().upper()
             if icao and iata:
                 self._connection.execute(
-                    "INSERT OR REPLACE INTO airport_metadata (icao, iata) VALUES (?, ?)",
-                    (icao, iata),
+                    "INSERT OR REPLACE INTO airport_metadata (icao, iata, updated_at) VALUES (?, ?, ?)",
+                    (icao, iata, now),
                 )
         self._connection.commit()
 
     def get_flight(self, callsign: str) -> FlightMetadata | None:
+        now = time.time()
         row = self._connection.execute(
             """SELECT carrier, origin, destination, aircraft_type, flight_id, source,
                       marketed_ident, identity_basis, codeshares
                FROM flight_metadata WHERE callsign = ? AND version = ? AND expires_at > ?""",
-            (callsign, CACHE_VERSION, time.time()),
+            (callsign, CACHE_VERSION, now),
         ).fetchone()
+        if row is None:
+            return None
         return FlightMetadata(*row[:4], flight_id=row[4], source=row[5],
                               marketed_ident=row[6], identity_basis=row[7],
-                              codeshares=tuple(json.loads(row[8])) if row[8] else ()) if row else None
+                              codeshares=tuple(json.loads(row[8])) if row[8] else ())
 
     def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
-                   *, route_retry_after: float = 0) -> None:
+                   *, only_if_missing: bool = False) -> bool:
+        now = time.time()
+        expires_at = flight_cache_expiry(callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
+                                         now=now, expires_at=expires_at, registration=metadata.registration)
         with self._connection:
+            if only_if_missing:
+                self._connection.execute('BEGIN IMMEDIATE')
+                if self._connection.execute('''SELECT 1 FROM flight_metadata
+                    WHERE callsign = ? AND version = ? AND expires_at > ?''', (callsign, CACHE_VERSION, now)).fetchone():
+                    return False
             self._connection.execute("DELETE FROM peer_provenance WHERE kind='flights' AND key=?", (callsign,))
-            self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (time.time(),))
+            self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (now,))
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
                    (callsign, carrier, origin, destination, aircraft_type,
                     flight_id, source, expires_at, version, marketed_ident, identity_basis, codeshares,
-                    route_retry_after)
+                    updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
                  metadata.aircraft_type, metadata.flight_id, metadata.source, expires_at, CACHE_VERSION,
-                 metadata.marketed_ident, metadata.identity_basis, json.dumps(metadata.codeshares), route_retry_after),
+                 metadata.marketed_ident, metadata.identity_basis, json.dumps(metadata.codeshares), now),
             )
+            return True
 
-    def claim_route_refresh(self, callsign: str, retry_seconds: float, *, force: bool = False) -> float | None:
-        """Claim a partial route; explicit selection alone may bypass its cooldown."""
-        now = time.time()
-        with self._connection:
-            self._connection.execute('BEGIN IMMEDIATE')
-            row = self._connection.execute('''SELECT expires_at FROM flight_metadata
-                WHERE callsign = ? AND version = ? AND expires_at > ?
-                AND (NULLIF(trim(origin), '') IS NULL OR NULLIF(trim(destination), '') IS NULL)
-                AND (? OR route_retry_after <= ?)''', (callsign, CACHE_VERSION, now, force, now)).fetchone()
-            if not row:
-                return None
-            self._connection.execute('UPDATE flight_metadata SET route_retry_after = ? WHERE callsign = ?',
-                                     (now + retry_seconds, callsign))
-            return row[0]
+    def route_repair_generation(self, callsign: str, cached: FlightMetadata) -> RouteGeneration | None:
+        """Identify the incomplete, unexpired row that a tap is about to repair."""
+        row = self._connection.execute('''SELECT expires_at, updated_at FROM flight_metadata
+            WHERE callsign = ? AND version = ? AND expires_at > ?
+            AND origin IS ? AND destination IS ?
+            AND (NULLIF(trim(origin), '') IS NULL OR NULLIF(trim(destination), '') IS NULL)''',
+            (callsign, CACHE_VERSION, time.time(), cached.origin, cached.destination)).fetchone()
+        return RouteGeneration(*row) if row else None
 
-    def fill_missing_route(self, callsign: str, metadata: FlightMetadata, expires_at: float) -> None:
+    def fill_missing_route(self, callsign: str, metadata: FlightMetadata, generation: RouteGeneration) -> None:
         """Repair endpoints only, without renewing or replacing cached metadata."""
+        now = time.time()
         with self._connection:
             self._connection.execute('''UPDATE flight_metadata
                 SET origin = COALESCE(NULLIF(trim(origin), ''), ?),
-                    destination = COALESCE(NULLIF(trim(destination), ''), ?)
-                WHERE callsign = ? AND expires_at = ? AND expires_at > ? AND version = ?''',
-                (metadata.origin, metadata.destination, callsign, expires_at, time.time(), CACHE_VERSION))
+                    destination = COALESCE(NULLIF(trim(destination), ''), ?), updated_at = ?
+                WHERE callsign = ? AND expires_at = ? AND updated_at = ?
+                      AND expires_at > ? AND version = ?
+                      AND ((NULLIF(trim(origin), '') IS NULL AND ? IS NOT NULL)
+                           OR (NULLIF(trim(destination), '') IS NULL AND ? IS NOT NULL))''',
+                (metadata.origin, metadata.destination, now, callsign, *generation, now, CACHE_VERSION,
+                 metadata.origin, metadata.destination))
 
     def update_airports(self, callsign: str, metadata: FlightMetadata) -> None:
         # Normalizing airport labels must not extend a flight's original lifetime.
@@ -306,10 +346,10 @@ class CacheDatabase:
                 aliases = tuple(dict.fromkeys((*(previous.codeshares if previous else ()),
                                                *metadata.codeshares)))
                 updated = bool(self._connection.execute('''UPDATE flight_metadata
-                    SET carrier = ?, marketed_ident = ?, identity_basis = 'fr24_backfill', codeshares = ?
+                    SET carrier = ?, marketed_ident = ?, identity_basis = 'fr24_backfill', codeshares = ?, updated_at = ?
                     WHERE callsign = ? AND expires_at = ? AND expires_at > ? AND version = ?
                     AND (marketed_ident IS NULL OR trim(marketed_ident) = '')''',
-                    (metadata.marketing_icao, metadata.marketed_ident, json.dumps(aliases),
+                    (metadata.marketing_icao, metadata.marketed_ident, json.dumps(aliases), time.time(),
                      callsign, expires_at, time.time(), CACHE_VERSION)).rowcount)
                 outcome = 'updated' if updated else 'changed'
             self._connection.execute('''UPDATE identity_backfill_attempts SET outcome = ?
@@ -336,11 +376,12 @@ class CacheDatabase:
     def put_airport(self, icao: str, iata: str, name: str | None = None) -> None:
         self._connection.execute("DELETE FROM peer_provenance WHERE kind='airports' AND key=?", (icao,))
         self._connection.execute(
-            """INSERT INTO airport_metadata (icao, iata, name) VALUES (?, ?, ?)
+            """INSERT INTO airport_metadata (icao, iata, name, updated_at) VALUES (?, ?, ?, ?)
                ON CONFLICT(icao) DO UPDATE SET
                    iata = excluded.iata,
-                   name = COALESCE(excluded.name, airport_metadata.name)""",
-            (icao, iata, name),
+                   name = COALESCE(excluded.name, airport_metadata.name),
+                   updated_at = excluded.updated_at""",
+            (icao, iata, name, time.time()),
         )
         self._connection.commit()
 

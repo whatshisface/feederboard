@@ -79,12 +79,12 @@ class SelectedRefreshTests(unittest.TestCase):
         self.assertEqual(refreshed.destination, 'JFK')
         network.assert_called_once()
 
-    def test_partial_tap_bypasses_hourly_refresh_cooldown_and_preserves_identity_expiry(self):
+    def test_partial_tap_repairs_unexpired_route_and_preserves_identity_and_expiry(self):
         resolver = self.resolver()
         cached = FlightMetadata('DAL', 'DCA', None, 'E75L', flight_id='old-leg',
                                 marketed_ident='DAL456', identity_basis='codeshare', codeshares=('AAL123',))
         expiry = time.time() + 3600
-        resolver._database.put_flight('AAL123', cached, expiry, route_retry_after=time.time() + 3600)
+        resolver._database.put_flight('AAL123', cached, expiry)
         with patch('feederboard.core.providers.urlopen', return_value=self.reply()):
             refreshed = resolver.resolve('AAL123', 'AAL', 'ABC123')
         self.assertEqual(refreshed, replace(cached, destination='JFK'))

@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import logging
 import queue
-import re
 import threading
 import time
 
+from .identity import REGISTRATION_CALLSIGN
+
 log = logging.getLogger(__name__)
-REGISTRATION_CALLSIGN = re.compile(r'N[0-9]{1,5}[A-Z]{0,2}')
 
 
 class MetadataLoader:

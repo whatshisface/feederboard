@@ -189,27 +189,33 @@ precedence; otherwise the flight's cached type is displayed. That fallback may b
 stale and is never copied into the permanent aircraft cache.
 
 Change `flight_cache_seconds` in YAML, the web configuration editor, or with
-`--flight-cache-seconds` to choose another lifetime in seconds. New lookups use
-that lifetime; existing entries retain their original expiry. Airport label
-normalization does not renew flight expiry. On the next startup, older databases
-are migrated automatically: duplicate flight numbers retain the entry with the
-latest expiry, registration/aircraft ICAO columns are removed, and verified
-identity details are retained in the aircraft table. Airport caches and API
-usage counters are preserved.
+`--flight-cache-seconds` to choose another maximum lifetime in seconds. Flight
+and airport tables store `updated_at` as Unix seconds,
+like the aircraft table. Startup adds missing timestamp columns and initializes
+untimestamped rows to the migration time. Existing expiries and timestamps are
+preserved. Airport-label normalization leaves the flight timestamp and expiry
+as stored. An earlier migration collapsed duplicate flight numbers by latest
+expiry and moved verified aircraft identity into the aircraft table.
 
-An unexpired entry missing its origin or destination is eligible for a background
-route refresh when ordinary enrichment prepares that flight for display. Existing
-partial entries can refresh immediately; retries are limited to once per hour
-per callsign, with the cooldown stored in SQLite so restarts do not repeat calls.
-A newly fetched partial result also starts this cooldown. Refreshes fill only
-missing endpoints; they preserve known route endpoints, carrier/commercial
-identity, aircraft type, provider ID, and the original 30-day expiry. Conflicting
-routes are not combined, and failed or still-incomplete lookups retain the cache.
-Complete routes do not refresh merely because aircraft type or a commercial
-number is missing. Provider enable flags, existing budgets, and the normal
-FlightAware fallback on a missing FR24 result still apply; a partial FR24 result
-does not itself trigger another paid FlightAware call. Cache-only list/map views
-remain cache-only unless their enrichment options are enabled.
+New entries save the shortest applicable lifetime directly in `expires_at`.
+The five-hour cap applies when an endpoint is missing or blank, both endpoints
+identify the same airport, or the callsign identifies an aircraft registration
+or military flight. Recognized registration patterns cover U.S., Canadian,
+Mexican, and German callsigns. Any callsign that matches the provider's aircraft
+registration also qualifies. Military recognition uses the U.S. service rules
+and the international designators in `core/identity.py`. Flights identified as
+NetJets (`EJA`), Flexjet (`LXJ`), Vista America (`VJA`), or Wheels Up (`WUP`) have
+a 24-hour cap. A shorter configured `flight_cache_seconds` takes precedence.
+
+Lookups, peer exports, and normal pruning all use the saved `expires_at`.
+The runtime applies the policy to new provider results and new peer imports.
+Existing SQLite rows keep their expiry. `updated_at` records when metadata was
+saved and guards against overwriting a newer row during an early repair. Expired
+routes use the same provider and retry policy as other cache misses.
+
+Provider enable flags, budgets, and FlightAware fallback on a missing FR24
+result apply. A partial FR24 result does not trigger a FlightAware call.
+Cache-only list/map views keep reading from the cache unless enrichment is enabled.
 
 The added commercial-identity fields do not invalidate existing cache entries or
 trigger replacement lookups. Older entries retain their operating callsign until
@@ -330,8 +336,8 @@ background worker: single-flight and list views render cached data immediately,
 then redraw as results arrive. During each single-flight dwell it queues the next
 rotation candidate; during each list page it queues the following five rows.
 Each uncached aircraft/callsign prepared for display may require a paid lookup.
-Complete entries refresh after expiration; incomplete routes use the hourly
-refresh policy described above. Uncached lookups retry temporary failures with exponential
+Routes follow the [flight cache lifetime rules](#flight-metadata-and-marketed-carrier-logos).
+Uncached lookups retry temporary failures with exponential
 backoff, starting at `metadata_retry_seconds` (30 seconds) and capped at 300
 seconds. Active requests are deduplicated; request and retry queues are bounded.
 FR24 identity matching considers up to ten returned summaries, so a request may
@@ -1140,9 +1146,9 @@ still recorded in the common SQLite usage counters. Provider-enforced errors
 remain effective. Ordinary list/map enrichment and its usage monitoring keep
 their existing quota checks. The tap path uses a bounded background queue with
 deduplication/backoff, and never repeats lookups merely because a panel is open.
-A partial-route tap can bypass the ordinary hourly repair cooldown, while
-preserving known route endpoints, commercial identity, cache expiry, and conflict
-checks. Successful uncached lookups use the normal configured cache lifetime.
+A tap can ask for an early refresh when an endpoint is missing. An early repair
+fills gaps while preserving known endpoints, commercial identity, and expiry.
+Successful replacement lookups save an expiry under the current category cap.
 Updates flow back through the regular snapshot polling without blocking touch.
 
 
@@ -1592,10 +1598,11 @@ flight/aircraft information is retried at most once per 30 seconds per resolver
 key; the enrichment worker retains its normal bounded queues/backoff.
 
 - Flights retain carrier, commercial number, codeshares, route and provider
-  attribution. A new import retains the supplier's expiry capped by the local
-  flight-cache lifetime. A partial local route may gain nonconflicting endpoints;
-  its existing identity and expiry are preserved or shortened, never renewed.
-  Expired/unsupported records are rejected, not relayed.
+  attribution. A new import keeps the earliest of the supplier's expiry, the
+  configured local lifetime, and the local category cap. A partial local route
+  may gain nonconflicting endpoints and keep its existing identity and earlier
+  expiry. Imports of flight and airport records set the local update time when
+  they add or change data.
 - Aircraft metadata is requested by exact Mode S hex. Only records in the
   supplier's verified aircraft cache are exported. Imports preserve the original
   aircraft timestamp and fill missing fields without overriding conflicting

@@ -7,13 +7,41 @@ import time
 import unittest
 from unittest.mock import patch
 
-from feederboard.core.cache import CacheDatabase, DEFAULT_FLIGHT_CACHE_SECONDS
+from feederboard.core.cache import CACHE_VERSION, CacheDatabase, DEFAULT_FLIGHT_CACHE_SECONDS
 from feederboard.core.config import AppConfig, build_parser
 from feederboard.core.marketing import MarketingCarrierResolver
 from feederboard.core.models import FlightMetadata
 
 
 class FlightCacheTests(unittest.TestCase):
+    def test_additive_timestamps_backfill_existing_rows_once_and_track_new_writes(self):
+        with TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'cache.db')
+            now = time.time()
+            expiry = now + 86400
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('''CREATE TABLE flight_metadata (callsign TEXT PRIMARY KEY, flight_id TEXT,
+                    source TEXT, carrier TEXT NOT NULL, origin TEXT, destination TEXT, aircraft_type TEXT,
+                    expires_at REAL NOT NULL, version INTEGER NOT NULL)''')
+                db.execute('INSERT INTO flight_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                           ('AAL123', 'leg', 'flightradar24', 'AAL', 'DCA', None, 'B738', expiry, CACHE_VERSION))
+                db.execute('CREATE TABLE airport_metadata (icao TEXT PRIMARY KEY, iata TEXT NOT NULL, name TEXT)')
+                db.execute("INSERT INTO airport_metadata VALUES ('KDCA', 'DCA', 'Washington National')")
+            for stamp in (now, now + 60):
+                with patch('feederboard.core.cache.time.time', return_value=stamp), \
+                        closing(CacheDatabase(path, None, None)) as database:
+                    db = database._connection
+                    self.assertEqual(db.execute('SELECT expires_at, updated_at FROM flight_metadata').fetchone(),
+                                     (expiry, now))
+                    self.assertEqual(db.execute('SELECT updated_at FROM airport_metadata').fetchone(), (now,))
+                    if stamp != now:
+                        database.put_airport('KDCA', 'DCA')
+                        database.put_flight('AAL123', FlightMetadata('AAL', 'DCA', 'JFK'), expiry)
+                        self.assertEqual(db.execute('SELECT expires_at, updated_at FROM flight_metadata').fetchone(),
+                                         (expiry, stamp))
+                        self.assertEqual(db.execute('SELECT name, updated_at FROM airport_metadata').fetchone(),
+                                         ('Washington National', stamp))
+
     def test_default_and_custom_lifetimes_avoid_requests_across_aircraft(self):
         self.assertEqual(DEFAULT_FLIGHT_CACHE_SECONDS, 2592000)
         self.assertEqual(AppConfig().flight_cache_seconds, 2592000)
@@ -86,13 +114,12 @@ class FlightCacheTests(unittest.TestCase):
                     columns = {row[1] for row in database._connection.execute('PRAGMA table_info(flight_metadata)')}
                     self.assertFalse(columns & {'registration', 'lookup_icao', 'hex_id'})
                     self.assertIn('aircraft_type', columns)
-                    self.assertIn('route_retry_after', columns)
+                    self.assertIn('updated_at', columns)
                     flight = database.get_flight('AAL123')
                     self.assertEqual((flight.destination, flight.aircraft_type, flight.flight_id), ('LAX', 'B738', 'leg2'))
                     self.assertIsNone(flight.registration)
                     self.assertIsNone(flight.hex_id)
                     self.assertEqual(database._connection.execute("SELECT expires_at FROM flight_metadata WHERE callsign='AAL123'").fetchone()[0], expires + 1)
-                    self.assertEqual(database._connection.execute("SELECT route_retry_after FROM flight_metadata WHERE callsign='AAL123'").fetchone()[0], 0)
                     self.assertEqual(database.get_aircraft('ABC123'), ('A319', 'N111AA'))
                     self.assertEqual(database.get_aircraft('DEF456'), ('B738', 'N222AA'))
                     self.assertIsNone(database.get_aircraft('ABC999'))

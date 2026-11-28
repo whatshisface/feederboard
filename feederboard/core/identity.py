@@ -3,9 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+import re
 import struct
 import zlib
 RGB = tuple[int, int, int]
+
+REGISTRATION_CALLSIGN = re.compile(r'N[0-9]{1,5}[A-Z]{0,2}')
+FOREIGN_REGISTRATION_CALLSIGN = re.compile(r'(?:C-?[FGI][A-Z]{3}|X[ABC]-?[A-Z]{3}|D-?[A-Z]{4})')
+
+# NetJets, Flexjet, Vista America, and Wheels Up Private Jets (FAA JO 7340.2).
+ON_DEMAND_OPERATORS = frozenset({'EJA', 'LXJ', 'VJA', 'WUP'})
+
+
+def is_registration_callsign(callsign: str, registration: str | None = None) -> bool:
+    callsign = callsign.strip().upper()
+    registration = (registration or '').strip().upper().replace('-', '')
+    return bool(REGISTRATION_CALLSIGN.fullmatch(callsign) or FOREIGN_REGISTRATION_CALLSIGN.fullmatch(callsign)
+                or (registration and callsign.replace('-', '') == registration))
 
 @dataclass(frozen=True)
 class AirlineBrand:
@@ -119,6 +133,9 @@ MILITARY_SERVICES = {
     "SPACE_FORCE": MilitaryService("U.S. Space Force", "USSF", (150, 190, 220), (85, 160, 220)),
 }
 
+# Military operator designators from FAA Order JO 7340.2, chapter 3.
+INTERNATIONAL_MILITARY_OPERATORS = frozenset({'BAF', 'CFC', 'CTM', 'GAF', 'IAM', 'NAF', 'PLF', 'RFR'})
+
 
 def military_service_for_flight(
     callsign: str | None, carrier: str | None,
@@ -142,6 +159,16 @@ def military_service_for_flight(
     if carrier in {"RCH", "SAM", "DOD"} or callsign.startswith(("RCH", "REACH", "SAM")):
         return MILITARY_SERVICES["AIR_FORCE"]
     return None
+
+
+def is_military_flight(callsign: str, carrier: str) -> bool:
+    callsign = callsign.strip().upper().replace(' ', '')
+    if military_service_for_flight(callsign, carrier):
+        return True
+    if carrier.strip().upper() in INTERNATIONAL_MILITARY_OPERATORS:
+        return True
+    return (len(callsign) > 3 and callsign[3].isdigit()
+            and callsign[:3] in INTERNATIONAL_MILITARY_OPERATORS)
 
 
 def manufacturer_for_aircraft_type(aircraft_type: str | None) -> ManufacturerBrand | None:

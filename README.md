@@ -198,7 +198,7 @@ CLI flag.
 | `priority_flights`, `pin` | Set standing priorities for callsigns such as `["AAL123", "DL789"]`, or hold one flight in single view. Cached commercial numbers and codeshares also match. |
 | `screen_enabled`, `gathering_enabled` | Independently enable display and data collection. |
 | `schedule_enabled`, `schedule_start`, `schedule_end` | Daily operating hours in the Pi's local timezone; overnight ranges work. |
-| `cache_database_file`, `flight_cache_seconds` | Cache path and flight-metadata lifetime; default lifetime is 30 days. |
+| `cache_database_file`, `flight_cache_seconds` | Cache path and maximum flight-metadata lifetime. The default maximum is 30 days. |
 
 Aircraft need a fresh position to appear. By default, positions expire after
 60 seconds (`position_stale_seconds`) and aircraft after 120 (`stale_seconds`).
@@ -213,7 +213,11 @@ key and cached data.
 
 Lookups can incur provider charges. Single-flight mode requests metadata as
 needed; list and map modes use the cache unless `list_api_lookups` or
-`map_api_lookups` is enabled.
+`map_api_lookups` is enabled. New cached routes expire in at most five hours if
+an airport is missing, both airports are the same, or the callsign identifies a
+recognized military flight or aircraft registration. New routes for known
+on-demand and fractional operators expire in at most 24 hours. Existing entries
+keep their saved expiry dates.
 
 - `api_hourly_limit` and `api_daily_limit` limit returned results across providers;
   `0` means unlimited. `api_daily_limit` also sets the rolling 24-hour FR24 credit
