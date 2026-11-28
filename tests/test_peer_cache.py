@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-from feederboard.core.cache import CacheDatabase
+from feederboard.core.cache import CacheDatabase, ON_DEMAND_FLIGHT_CACHE_SECONDS, SHORT_FLIGHT_CACHE_SECONDS
 from feederboard.core.config import AppConfig, build_parser, load_config
 from feederboard.core.control import ControlState
 from feederboard.core.marketing import MarketingCarrierResolver, SelectedFlightResolver
@@ -103,18 +103,42 @@ class RecordTests(unittest.TestCase):
 
     def test_all_metadata_imports_without_extending_expiry_or_aircraft_time(self):
         payload = self.exported()
-        changed = records.import_records(self.target, payload, self.wanted, max_flight_seconds=3000)
+        imported_at = time.time()
+        with patch('feederboard.core.peer_records.time.time', return_value=imported_at):
+            changed = records.import_records(self.target, payload, self.wanted, max_flight_seconds=3000)
         self.assertEqual(changed, 3)
         self.assertEqual(self.target.get_flight('RPA4570').marketed_ident, 'AAL4570')
         self.assertEqual(self.target.get_aircraft('A4E8EF'), ('E175', 'N415YX'))
         self.assertEqual(self.target.get_airport_metadata('KDCA'), ('DCA', 'Ronald Reagan Washington National Airport'))
         self.assertEqual(self.target._connection.execute('SELECT expires_at FROM flight_metadata').fetchone()[0], self.expiry)
+        for table in ('flight_metadata', 'airport_metadata'):
+            self.assertEqual(self.target._connection.execute(f'SELECT updated_at FROM {table}').fetchone()[0], imported_at)
         self.assertEqual(self.target._connection.execute('SELECT updated_at FROM aircraft_metadata').fetchone()[0],
                          payload['aircraft'][0]['updated_at'])
         relayed = records.export_records(self.target._connection, self.wanted, records.initialize(self.target))
         self.assertEqual(relayed['flights'][0]['origin_node'], self.origin)
         self.assertEqual(relayed['flights'][0]['expires_at'], self.expiry)
         self.assertEqual(records.import_records(self.target, payload, self.wanted, max_flight_seconds=3000), 0)
+
+    def test_peer_exports_use_saved_expiry_and_new_imports_cap_the_lifetime(self):
+        for callsign, carrier, lifetime in (('XBABC', 'XBA', SHORT_FLIGHT_CACHE_SECONDS),
+                                            ('EJA121', 'EJA', ON_DEMAND_FLIGHT_CACHE_SECONDS)):
+            with self.subTest(callsign=callsign):
+                flight = FlightMetadata(carrier, 'DCA', 'BOS')
+                now, expiry = time.time(), time.time() + 172800
+                self.source.put_flight(callsign, flight, expiry)
+                # An existing supplier row can have an older, longer lifetime.
+                with self.source._connection as db:
+                    db.execute('UPDATE flight_metadata SET expires_at=?, updated_at=? WHERE callsign=?',
+                               (expiry, now - 172800, callsign))
+                self.wanted = records.query(callsign)
+                payload = self.exported()
+                self.assertEqual(payload['flights'][0]['expires_at'], expiry)
+                with patch('feederboard.core.peer_records.time.time', return_value=now):
+                    self.assertEqual(records.import_records(self.target, payload, self.wanted,
+                                                            max_flight_seconds=172800), 1)
+                self.assertEqual(self.target._connection.execute(
+                    'SELECT expires_at FROM flight_metadata WHERE callsign=?', (callsign,)).fetchone()[0], now + lifetime)
 
     def test_existing_local_records_win_and_partial_conflicts_are_not_combined(self):
         self.target.put_flight('RPA4570', FlightMetadata('UAL', 'IAD', None), self.expiry + 100)

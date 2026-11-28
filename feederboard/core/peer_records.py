@@ -13,7 +13,7 @@ import sqlite3
 import time
 import uuid
 
-from .cache import CACHE_VERSION
+from .cache import CACHE_VERSION, flight_cache_expiry
 from .models import FlightMetadata
 from .peer_protocol import MAX_BODY, encode
 
@@ -74,6 +74,7 @@ def initialize(database):
 def export_records(db: sqlite3.Connection, wanted, node, *, bulk=False):
     """Called with a read-only connection. Never opens a provider or refreshes TTLs."""
     validate_query(wanted, bulk=bulk)
+    now = time.time()
     result = {kind: [] for kind in KINDS}
     def origin(kind, key):
         row = db.execute('SELECT origin_node FROM peer_provenance WHERE kind=? AND key=?', (kind, key)).fetchone()
@@ -81,7 +82,7 @@ def export_records(db: sqlite3.Connection, wanted, node, *, bulk=False):
     for key in wanted['flights']:
         row = db.execute('''SELECT carrier,origin,destination,aircraft_type,flight_id,source,
             marketed_ident,identity_basis,codeshares,expires_at FROM flight_metadata
-            WHERE callsign=? AND version=? AND expires_at>?''', (key, CACHE_VERSION, time.time())).fetchone()
+            WHERE callsign=? AND version=? AND expires_at>?''', (key, CACHE_VERSION, now)).fetchone()
         if row:
             metadata = FlightMetadata(*row[:4], flight_id=row[4], source=row[5], marketed_ident=row[6],
                                       identity_basis=row[7], codeshares=tuple(json.loads(row[8] or '[]')))
@@ -185,23 +186,25 @@ def import_records(database, value, wanted, *, max_flight_seconds, bulk=False):
                                             WHERE callsign=? AND version=? AND expires_at>?''', (key, CACHE_VERSION, now)).fetchone()
                     if current is None:
                         # Never extend the supplier's expiry or exceed local cache policy.
-                        expiry = min(record['expires_at'], now + max_flight_seconds)
+                        expiry = flight_cache_expiry(key, meta['marketing_icao'], meta['origin'], meta['destination'],
+                                                     now=now, expires_at=min(record['expires_at'], now + max_flight_seconds))
                         db.execute('''INSERT OR REPLACE INTO flight_metadata
                             (callsign,carrier,origin,destination,aircraft_type,flight_id,source,
-                             marketed_ident,identity_basis,codeshares,expires_at,version,route_retry_after)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0)''',
+                             marketed_ident,identity_basis,codeshares,expires_at,version,updated_at)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                             (key, meta['marketing_icao'], meta['origin'], meta['destination'], meta['aircraft_type'],
                              meta['flight_id'], meta['source'], meta['marketed_ident'], meta['identity_basis'],
-                             json.dumps(meta['codeshares']), expiry, CACHE_VERSION))
+                             json.dumps(meta['codeshares']), expiry, CACHE_VERSION, now))
                         updated = True
                     elif (not any(old and new and old != new for old, new in
                                   zip(current[:2], (meta['origin'], meta['destination'])))
                           and any(not old and new for old, new in zip(current[:2], (meta['origin'], meta['destination'])))):
                         # Preserve local commercial identity and all known endpoints.
                         db.execute('''UPDATE flight_metadata SET origin=COALESCE(NULLIF(origin,''),?),
-                                      destination=COALESCE(NULLIF(destination,''),?), expires_at=MIN(expires_at,?)
+                                      destination=COALESCE(NULLIF(destination,''),?), expires_at=MIN(expires_at,?),
+                                      updated_at=?
                                       WHERE callsign=?''',
-                                   (meta['origin'], meta['destination'], record['expires_at'], key))
+                                   (meta['origin'], meta['destination'], record['expires_at'], now, key))
                         updated = True
                 elif kind == 'aircraft':
                     current = db.execute('SELECT aircraft_type,registration,verified FROM aircraft_metadata WHERE icao=?', (key,)).fetchone()
@@ -220,10 +223,11 @@ def import_records(database, value, wanted, *, max_flight_seconds, bulk=False):
                     key = record['icao']
                     current = db.execute('SELECT iata,name FROM airport_metadata WHERE icao=?', (key,)).fetchone()
                     if current is None:
-                        db.execute('INSERT INTO airport_metadata(icao,iata,name) VALUES (?,?,?)', (key, record['iata'], record['name']))
+                        db.execute('INSERT INTO airport_metadata(icao,iata,name,updated_at) VALUES (?,?,?,?)',
+                                   (key, record['iata'], record['name'], now))
                         updated = True
                     elif current[0] == record['iata'] and not current[1] and record['name']:
-                        db.execute('UPDATE airport_metadata SET name=? WHERE icao=?', (record['name'], key))
+                        db.execute('UPDATE airport_metadata SET name=?,updated_at=? WHERE icao=?', (record['name'], now, key))
                         updated = True
                 if updated:
                     db.execute('''INSERT OR REPLACE INTO peer_provenance(kind,key,origin_node,received_at)

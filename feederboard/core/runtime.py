@@ -15,8 +15,8 @@ import re
 
 from .config import AppConfig
 from .control import ControlState
-from .enrichment import MetadataLoader, REGISTRATION_CALLSIGN
-from .identity import marketing_icao
+from .enrichment import MetadataLoader
+from .identity import REGISTRATION_CALLSIGN, marketing_icao
 from .marketing import MarketingCarrierResolver, SelectedFlightResolver
 from .models import Aircraft, FlightMetadata
 from .peer_cache import PeerCache

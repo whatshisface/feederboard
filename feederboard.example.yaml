@@ -77,7 +77,7 @@ flightaware_usage_check_seconds: 600
 flightaware_request_cost_usd: 0.005
 # SQLite cache path; can be shared by multiple front ends.
 cache_database_file: feederboard-cache.sqlite3
-# Lifetime for new flight-metadata cache entries (2592000 = 30 days).
+# Maximum lifetime for new flight metadata (2592000 = 30 days). Some routes expire sooner.
 flight_cache_seconds: 2592000
 # Initial failed-lookup retry delay; exponential backoff caps at 300 seconds.
 metadata_retry_seconds: 30

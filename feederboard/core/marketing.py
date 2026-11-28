@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 import time
-import re
 
 from .cache import CACHE_VERSION, DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS, CacheDatabase
+from .identity import REGISTRATION_CALLSIGN
 from .models import FlightMetadata
 from .airports import airport_override
 from .credit_usage import CreditUsage
@@ -16,7 +16,6 @@ from .providers import (
 )
 
 DISK_CACHE_SECONDS = DEFAULT_FLIGHT_CACHE_SECONDS
-INCOMPLETE_ROUTE_RETRY_SECONDS = 60 * 60
 
 
 def complete_route(metadata):
@@ -151,7 +150,7 @@ class MarketingCarrierResolver:
     def _lookup(self, callsign, fallback, icao, registration):
         aircraft = self._database.get_aircraft(icao) if icao else None
         registration = (registration or '').strip().upper()
-        registration = registration or (callsign if re.fullmatch(r'N[0-9]{1,5}[A-Z]{0,2}', callsign) else None)
+        registration = registration or (callsign if REGISTRATION_CALLSIGN.fullmatch(callsign) else None)
         registration = registration or (aircraft[1] if aircraft else None)
         result = self._providers.flightradar(callsign, fallback, icao, registration=registration)
         if result is None and self._has_fallback:
@@ -161,12 +160,14 @@ class MarketingCarrierResolver:
             return None
         return result
 
-    def _refresh_route(self, callsign, fallback, icao, registration, cached, *, force=False):
-        if not self._online or (cached.origin and cached.destination):
-            return cached
-        generation = self._database.claim_route_refresh(callsign, INCOMPLETE_ROUTE_RETRY_SECONDS, force=force)
+    def _provider_available(self):
+        allowed = self._transport.request_allowed
+        return self._online and (allowed is None or allowed())
+
+    def _repair_selected_route(self, callsign, fallback, icao, registration, cached):
+        generation = self._database.route_repair_generation(callsign, cached)
         if generation is None:
-            return cached
+            return self.cached_or_fallback(callsign, fallback)
         result = self._lookup(callsign, fallback, icao, registration)
         if result:
             result = self._normalize_airports(result, True)
@@ -176,7 +177,31 @@ class MarketingCarrierResolver:
                            ((cached.origin, result.origin), (cached.destination, result.destination)))
             if not conflict:
                 self._database.fill_missing_route(callsign, result, generation)
-        return self._database.get_flight(callsign) or cached
+        metadata = self.cached_or_fallback(callsign, fallback)
+        self.last_lookup_success = complete_route(metadata)
+        return metadata
+
+    def _resolve_missing_flight(self, callsign, fallback, icao, registration, *, explicit=False):
+        now = time.monotonic()
+        key = callsign, icao
+        if not self._provider_available() or (not explicit and self._negative.get(key, 0) > now):
+            return FlightMetadata(fallback)
+        result = self._lookup(callsign, fallback, icao, registration)
+        if result is not None:
+            result = self._normalize_airports(result, True)
+            self.with_aircraft_cache(icao, result)
+            saved = self._database.put_flight(callsign, result, time.time() + self.flight_cache_seconds,
+                                              only_if_missing=True)
+            if not saved:
+                result = self._database.get_flight(callsign) or result
+            self.last_lookup_success = True
+            return result
+        if not explicit:
+            self._negative = {key: expires for key, expires in self._negative.items() if expires > now}
+            if len(self._negative) >= 4096:
+                self._negative.pop(next(iter(self._negative)))
+            self._negative[key] = now + self._cache_seconds
+        return FlightMetadata(fallback)
 
     def resolve(self, callsign: str | None, fallback: str, icao: str = '',
                 registration: str | None = None) -> FlightMetadata:
@@ -195,26 +220,8 @@ class MarketingCarrierResolver:
             normalized = self._normalize_airports(cached, True)
             if normalized != cached:
                 self._database.update_airports(callsign, normalized)
-            return self._refresh_route(callsign, fallback, icao, registration, normalized)
-        now = time.monotonic()
-        key = callsign, icao
-        if not self._online or self._negative.get(key, 0) > now:
-            return FlightMetadata(fallback)
-        self._negative = {key: expires for key, expires in self._negative.items() if expires > now}
-        result = self._lookup(callsign, fallback, icao, registration)
-        if result:
-            result = self._normalize_airports(result, True)
-            self.with_aircraft_cache(icao, result)
-            saved_at = time.time()
-            retry_after = saved_at + INCOMPLETE_ROUTE_RETRY_SECONDS if not (result.origin and result.destination) else 0
-            self._database.put_flight(callsign, result, saved_at + self.flight_cache_seconds,
-                                      route_retry_after=retry_after)
-            self.last_lookup_success = True
-        else:
-            if len(self._negative) >= 4096:
-                self._negative.pop(next(iter(self._negative)))
-            self._negative[key] = now + self._cache_seconds
-        return result or FlightMetadata(fallback)
+            return normalized
+        return self._resolve_missing_flight(callsign, fallback, icao, registration)
 
     def usage(self) -> list[dict]:
         return self._database.usage()
@@ -245,25 +252,11 @@ class SelectedFlightResolver(MarketingCarrierResolver):
             self.cache_hits += 1
             self.last_lookup_success = True
             return self._normalize_airports(cached, False)
-        if (not self._online or (self._transport.request_allowed is not None
-                                and not self._transport.request_allowed())):
-            return cached or FlightMetadata(fallback)
         if cached:
+            if not self._provider_available():
+                return cached
             normalized = self._normalize_airports(cached, False)
             if normalized != cached:
                 self._database.update_airports(callsign, normalized)
-            # The explicit tap may retry a partial route despite its automatic
-            # refresh cooldown. Keep the normal conflict/expiry merge contract.
-            refreshed = self._refresh_route(callsign, fallback, icao, registration, normalized, force=True)
-            self.last_lookup_success = complete_route(refreshed)
-            return refreshed
-        result = self._lookup(callsign, fallback, icao, registration)
-        if result:
-            result = self._normalize_airports(result, True)
-            self.with_aircraft_cache(icao, result)
-            saved_at = time.time()
-            retry_after = saved_at + INCOMPLETE_ROUTE_RETRY_SECONDS if not complete_route(result) else 0
-            self._database.put_flight(callsign, result, saved_at + self.flight_cache_seconds,
-                                      route_retry_after=retry_after)
-            self.last_lookup_success = True
-        return result or FlightMetadata(fallback)
+            return self._repair_selected_route(callsign, fallback, icao, registration, normalized)
+        return self._resolve_missing_flight(callsign, fallback, icao, registration, explicit=True)
