@@ -71,6 +71,7 @@ def enrich_scene(session, config, snapshot):
 def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, include_trail=True, priority_kind=None):
     """Serialize cached identity and telemetry consistently for rows and details."""
     summary = flight_summary(aircraft, metadata, config.airport_overrides)
+    local_friend_logo = priority_kind == 'friend' and friends_logo_path(config) is not None
     return dict(
         hex_id=aircraft.hex_id, flight=list_flight_ident(aircraft, metadata), airline=summary['airline'],
         origin=summary['origin_name'] or metadata.origin or 'Unknown origin',
@@ -81,7 +82,7 @@ def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, 
         latitude=aircraft.latitude, longitude=aircraft.longitude, track_deg=aircraft.track_deg,
         bearing_deg=bearing, vertical_rate_fpm=aircraft.vertical_rate_fpm,
         aircraft_type=metadata.aircraft_type, registration=metadata.registration,
-        logo='/logos/friends.png' if priority_kind == 'friend' else flight_logo(aircraft, metadata),
+        logo='/logos/friends.png' if local_friend_logo else flight_logo(aircraft, metadata),
         color=map_aircraft_color(aircraft, metadata, config.airline_color_overrides),
         icon=aircraft_icon(metadata.aircraft_type),
         trail=aircraft.trail if include_trail and config.map_details else (),
@@ -244,8 +245,11 @@ class BoardHandler(BaseHTTPRequestHandler):
             payload, kind = self.server._settings_css, 'text/css; charset=utf-8'
         elif self.path == '/logos/friends.png':
             config = self.server.control.settings()[0] if self.server.control is not None else None
+            path = friends_logo_path(config)
             try:
-                payload = friends_logo_path(config).read_bytes()
+                if path is None:
+                    raise FileNotFoundError
+                payload = path.read_bytes()
             except OSError:
                 self.send_error(404)
                 return

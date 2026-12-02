@@ -425,12 +425,21 @@ class DisplayTests(unittest.TestCase):
 
 class FriendsArtworkTests(unittest.TestCase):
     def test_logo_replaces_airline_art_and_list_colors_differ(self):
-        from feederboard.core.models import FlightMetadata
-        from feederboard.core.identity import FRIEND_COLOR, PRIORITY_COLOR, friends_logo_path
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from PIL import Image
+
+        from feederboard.core.identity import FRIEND_COLOR, PRIORITY_COLOR
 
         aircraft = Aircraft('ABC123', utcnow(), callsign='DAL456')
         ordinary = draw_matrix(build_frame(aircraft, 1))
-        friend = draw_matrix(build_frame(aircraft, 1, friend_logo=friends_logo_path(None)))
+        with TemporaryDirectory() as directory:
+            logo = Path(directory) / 'custom.png'
+            missing = Path(directory) / 'missing.png'
+            self.assertEqual(draw_matrix(build_frame(aircraft, 1, friend_logo=missing)).pixels, ordinary.pixels)
+            Image.new('RGBA', (2, 2), (*FRIEND_COLOR, 255)).save(logo)
+            friend = draw_matrix(build_frame(aircraft, 1, friend_logo=logo))
         self.assertNotEqual([row[2:40] for row in ordinary.pixels[3:41]],
                             [row[2:40] for row in friend.pixels[3:41]])
         self.assertTrue(any(all(abs(a - b) <= 2 for a, b in zip(pixel, FRIEND_COLOR))

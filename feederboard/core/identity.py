@@ -288,28 +288,27 @@ PRIORITY_COLOR: RGB = (255, 185, 65)
 
 
 def friends_logo_path(config):
-    """Find a local replacement PNG, falling back to the bundled friends mark."""
-    default = LOGO_ROOT.parent / 'friends-logo.png'
+    """Find an optional local friends PNG beside the configuration."""
     if config is None or not config.friends_logo:
-        return default
+        return None
     root = Path(config.config).resolve().parent
     path = root / config.friends_logo
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
-            return default
+            return None
         with path.open('rb') as image:
             header = image.read(24)
         if header[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
-            return default
+            return None
         if not all(0 < dimension <= 512 for dimension in struct.unpack('>II', header[16:24])):
-            return default
+            return None
     except (OSError, struct.error):
-        return default
+        return None
     return path
 
 
 def friends_logo(path):
-    return _load_png_logo(path) or _load_png_logo(friends_logo_path(None))
+    return _load_png_logo(path) if path is not None else None
 
 
 def operator_logo(icao: str) -> tuple[int, int, tuple[RGB, ...]] | None:

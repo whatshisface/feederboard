@@ -15,7 +15,8 @@ from unittest.mock import Mock, patch
 from feederboard.core import Aircraft, AppConfig, FlightMetadata, TrackedFlight, utcnow
 from feederboard.core.airports import airport_city
 from feederboard.core.tracker import AircraftTracker
-from feederboard.screen.app import BoardServer, airline_logo_path, board_snapshot, enrich_scene, run
+from feederboard.core.control import ControlState
+from feederboard.screen.app import BoardServer, airline_logo_path, board_snapshot, enrich_scene, flight_snapshot, run
 
 
 class ScreenTests(unittest.TestCase):
@@ -157,11 +158,35 @@ class ScreenTests(unittest.TestCase):
                     with urlopen(base + '/logos/DAL.png') as response:
                         self.assertEqual(response.read(), png)
                         self.assertEqual(response.headers['Content-Type'], 'image/png')
-                    for path in ('/logos/ZZZ.png', '/logos/../README.md', '/logos/%2e%2e/README.md',
+                    for path in ('/logos/ZZZ.png', '/logos/friends.png', '/logos/../README.md', '/logos/%2e%2e/README.md',
                                  '/logos/DAL.png?file=feederboard.yaml'):
                         with self.subTest(path=path), self.assertRaises(HTTPError) as error:
                             urlopen(base + path)
                         self.assertEqual(error.exception.code, 404)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_friends_snapshot_and_endpoint_use_only_the_configured_local_art(self):
+        from PIL import Image
+
+        aircraft = Aircraft('ABC123', utcnow(), callsign='DAL456')
+        metadata = FlightMetadata('DAL')
+        with TemporaryDirectory() as directory, patch('feederboard.screen.app.airline_logo_path', return_value=Path('DAL.png')):
+            config = AppConfig(config=str(Path(directory) / 'board.yaml'), friends_logo='custom.png')
+            def logo_url():
+                return flight_snapshot(aircraft, metadata, 1, 90, True, config, priority_kind='friend')['logo']
+
+            self.assertEqual(logo_url(), '/logos/DAL.png')
+            logo = Path(directory) / config.friends_logo
+            Image.new('RGBA', (2, 2), (0, 128, 255, 255)).save(logo)
+            self.assertEqual(logo_url(), '/logos/friends.png')
+            with BoardServer(0, control=ControlState(config)) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    with urlopen(f'http://127.0.0.1:{server.server_port}' + logo_url()) as response:
+                        self.assertEqual(response.read(), logo.read_bytes())
                 finally:
                     server.shutdown()
                     thread.join()

@@ -25,7 +25,7 @@ schedule_end: "22:00"
 priority_flights: []
 # Expiring friends flights, keyed by flight number with a UTC Unix expiration in seconds.
 friends_flights: {}
-# Optional RGBA PNG filename beside this config. Empty uses the bundled friends logo.
+# Optional local RGBA PNG filename beside this config for friends flights.
 friends_logo: ""
 # Output backend: terminal preview or panel hardware (128x64).
 display: terminal

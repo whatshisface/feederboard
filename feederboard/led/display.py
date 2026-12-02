@@ -186,7 +186,8 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
         manufacturer_for_aircraft_type(frame.aircraft_type)
         if not service and not logo else None
     )
-    flight = single_flight_ident(aircraft, metadata, display_icao if logo and frame.friend_logo is None else None)[:9]
+    friend_image = friends_logo(frame.friend_logo)
+    flight = single_flight_ident(aircraft, metadata, display_icao if logo and friend_image is None else None)[:9]
     flight_scale = 2 if len(flight) <= 4 else 1
     route = route_label(frame.origin, frame.destination, airport_overrides)
     color = service.accent if service else airline_display_color(display_icao, color_overrides)
@@ -198,9 +199,8 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     distance_x = round(arrow_x - distance_width / 2)
 
     matrix.rect(0, 0, matrix.width, 2, color)
-    if frame.friend_logo is not None:
-        if image := friends_logo(frame.friend_logo):
-            matrix.logo_contain(image, 2, 3, 38, 38)
+    if friend_image:
+        matrix.logo_contain(friend_image, 2, 3, 38, 38)
     elif service:
         draw_military_mark(matrix, service, 2, 3, 38, 38)
     elif logo:
