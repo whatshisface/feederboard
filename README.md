@@ -242,10 +242,10 @@ briefly restarts tracking workers. Changes to web host, port, or token require
 reconnecting; disabling the panel requires YAML editing and a restart to re-enable.
 
 Friends flights appear first, in blue, followed by standing priorities in
-amber. The board displays the bundled friends logo for friends flights. To use
-another mark, put a transparent RGBA PNG beside the board configuration and
-set `friends_logo` to its filename. Flighty syncs the separate friends list and
-its expiration times.
+amber. To display a custom friends logo, put a transparent RGBA PNG beside the
+board configuration and set `friends_logo` to its filename. For private artwork,
+keep both files outside the checkout and launch with `--config` pointing to that
+YAML file. Flighty syncs the separate friends list and its expiration times.
 
 ### Flighty priority companion
 

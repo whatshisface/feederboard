@@ -1491,12 +1491,11 @@ until it expires, then returns to its standing priority. Both lists use the
 same cached alias matching.
 
 LED and browser lists distinguish friends in blue and standing priorities in
-amber. The friends logo replaces carrier art on the single-flight LED view and
-browser details. The LED friends underline spans only the rendered identifier.
-The default logo is the supplied friends PNG, resized for the board. The original
-logo SVG is also kept under `feederboard/core/assets`. An optional `friends_logo` names an
-RGBA PNG beside the config file (at most 512×512 and 1 MiB). Missing files fall
-back to the bundled PNG.
+amber. An optional `friends_logo` names an RGBA PNG beside the config file
+(at most 512×512 and 1 MiB). It replaces carrier art on the single-flight LED
+view and browser details. When the local file is unavailable, displayed art
+follows the usual flight identity rules. The LED friends underline spans the
+rendered identifier.
 
 ## Flighty priority companion
 
