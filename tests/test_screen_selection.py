@@ -135,6 +135,7 @@ class ScreenSelectionTests(unittest.TestCase):
             server.return_value.__enter__.return_value.drain_interaction.return_value = 100
             server.return_value.__enter__.return_value.drain_modes.return_value = [(11, 'map', 1)]
             rotation.return_value.update.return_value = dict(mode='list', visit=0)
+            rotation.return_value.neighbors.return_value = {}
             self.assertEqual(run(config), 0)
             self.assertEqual(session.refresh_selected.call_args_list, [call('ABC123'), call('DEF456')])
             rotation.return_value.pause.assert_called_once_with(100)
