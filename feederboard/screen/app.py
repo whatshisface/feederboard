@@ -426,10 +426,14 @@ def run(config):
                     for hex_id in server.drain_selections():
                         session.refresh_selected(hex_id)
                     snapshot = board_snapshot(session, config)
-                    snapshot['scene'] = rotation.update(time.monotonic(), config.map_duration_seconds,
+                    scene_now = time.monotonic()
+                    snapshot['scene'] = rotation.update(scene_now, config.map_duration_seconds,
                                                         config.list_duration_seconds, config.map_zoom_levels,
                                                         config.map_radius_miles, config.scene)
                     snapshot['scene']['manual_request_id'] = manual_request_id
+                    snapshot['scene']['neighbors'] = rotation.neighbors(
+                        scene_now, config.map_duration_seconds, config.list_duration_seconds,
+                        config.map_zoom_levels, config.map_radius_miles, config.scene)
                     enrich_scene(session, config, snapshot)
                     server.publish(snapshot)
                     if config.once:

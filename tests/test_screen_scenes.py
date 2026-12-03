@@ -1,8 +1,25 @@
 import unittest
+from dataclasses import asdict
 from feederboard.screen.scenes import ScreenRotation
 
 
 class ScreenRotationTests(unittest.TestCase):
+    def test_mode_previews_match_navigation_without_mutating_rotation(self):
+        rotation = ScreenRotation()
+        args = (20, 20, (1, 2, 4), 200)
+        rotation.update(100, *args)
+        rotation.choose(110, 'list', 1, *args)
+        rotation.update(111, *args)
+        before = asdict(rotation)
+        neighbors = rotation.neighbors(111, *args)
+        self.assertEqual(asdict(rotation), before)
+        self.assertEqual(neighbors['next']['radius_miles'], 100)
+        self.assertEqual(neighbors['previous']['radius_miles'], 200)
+        for name, direction in (('next', 1), ('previous', -1)):
+            copy = ScreenRotation(**before)
+            copy.choose(111, 'map', direction, *args)
+            self.assertEqual(neighbors[name], copy.update(111, *args))
+
     def test_manual_modes_advance_and_reverse_zoom_cycle(self):
         rotation = ScreenRotation()
         args = (20, 20, (1, 2, 4), 200)

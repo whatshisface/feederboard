@@ -20,6 +20,7 @@ h1{margin:0;font-size:clamp(28px,3vw,56px);font-weight:500;letter-spacing:-.04em
 #list-viewport{flex:1;min-height:0;position:relative;overflow:hidden}#rows{height:100%;position:relative}.swipe-preview{position:absolute;inset:0;pointer-events:none}#rows,.swipe-preview{will-change:transform}.flight-row{height:var(--row);padding:8px 16px;border-bottom:1px solid var(--line);font-size:clamp(18px,1.7vw,32px)}
 .flight-row:nth-child(even){background:#171a1d}.flight-row>div{min-width:0}.primary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.secondary{display:block;font-size:clamp(11px,.87vw,17px);color:var(--muted);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ident{font-weight:600;letter-spacing:.015em}.priority .ident{color:var(--amber)}.priority{border-left:3px solid var(--amber);padding-left:13px}.friend{--amber:#61bddb}.friend-logo{width:1.4em;height:1.4em;object-fit:contain;float:left;margin-right:.35em}
 #map-scene{touch-action:none}#board{touch-action:pan-y}.ident .primary{color:var(--flight-color)}
+.mode-preview{position:fixed;top:0;left:0;width:100%;z-index:1;pointer-events:none;overflow:hidden;will-change:transform}
 .empty{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:var(--muted);gap:14px;font-size:18px}.empty strong{color:#ecece5;font-size:28px;font-weight:400}
 footer{padding-top:8px;display:flex;align-items:center;justify-content:center;gap:20px;color:var(--muted);font-size:13px;letter-spacing:.04em}#pagination{color:#e7e7e0}.hidden{visibility:hidden}
 @media(max-width:1000px){main{padding:20px 20px 12px}header{padding-bottom:20px}.columns,.flight-row{gap:12px;grid-template-columns:1fr 1.7fr 1.7fr 1fr .8fr .8fr}.columns{font-size:10px;letter-spacing:.03em;padding:14px 8px}.flight-row{padding-left:8px;padding-right:8px}.priority{padding-left:5px}.subhead{font-size:12px;padding:16px 0}footer{font-size:11px;padding-top:8px}.eyebrow{font-size:11px}.date{font-size:12px}}
@@ -43,7 +44,7 @@ let selectionToken='__FLIGHT_SELECTION_TOKEN__';
 let data=null,lastSuccess=0,page=0,pageIds=[],capacity=0,deadline=0,lastScene='',swipeMotion=null;
 let interactionUntil=0,heldScene=null,renderedScene=null,lastInteractionRequest=-Infinity;
 const interactionPointers=new Set();
-let requestedMode=null,modeGesture=null,modeFrame=null;
+let requestedMode=null,modeGesture=null,modeFrame=null,modeMotion=null;
 const modePointers=new Map();
 function rotationPaused(){return performance.now()<interactionUntil;}
 function pauseAutomaticRotation(force=false){
@@ -56,9 +57,13 @@ function pauseAutomaticRotation(force=false){
    body:'{}',signal:AbortSignal.timeout(2500)}).catch(()=>{});
 }
 function displayScene(){
- if(requestedMode&&performance.now()-requestedMode.started>5000)requestedMode=null;
+ if(requestedMode&&performance.now()-requestedMode.started>5000){
+   requestedMode=null;if(modeMotion?.commit){modeMotion.settling=false;settleModeSwipe(false);}
+ }
  if(requestedMode?.id&&data?.scene?.manual_request_id>=requestedMode.id){
-   heldScene={...data.scene};requestedMode=null;
+   if(!modeMotion?.commit||modeMotion.animationDone){
+     heldScene={...data.scene};requestedMode=null;cancelModeSwipe();
+   }
  }
  // Keep the displayed mode stable immediately, including in-flight snapshots.
  if(rotationPaused()&&heldScene&&data?.scene?.mode!=='off')return heldScene;
@@ -77,7 +82,73 @@ async function changeDisplayMode(direction){
    const result=await response.json();
    if(!Number.isInteger(result.request_id)||result.request_id<1)throw Error('Invalid mode response');
    if(requestedMode===request){request.id=result.request_id;render();}
- }catch(error){if(requestedMode===request)requestedMode=null;}
+ }catch(error){if(requestedMode===request){
+   requestedMode=null;if(modeMotion?.commit){modeMotion.settling=false;settleModeSwipe(false);}
+ }}
+}
+function cancelModeSwipe(){
+ if(!modeMotion)return;
+ clearTimeout(modeMotion.timer);modeMotion.preview.remove();
+ modeMotion.source.style.transform='';modeMotion.source.style.transition='';modeMotion.source.style.willChange='';modeMotion=null;
+}
+function modePreview(scene,height){
+ const host=document.createElement('div');host.className='mode-preview';host.style.height=height+'px';
+ host.inert=true;host.setAttribute('aria-hidden','true');
+ const root=host.attachShadow({mode:'open'}),style=document.createElement('style');
+ style.textContent=document.querySelector('style').textContent+'\nmain{height:100%!important}#map-scene{position:absolute;inset:0}.flight-row.selected{background:#26313b;box-shadow:inset 3px 0 var(--flight-color)}';root.append(style);
+ let clone;
+ if(scene.mode==='map'){
+   // Render the idle map once, then keep the preview independent of live input.
+   const map=$('map-scene'),visibility=map.style.visibility;map.hidden=false;map.style.visibility='hidden';
+   FlightMap.draw({...data,scene},false,FlightDetail.selected());clone=map.cloneNode(true);clone.hidden=false;clone.style.visibility='';
+   const canvas=clone.querySelector('canvas'),original=$('map-overlay');canvas.getContext('2d').drawImage(original,0,0);
+   FlightMap.hide();map.hidden=true;map.style.visibility=visibility;
+ }else{
+   clone=$('board').cloneNode(true);clone.hidden=false;clone.classList.remove('hidden');
+ }
+ clone.style.transform='';clone.style.transition='';root.append(clone);document.body.append(host);
+ if(scene.mode==='list'){
+   const find=id=>root.getElementById(id),size=innerWidth>1000?82:innerWidth>650?72:64;
+   clone.style.setProperty('--row',size+'px');
+   const count=Math.max(1,Math.floor(find('rows').clientHeight/size)),flights=data.flights.slice(0,count);
+   find('clock').textContent=new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
+   find('date').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
+   find('count').textContent=`${data.flights.length} nearby flights · ${data.tracked} tracked`;
+   find('feed').textContent=!data.gathering?'Collection paused':data.feed.connected?'● Receiver live':'Receiver disconnected';
+   find('rows').replaceChildren(...flights.map(flightRow));
+   find('pagination').textContent=`Page 1 / ${Math.max(1,Math.ceil(data.flights.length/count))}`;
+ }
+ return host;
+}
+function dragModeSwipe(dx){
+ if(modeMotion?.settling||!data||Date.now()-lastSuccess>5000||requestedMode)return;
+ const direction=dx<0?1:-1,neighbor=renderedScene?.neighbors?.[direction>0?'next':'previous'];
+ if(!neighbor||neighbor.mode===renderedScene.mode||neighbor.mode==='off')return;
+ if(modeMotion&&(modeMotion.direction!==direction||modeMotion.from!==renderedScene.mode))cancelModeSwipe();
+ if(!modeMotion){
+   const source=renderedScene.mode==='map'?$('map-scene'):$('board'),height=source.getBoundingClientRect().height;
+   modeMotion={source,from:renderedScene.mode,direction,width:innerWidth,height,preview:modePreview(neighbor,height),dx:0,settling:false,commit:false,animationDone:false,timer:null};
+   source.style.willChange='transform';
+ }
+ const motion=modeMotion;motion.dx=Math.max(-motion.width,Math.min(motion.width,dx));
+ motion.source.style.transform=`translate3d(${motion.dx}px,0,0)`;
+ motion.preview.style.transform=`translate3d(${motion.dx+direction*motion.width}px,0,0)`;
+}
+function settleModeSwipe(commit){
+ if(!modeMotion){if(commit&&modeGesture)changeDisplayMode(modeGesture.direction);return;}
+ if(modeMotion.settling)return;
+ const motion=modeMotion;motion.settling=true;motion.commit=commit;motion.animationDone=false;clearTimeout(motion.timer);
+ const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:220;
+ motion.source.getBoundingClientRect();motion.preview.getBoundingClientRect();
+ const transition=`transform ${duration}ms cubic-bezier(.2,.8,.2,1)`;
+ motion.source.style.transition=transition;motion.preview.style.transition=transition;
+ motion.source.style.transform=`translate3d(${commit?-motion.direction*motion.width:0}px,0,0)`;
+ motion.preview.style.transform=`translate3d(${commit?0:motion.direction*motion.width}px,0,0)`;
+ motion.timer=setTimeout(()=>{
+   if(modeMotion!==motion)return;
+   motion.animationDone=true;if(!commit)cancelModeSwipe();render();
+ },duration+20);
+ if(commit)changeDisplayMode(motion.direction);
 }
 function cancelModeGesture(){
  if(modeFrame!==null)cancelAnimationFrame(modeFrame);
@@ -89,6 +160,9 @@ function sampleModeGesture(){
  const pair=modeGesture.ids.map(id=>modePointers.get(id));if(pair.some(point=>!point))return;
  const gap=Math.hypot(pair[1].x-pair[0].x,pair[1].y-pair[0].y);
  if(Math.abs(gap-modeGesture.gap)>Math.max(24,modeGesture.gap*.2))modeGesture.pinched=true;
+ if(modeGesture.pinched){if(!modeMotion?.settling)cancelModeSwipe();return;}
+ const dx=pair.map((point,index)=>point.x-modeGesture.start[index].x),dy=pair.map((point,index)=>point.y-modeGesture.start[index].y);
+ if(dx[0]*dx[1]>0&&dx.every((value,index)=>Math.abs(value)>16&&Math.abs(value)>=1.5*Math.abs(dy[index])))dragModeSwipe((dx[0]+dx[1])/2);
 }
 function modePointerDown(event){
  if(event.pointerType!=='touch')return;
@@ -97,7 +171,7 @@ function modePointerDown(event){
    const ids=[...modePointers.keys()],start=ids.map(id=>({...modePointers.get(id)}));
    modeGesture={ids,start,gap:Math.hypot(start[1].x-start[0].x,start[1].y-start[0].y),pinched:false,cancelled:false,finished:false};
    touch=null;cancelListSwipe();
- }else if(modePointers.size>2&&modeGesture){modeGesture.cancelled=true;FlightMap.cancelGesture();}
+ }else if(modePointers.size>2&&modeGesture){modeGesture.cancelled=true;settleModeSwipe(false);FlightMap.cancelGesture();}
 }
 function modePointerMove(event){
  if(!modePointers.has(event.pointerId))return false;
@@ -116,8 +190,10 @@ function modePointerUp(event,cancelled=false){
    const pair=modeGesture.ids.map(id=>modePointers.get(id));
    if(!modeGesture.cancelled&&!modeGesture.pinched&&pair.every(Boolean)){
      const dx=pair.map((point,index)=>point.x-modeGesture.start[index].x),dy=pair.map((point,index)=>point.y-modeGesture.start[index].y);
-     if(dx[0]*dx[1]>0&&dx.every((value,index)=>Math.abs(value)>=80&&Math.abs(value)>=1.5*Math.abs(dy[index])))changeDisplayMode(dx[0]<0?1:-1);
-   }
+     if(dx[0]*dx[1]>0&&dx.every((value,index)=>Math.abs(value)>=80&&Math.abs(value)>=1.5*Math.abs(dy[index]))){
+       modeGesture.direction=dx[0]<0?1:-1;dragModeSwipe((dx[0]+dx[1])/2);settleModeSwipe(true);
+     }else settleModeSwipe(false);
+   }else settleModeSwipe(false);
    modeGesture.finished=true;
  }
  modePointers.delete(event.pointerId);
@@ -190,6 +266,7 @@ function render(){
  const sceneState=displayScene(),scene=sceneState?.mode||'list',key=scene+':'+(sceneState?.visit??0);
  renderedScene=sceneState?{...sceneState}:null;
  const enabled=data?.screen!==false&&scene!=='off';
+ if(modeMotion&&(stale||!enabled||scene!==modeMotion.from||innerWidth!==modeMotion.width||Math.abs(modeMotion.source.getBoundingClientRect().height-modeMotion.height)>1))cancelModeSwipe();
  if(swipeMotion&&(stale||!enabled||scene!=='list'||key!==lastScene))cancelListSwipe();
  $('map-scene').hidden=!enabled||scene!=='map';$('board').hidden=!enabled||scene==='map';
  FlightDetail.update(data,stale,enabled);
@@ -264,6 +341,7 @@ document.addEventListener('pointerdown',event=>{
  if(FlightSettings.blocks(event))return;
  if(event.pointerType==='touch'){
    interactionPointers.add(event.pointerId);pauseAutomaticRotation(true);
+   if(modeMotion?.settling){touch=null;return;}
    modePointerDown(event);
  }
  if(modeGesture?.cancelled)return;
@@ -308,7 +386,7 @@ document.addEventListener('pointerup',event=>{
 },true);
 document.addEventListener('pointercancel',event=>{interactionPointers.delete(event.pointerId);modePointerUp(event,true);FlightMap.pointerUp(event);touch=null;settleListSwipe(false);},true);
 document.addEventListener('lostpointercapture',event=>{interactionPointers.delete(event.pointerId);modePointerUp(event,true);FlightMap.pointerUp(event);if(touch?.pointerId===event.pointerId){touch=null;settleListSwipe(false);}},true);
-addEventListener('blur',()=>{cancelModeGesture();interactionPointers.clear();touch=null;cancelListSwipe();FlightMap.cancelGesture();});
+addEventListener('blur',()=>{cancelModeSwipe();cancelModeGesture();interactionPointers.clear();touch=null;cancelListSwipe();FlightMap.cancelGesture();});
 document.addEventListener('click',event=>{
  if(FlightSettings.blocks(event))return;
  // Keyboard/synthetic clicks have no preceding pointer event; ignore compatibility clicks.
@@ -320,9 +398,9 @@ document.addEventListener('keydown',event=>{
  const row=event.target instanceof Element?event.target.closest('[data-flight-id]'):null;
  if(row&&(event.key==='Enter'||event.key===' ')){event.preventDefault();activateFlight(row.dataset.flightId);}
 });
-addEventListener('resize',()=>{cancelModeGesture();touch=null;cancelListSwipe();FlightMap.cancelGesture();capacity=0;render();});
+addEventListener('resize',()=>{cancelModeSwipe();cancelModeGesture();touch=null;cancelListSwipe();FlightMap.cancelGesture();capacity=0;render();});
 addEventListener('flight-detail-resize',render);
-addEventListener('configuration-open',()=>{cancelModeGesture();interactionPointers.clear();touch=null;cancelListSwipe();FlightMap.cancelGesture();});
+addEventListener('configuration-open',()=>{cancelModeSwipe();cancelModeGesture();interactionPointers.clear();touch=null;cancelListSwipe();FlightMap.cancelGesture();});
 setInterval(render,1000);refresh();
 </script>
 </html>

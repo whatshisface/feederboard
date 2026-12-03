@@ -1,5 +1,5 @@
 """Map/list phase timing, with one zoom step per map visit."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass
@@ -45,6 +45,18 @@ class ScreenRotation:
         scene = self._scene(now, map_seconds, list_seconds, levels, radius, mode)
         scene['pause_remaining_seconds'] = max(0, self.paused_until - now)
         return scene
+
+    def neighbors(self, now, map_seconds, list_seconds, levels, radius, mode='auto'):
+        """Preview both manual destinations without advancing the real rotation."""
+        args = (map_seconds, list_seconds, levels, radius, mode)
+        current = replace(self)._scene(now, *args)
+        target = 'list' if current['mode'] == 'map' else 'map'
+        previews = {}
+        for name, direction in (('next', 1), ('previous', -1)):
+            preview = replace(self)
+            preview.choose(now, target, direction, *args)
+            previews[name] = preview.update(now, *args)
+        return previews
 
     def _scene(self, now, map_seconds, list_seconds, levels, radius, mode):
         if self.manual_mode and now < self.paused_until:

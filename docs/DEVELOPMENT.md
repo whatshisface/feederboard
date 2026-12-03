@@ -1053,6 +1053,25 @@ the interaction hold and resumes afterward; swipes do not rewrite YAML. Tests
 cover forward/backward rotation, cycle wrapping, fixed/disabled views, bounded
 authenticated HTTP commands and browser gesture arbitration.
 
+Mode transitions follow the mean horizontal finger displacement once both
+fingers travel more than 16 CSS pixels in parallel. The actual source scene slides
+with an inert neighboring scene beside it; the selected-flight panel and menu
+remain fixed. `ScreenRotation.neighbors()` uses copies of the rotation state to
+provide forward/backward destinations, including their correct map zoom, in
+each snapshot. Previewing does not change the backend phase or pause deadline.
+The browser isolates preview IDs/styles inside a shadow root, copies map canvas
+pixels and cached tile nodes, and fills list previews from the current flight
+snapshot at page one. Map previews fetch only the tiles needed for that view.
+
+Release uses the same 220 ms easing as list paging. A committed slide finishes
+only once both its animation and backend mode acknowledgment are ready, avoiding
+a flash of the old scene. Short/canceled swipes slide back. Failed/timed-out mode
+requests also return to the source. Pinching, configuration, stale data, viewport
+changes and schedule blanking remove previews and restore transforms. Reduced
+motion disables the settling transition while retaining direct finger tracking.
+Chromium tests check preview contents, finger distance, fixed detail-panel
+position, commit/snap-back cleanup and existing pinch behavior.
+
 ### Touchscreen configuration
 
 An invisible 112×56 CSS-pixel button at the top center reveals a menu icon on
