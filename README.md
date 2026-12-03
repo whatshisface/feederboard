@@ -79,6 +79,8 @@ Dragging and pinching keep the selected-flight panel open.
 Swipe horizontally with two fingers to change modes: left for the next view,
 right for the previous view. Keep the fingers the same distance apart to swipe;
 spread or pinch them to zoom the map. Views with zero duration are skipped.
+The view follows your fingers and reveals the neighboring view; release to
+complete the slide, or make a short swipe to snap back. Flight details stay fixed.
 
 Touching the display pauses automatic mode rotation and list paging for
 60 seconds after your last touch. Manual swipes, map gestures, and live flight

@@ -45,7 +45,9 @@ def snapshot():
     return dict(updated_at=time.time(), flights=flights, detail_flights=[], tracked=len(flights),
                 feed=dict(connected=True, message_age_seconds=0, mode='live', finished=False),
                 screen=True, gathering=True, page_seconds=12,
-                scene=dict(mode='list', visit=0),
+                scene=dict(mode='list', visit=0, neighbors={
+                    'next':dict(mode='map',visit=1,zoom=2,radius_miles=25),
+                    'previous':dict(mode='map',visit=0,zoom=5,radius_miles=50)}),
                 map=dict(latitude=38.85644, longitude=-77.18697, brightness=45,
                          details=True, position_stale_seconds=60, attribution='Fixture map', runways=[]))
 
@@ -417,13 +419,16 @@ setTimeout(async()=>{
  try{
   window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),16);
   window.cancelAnimationFrame=id=>clearTimeout(id);
-  const requests=[];let sequence=0;
+  const requests=[];let sequence=0,rejectMode=false;
   window.fetch=(url,options={})=>{
    if(options.method!=='POST')return new Promise(()=>{});
    requests.push({url,options});
    if(url!=='/api/mode')return Promise.resolve({ok:true});
+   if(rejectMode)return Promise.resolve({ok:false});
    const payload=JSON.parse(options.body),id=++sequence;
-   setTimeout(()=>{data.scene={mode:payload.mode,visit:id,zoom:2,radius_miles:25,manual_request_id:id};render();},20);
+   if(id===1)setTimeout(()=>check('completed slide waits for backend acknowledgment',!!modeMotion?.animationDone&&!!requestedMode),270);
+   setTimeout(()=>{data.scene={mode:payload.mode,visit:id,zoom:2,radius_miles:25,manual_request_id:id,
+     neighbors:{next:{mode:payload.mode==='map'?'list':'map',visit:id+1,zoom:2,radius_miles:25},previous:{mode:payload.mode==='map'?'list':'map',visit:id-1,zoom:2,radius_miles:25}}};render();},id===1?350:20);
    return Promise.resolve({ok:true,json:async()=>({request_id:id})});
   };
   data=__SNAPSHOT__;data.updated_at=Date.now()/1000;lastSuccess=Date.now();render();
@@ -436,17 +441,27 @@ setTimeout(async()=>{
   const gesture=async(target,dx1,dx2=dx1,dy=0,{cancel=false,third=false,restore=false}={})=>{
    const rect=target.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
    const send=(type,id,x,y)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:'touch',isPrimary:id===101,button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:y}));
-   const before=modes().length,oldMode=renderedScene.mode;
+   const before=modes().length,oldMode=renderedScene.mode,detailLeft=get('flight-detail').getBoundingClientRect().left;
    send('pointerdown',101,cx-100,cy);send('pointerdown',102,cx+100,cy);
    if(third)send('pointerdown',103,cx,cy+100);
    send('pointermove',101,cx-100+dx1,cy+dy);send('pointermove',102,cx+100+dx2,cy+dy);
    await new Promise(requestAnimationFrame);
+   if(modeMotion&&!modeMotion.settling){
+     check('mode view follows two finger drag',Math.abs(modeMotion.source.getBoundingClientRect().left-(dx1+dx2)/2)<1);
+     check('neighbor view is revealed during drag',!!document.querySelector('.mode-preview')&&modeMotion.preview.inert&&modeMotion.preview.getAttribute('aria-hidden')==='true');
+     const preview=modeMotion.preview.shadowRoot;
+     check('neighbor preview contains map or flight rows',!!preview.getElementById('map-overlay')||preview.getElementById('rows').children.length>0);
+     check('selected panel remains fixed during mode drag',get('flight-detail').getBoundingClientRect().left===detailLeft);
+   }
    if(restore){dx1=-160;dx2=-160;send('pointermove',101,cx-100+dx1,cy);send('pointermove',102,cx+100+dx2,cy);await new Promise(requestAnimationFrame);}
    send(cancel?'pointercancel':'pointerup',101,cx-100+dx1,cy+dy);
+   if(modeMotion)check('mode release uses sliding transition',modeMotion.source.style.transition.includes('transform'));
    if(modes().length>before)check('mode waits for acknowledged snapshot',!!requestedMode&&renderedScene.mode===oldMode);
    send('pointerup',102,cx+100+dx2,cy+dy);
    if(third)send('pointerup',103,cx,cy+100);
    if(modes().length>before)await wait(()=>!requestedMode);
+   if(modeMotion)await wait(()=>!modeMotion);
+   check('mode transition removes preview and transforms',!document.querySelector('.mode-preview')&&!get('board').style.transform&&!get('map-scene').style.transform);
    check('gesture releases all tracked pointers',modePointers.size===0&&!modeGesture);
   };
   check('initial view is list',renderedScene.mode==='list');
@@ -478,6 +493,8 @@ setTimeout(async()=>{
   check('three finger gesture does not switch mode',modes().length===before);
   await gesture(get('flight-detail'),-160);
   check('mode swipe works on detail panel',renderedScene.mode==='list'&&FlightDetail.selected()==='ABC000');
+  rejectMode=true;await gesture(get('rows'),-160);rejectMode=false;
+  check('failed mode request slides back to source',renderedScene.mode==='list'&&!modeMotion&&!requestedMode);
   const menuCount=modes().length,interactions=requests.filter(request=>request.url==='/api/interaction').length;
   get('settings-trigger').click();get('settings-trigger').click();
   await gesture(get('settings-dialog'),-160);
