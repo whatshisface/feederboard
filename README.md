@@ -100,6 +100,19 @@ using the built-in touch keyboard. The overlay stays open while views rotate
 behind it. **Save and apply** writes the YAML settings and applies them immediately;
 × closes without saving remaining edits. **Reload** restores the saved settings.
 
+In **Configuration → Location**, choose **Manual** to use the saved latitude
+and longitude or **GPS when available** to follow a local GPS receiver. The saved
+coordinates take over when there is no fresh fix. For a shared location with
+an Airspy decoder, see the [Ultrafeeder setup](docs/DEVELOPMENT.md#gps-and-ultrafeeder).
+
+To connect the Pi to Wi-Fi, open **Configuration → Wi-Fi → Scan networks**.
+Select a network and enter its password with the touch keyboard if prompted.
+Tap **Show password** to check your entry, then tap **Connect**.
+NetworkManager saves the connection for future boots. The
+menu supports visible open and WPA-Personal networks, including WPA2 and WPA3.
+See [Wi-Fi setup](docs/DEVELOPMENT.md#wi-fi-setup) for Raspberry Pi OS
+requirements and the system service permission.
+
 When a selected flight's route is missing, expired, or incomplete, the board
 checks enabled LAN peers in the background, even without an API key. If the
 route still needs a refresh, the board uses FR24 when enabled and configured

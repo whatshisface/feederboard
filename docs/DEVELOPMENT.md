@@ -941,7 +941,8 @@ bytes; tracking SQLite/session access stays on the owner thread. `/`, `/api/boar
 `/map.js`, `/detail.js`, `/detail.css`, `/settings.js`, `/settings.css`, bundled
 `/logos/ICAO.png`, and validated `/tiles/z/x/y.png` paths are served without arbitrary
 file access. `/api/settings` supports allowlisted configuration edits through shared
-core validation and persistence. A token-protected same-origin `POST /api/selection` enqueues explicit
+core validation and persistence. The Wi-Fi menu uses separate loopback endpoints
+to manage the Pi's NetworkManager connections. A token-protected same-origin `POST /api/selection` enqueues explicit
 selected-flight refreshes; HTTP threads never call the tracking session. Logo
 paths accept exactly three uppercase ICAO letters and reject
 symlinks escaping the bundled logo directory. Tile HTTP workers use a separate locked cache.
@@ -1116,6 +1117,90 @@ accessible while the scheduled display is blank so local configuration can be
 recovered without a keyboard. Browser tests use temporary YAML and local fixture
 tiles to check two-tap entry, keyboard editing, save/error/reload, touch isolation,
 scene/paging continuity and viewport fit without provider requests.
+
+### GPS and Ultrafeeder
+
+The screen's **Location** category saves the source and the manual latitude and
+longitude in YAML. `screen_location_source: gps` reads GPSD on
+`127.0.0.1:2947` in a background thread. It accepts valid two- or
+three-dimensional fixes and falls back to the saved coordinates after 12 seconds
+without a fix. It uses the effective location for the map, distance, bearing,
+and nearby-flight ranking. Small GPS movement within 10 metres of the current
+position keeps the existing map centre. Live fixes stay out of YAML.
+The screen leaves GPSD on loopback and works with hotplug when GPSD manages the
+attached device.
+
+To share the effective coordinates with Ultrafeeder on the same host, create a
+dedicated location directory owned by the screen service user. In Feederboard
+YAML, set `screen_receiver_location_file` to the absolute path of
+`location.json` inside it. The screen atomically publishes a position report to
+that file when the location changes. Configure the Ultrafeeder service with
+read-only mounts for the location directory and the bundled relay:
+
+```yaml
+environment:
+  READSB_EXTRA_ARGS: "--net-connector 127.0.0.1,2948,gpsd_in"
+volumes:
+  - /path/to/location:/receiver-location:ro
+  - /path/to/feederboard/scripts/ultrafeeder-location:/etc/services.d/receiver-location:ro
+```
+
+Append the connector if `READSB_EXTRA_ARGS` already contains other options.
+Keep `READSB_LAT` and `READSB_LON` as the decoder's startup location before
+the first shared report. Restart the screen service after setting the path and
+recreate the Ultrafeeder container after changing Compose. Subsequent edits in
+the Location menu apply to both without a container restart. Ultrafeeder
+continues to decode with the last shared coordinates while the screen backend
+is down. The relay listens on container loopback and the mount exposes only the
+location report. See the [readsb connector reference](https://github.com/wiedehopf/readsb/blob/dev/help.h).
+
+### Wi-Fi setup
+
+The touchscreen Wi-Fi menu uses NetworkManager and the distribution's
+`python3-dbus` package. On Raspberry Pi OS with NetworkManager already enabled,
+install the Python binding if needed:
+
+```sh
+sudo apt install python3-dbus
+```
+
+When running `feederboard-screen.service`, install the optional Polkit rule from
+the checkout with administrator privileges:
+
+```sh
+sudo install -o root -g root -m 0644 systemd/50-feederboard-screen-wifi.rules /etc/polkit-1/rules.d/
+```
+
+The rule grants the screen service the NetworkManager scan, network control,
+and system connection profile permissions. When Polkit supplies the service
+identity, the rule uses it directly. For NetworkManager requests that carry
+only a Unix process identity, the rule checks the process's account and systemd
+unit using `ps` from the `procps` package.
+Polkit reloads rules automatically. Remove the installed rule to revoke the
+grant. A board started manually in a local desktop session uses the launching
+account's NetworkManager permissions. See the
+[Polkit subject properties](https://polkit.pages.freedesktop.org/polkit/polkit.8.html)
+for service-scoped rules.
+
+`POST /api/wifi/scan` and `POST /api/wifi/connect` use the local Host, Origin,
+and token checks. The server serializes Wi-Fi operations independently of the
+tracking session and uses opaque IDs from the latest scan. The system Python
+client rechecks the selected access point before joining. It receives the
+password over a pipe and sends it to NetworkManager over D-Bus. Passwords are
+omitted from responses, application YAML, and application logs.
+The password field starts masked and can be revealed while editing. The form
+clears and masks it when selecting a network, scanning, connecting, or leaving
+the Wi-Fi tab.
+
+For a new connection, NetworkManager activates a volatile profile and persists
+it for autoconnect after successful activation. An unsuccessful attempt cleans
+up the temporary profile. The menu can reuse an existing saved profile with a
+blank password. Supplying a password creates a new profile, allowing a retry
+with a different password while preserving existing profiles. A scan groups
+access points by SSID and security, preferring a connected access point or the
+strongest signal. Hidden and enterprise networks require OS configuration.
+See the [NetworkManager D-Bus reference](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html)
+for connection activation and persistence.
 
 ### Touch-selected flight details
 

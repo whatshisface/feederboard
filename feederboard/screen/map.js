@@ -114,7 +114,8 @@ window.FlightMap = (() => {
    if(!container)initialize();
    const config=snapshot.map,scene=snapshot.scene;
    if(!config||!scene?.radius_miles)return;
-   const visit=[scene.visit??0,scene.zoom??'',scene.radius_miles,config.latitude,config.longitude].join(':');
+   const origin=snapshot.location?.automatic?'gps':config.latitude+','+config.longitude;
+   const visit=[scene.visit??0,scene.zoom??'',scene.radius_miles,origin].join(':');
    if(zoomVisit!==visit){pointers.clear();pinch=null;pinching=false;pan=null;panning=false;panOffset=[0,0];manualRadius=null;zoomVisit=visit;}
    latest=snapshot;latestStale=stale;latestSelected=selectedHex;
    const width=container.clientWidth,height=container.clientHeight;

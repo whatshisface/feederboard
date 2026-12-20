@@ -23,10 +23,12 @@ from ..core.control import ControlState
 from ..core.airports import airport_city
 from ..core.identity import ASSET_DIRECTORY, friends_logo_path, military_service_for_flight
 from ..core.presentation import display_carrier, flight_summary, list_flight_ident
+from .location import Gpsd, Position, ReceiverLocationFile
 from .presentation import map_aircraft_color, aircraft_icon
 from .scenes import ScreenRotation
 from .tiles import TileCache
 from .settings import SETTING_KEYS, settings_snapshot
+from .wifi import Wifi, WifiError
 
 
 @lru_cache(maxsize=1)
@@ -90,11 +92,15 @@ def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, 
     )
 
 
-def board_snapshot(session, config):
+def board_snapshot(session, config, *, gps_position=None):
     """Project cached core data into a credential-free display contract."""
+    automatic = config.screen_location_source == 'gps'
+    fix = gps_position if automatic else None
+    position = fix or Position(config.latitude, config.longitude)
+    origin = (position.latitude, position.longitude)
     flights = [flight_snapshot(flight.aircraft, flight.metadata, flight.distance_nm,
                                flight.bearing_deg, flight.priority, config, priority_kind=flight.priority_kind)
-               for flight in session.flights()]
+               for flight in session.flights(origin=origin)]
     tracked = session.tracker.all_aircraft()
     shown = {flight['hex_id'] for flight in flights}
     now = time.time()
@@ -108,8 +114,8 @@ def board_snapshot(session, config):
         # filter. These cached-only rows never become list/map/API candidates.
         detail_flights.append(flight_snapshot(
             aircraft, session.metadata(aircraft),
-            distance_nm(config.latitude, config.longitude, aircraft.latitude, aircraft.longitude),
-            bearing_deg(config.latitude, config.longitude, aircraft.latitude, aircraft.longitude),
+            distance_nm(*origin, aircraft.latitude, aircraft.longitude),
+            bearing_deg(*origin, aircraft.latitude, aircraft.longitude),
             False, config, include_trail=False))
     health = session.health.snapshot()
     effective = session.control.effective()
@@ -117,7 +123,9 @@ def board_snapshot(session, config):
                 feed={key: health[key] for key in ('connected', 'message_age_seconds', 'mode', 'finished')},
                 screen=effective['screen'], gathering=effective['gathering'],
                 page_seconds=config.screen_page_seconds,
-                map=dict(latitude=config.latitude, longitude=config.longitude,
+                location=dict(automatic=automatic, source='gps' if fix else 'manual',
+                              latitude=position.latitude, longitude=position.longitude),
+                map=dict(latitude=position.latitude, longitude=position.longitude,
                          brightness=config.screen_map_brightness, details=config.map_details,
                          position_stale_seconds=config.position_stale_seconds,
                          attribution=config.screen_map_attribution, runways=major_airport_runways()))
@@ -132,6 +140,7 @@ class BoardServer(ThreadingHTTPServer):
         self.selection_token = secrets.token_urlsafe(32)
         self.settings_instance = secrets.token_hex(16)
         self.control = control
+        self.wifi = Wifi()
         self._html = Path(__file__).with_name('board.html').read_bytes().replace(
             b'__FLIGHT_SELECTION_TOKEN__', self.selection_token.encode('ascii'))
         self._selections = queue.Queue(maxsize=32)
@@ -302,6 +311,9 @@ class BoardHandler(BaseHTTPRequestHandler):
         if self.path == '/api/settings' and self.server.control is not None:
             self.save_settings()
             return
+        if self.path in {'/api/wifi/scan', '/api/wifi/connect'} and self.server.control is not None:
+            self.update_wifi(self.path.rsplit('/', 1)[1])
+            return
         if self.path not in {'/api/selection', '/api/interaction', '/api/mode'}:
             self.send_error(404)
             return
@@ -349,6 +361,32 @@ class BoardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def update_wifi(self, action):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 1024 or self.headers.get_content_type() != 'application/json':
+                raise ValueError
+            request = json.loads(self.rfile.read(length))
+            if action == 'scan':
+                if request != {}:
+                    raise ValueError
+            else:
+                if (not isinstance(request, dict) or set(request) - {'id', 'password'}
+                        or not isinstance(request.get('id'), str)
+                        or not re.fullmatch(r'[A-Za-z0-9_-]{22}', request['id'])):
+                    raise ValueError
+                password = request.get('password', '')
+                if (not isinstance(password, str) or len(password.encode('utf-8')) > 64
+                        or any(character in password for character in '\x00\r\n')):
+                    raise ValueError
+        except (ValueError, RecursionError):
+            self.send_settings_json(400, {'error': 'Invalid Wi-Fi request.'})
+            return
+        try:
+            self.send_settings_json(200, self.server.wifi.handle(action, request))
+        except WifiError as error:
+            self.send_settings_json(error.status, {'error': str(error)})
+
     def save_settings(self):
         status, result = 200, {'ok': True}
         try:
@@ -375,6 +413,9 @@ class BoardHandler(BaseHTTPRequestHandler):
             result = {'error': str(error)}
         except OSError:
             status, result = 500, {'error': 'Unable to save configuration; settings have not changed.'}
+        self.send_settings_json(status, result)
+
+    def send_settings_json(self, status, result):
         payload = json.dumps(result).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
@@ -407,6 +448,12 @@ def run(config):
         worker.start()
         cleanup.callback(worker.join, 3)
         cleanup.callback(server.shutdown)
+        gpsd = Gpsd()
+        gps_worker = threading.Thread(target=gpsd.run, args=(control, shutdown), daemon=True, name='screen-gpsd')
+        gps_worker.start()
+        cleanup.callback(gps_worker.join, 3)
+        cleanup.callback(shutdown.set)
+        receiver_location = ReceiverLocationFile(config.screen_receiver_location_file)
         logging.info('Screen available at http://127.0.0.1:%s', config.screen_port)
         rotation = ScreenRotation()
         manual_request_id = 0
@@ -425,7 +472,9 @@ def run(config):
                         manual_request_id = sequence
                     for hex_id in server.drain_selections():
                         session.refresh_selected(hex_id)
-                    snapshot = board_snapshot(session, config)
+                    fix = gpsd.current() if config.screen_location_source == 'gps' else None
+                    receiver_location.publish(fix or Position(config.latitude, config.longitude))
+                    snapshot = board_snapshot(session, config, gps_position=fix)
                     scene_now = time.monotonic()
                     snapshot['scene'] = rotation.update(scene_now, config.map_duration_seconds,
                                                         config.list_duration_seconds, config.map_zoom_levels,

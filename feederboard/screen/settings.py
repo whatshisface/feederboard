@@ -25,6 +25,8 @@ GROUPS = (
         dict(key='gathering_enabled', label='Data gathering enabled', type='bool'),
     ]),
     dict(id='location', label='Location', fields=[
+        dict(key='screen_location_source', label='Location source', type='select',
+             options=[['manual', 'Manual'], ['gps', 'GPS when available']]),
         dict(key='latitude', label='Latitude', type='number', min=-90, max=90, step='any', unit='°'),
         dict(key='longitude', label='Longitude', type='number', min=-180, max=180, step='any', unit='°'),
     ]),

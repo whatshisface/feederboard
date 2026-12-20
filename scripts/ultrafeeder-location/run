@@ -1,0 +1,32 @@
+#!/usr/bin/python3
+"""Send Feederboard's location file to readsb's local GPSD input."""
+from pathlib import Path
+import select
+from socketserver import BaseRequestHandler, TCPServer
+
+
+class LocationStream(BaseRequestHandler):
+    def handle(self):
+        path = Path('/receiver-location/location.json')
+        previous = b''
+        self.request.settimeout(2)
+        try:
+            while True:
+                readable, _, _ = select.select([self.request], [], [], 1)
+                if readable and not self.request.recv(4096):
+                    return
+                try:
+                    with path.open('rb') as file:
+                        report = file.read(4096)
+                except FileNotFoundError:
+                    continue
+                if report != previous and report.endswith(b'\n'):
+                    self.request.sendall(report)
+                    previous = report
+        except OSError:
+            return
+
+
+TCPServer.allow_reuse_address = True
+with TCPServer(('127.0.0.1', 2948), LocationStream) as server:
+    server.serve_forever()

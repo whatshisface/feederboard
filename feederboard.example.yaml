@@ -43,9 +43,9 @@ led_pwm_dither_bits: 2
 led_rp1_pio: true
 # Print the panel driver refresh rate for hardware tuning.
 led_show_refresh_rate: false
-# Display location latitude in decimal degrees (-90 to 90).
+# Manual or fallback latitude in decimal degrees (-90 to 90).
 latitude: 38.8512
-# Display location longitude in decimal degrees (-180 to 180).
+# Manual or fallback longitude in decimal degrees (-180 to 180).
 longitude: -77.0402
 # Hostname or IP address of the BaseStation/SBS-1 receiver.
 host: 127.0.0.1
@@ -157,6 +157,10 @@ once: false
 diagnose: false
 # Local full-screen browser board port (loopback only; separate from LED controls).
 screen_port: 8081
+# Screen location source: manual or gps (local gpsd, with saved coordinates as fallback).
+screen_location_source: manual
+# Optional location.json path shared with Ultrafeeder. Create its parent directory first.
+screen_receiver_location_file: ''
 # Seconds per screen flight-list page; each list visit restarts at page one.
 screen_page_seconds: 12
 # Basemap brightness in percent; aircraft and runway overlays stay brighter.

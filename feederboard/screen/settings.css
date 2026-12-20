@@ -25,6 +25,16 @@
 .settings-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 28px;border-top:1px solid #3a444e;flex-shrink:0}
 .settings-footer>div{display:flex;gap:12px}.settings-footer p{margin:0;font-size:15px;color:#b8d5be;overflow-wrap:anywhere}.settings-footer p.error{color:#ffb6a8}
 #settings-dialog #settings-save{background:#f2b544;color:#14171b;border-color:#f2b544;white-space:nowrap}
+#settings-wifi-networks{display:grid;gap:8px}
+#settings-wifi-networks button{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;text-align:left;overflow-wrap:anywhere}
+#settings-wifi-networks button bdi{white-space:pre-wrap}
+#settings-wifi-networks button span{font-size:14px;color:#b9c1c9}
+#settings-wifi-networks button[aria-pressed=true]{border-color:#f2b544;background:#393127}
+#settings-wifi-networks button:disabled{cursor:default}
+#settings-wifi-credentials{margin-top:20px}
+#settings-location-status{grid-column:1/-1;margin:0;color:#b9c1c9;font-size:15px}
+#settings-wifi-password-toggle{flex-shrink:0;white-space:nowrap}
+#settings-dialog #settings-wifi-connect{background:#f2b544;color:#14171b;border-color:#f2b544}
 #settings-keyboard{padding:12px 28px;flex-shrink:0;max-height:42dvh;overflow:auto;background:#10151b;border-top:1px solid #3a444e;overscroll-behavior:contain}
 .keyboard-heading{font-size:13px;color:#b9c1c9;margin-bottom:8px}.keyboard-row{display:flex;justify-content:center;gap:6px;margin-bottom:6px}
 #settings-keyboard button{flex:1;min-width:0;max-width:100px;min-height:44px;padding:8px 4px}.keyboard-actions button{max-width:none}

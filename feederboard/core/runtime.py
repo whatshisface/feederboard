@@ -240,15 +240,15 @@ class FlightTrackingSession:
         fallback = marketing_icao(aircraft.callsign.strip().upper()[:3])
         return self._selected_loader.submit(aircraft.callsign, fallback, aircraft.hex_id)
 
-    def flights(self, count=None):
+    def flights(self, count=None, *, origin=None):
         """Return fresh eligible flights, priorities first then nearest first."""
-        args = self.config
+        latitude, longitude = origin if origin is not None else (self.config.latitude, self.config.longitude)
         flights = []
-        for aircraft, distance in self.selected.closest(args.latitude, args.longitude, count):
+        for aircraft, distance in self.selected.closest(latitude, longitude, count):
             kind = self.selected.priority_kind(aircraft)
             flights.append(TrackedFlight(
                 aircraft=aircraft, metadata=self.metadata(aircraft), distance_nm=distance,
-                bearing_deg=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
+                bearing_deg=bearing_deg(latitude, longitude, aircraft.latitude, aircraft.longitude),
                 priority=kind is not None, priority_kind=kind,
             ))
         return tuple(flights)
