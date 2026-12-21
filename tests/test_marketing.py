@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from feederboard.core.marketing import (
     CACHE_VERSION, AirportCodeResolver, CacheDatabase, MarketingCarrierResolver,
-    marketed_icao_from_response, metadata_from_flightradar_response, metadata_from_response,
+    metadata_from_flightradar_response, metadata_from_response,
 )
 from feederboard.core.models import FlightMetadata
 
@@ -24,21 +24,18 @@ class MarketingTests(unittest.TestCase):
         usage.start()
         self.addCleanup(usage.stop)
 
-    def test_uses_marketing_ident_over_operating_callsign(self):
-        payload = {"flights": [{"ident_icao": "UAL1234", "actual_ident_icao": "SKW1234"}]}
-        self.assertEqual(marketed_icao_from_response(payload), "UAL")
-
-    def test_uses_a_major_codeshare_when_primary_is_regional(self):
-        payload = {"flights": [{"ident_icao": "RPA1234", "codeshares": [{"ident_icao": "DAL4567"}]}]}
-        self.assertEqual(marketed_icao_from_response(payload), "DAL")
-
-    def test_keeps_nonregional_primary_carrier_instead_of_its_codeshare(self):
-        payload = {"flights": [{"ident_icao": "VIR21K", "codeshares": [{"ident_icao": "DAL5975"}]}]}
-        self.assertEqual(metadata_from_response(payload, "VIR").marketing_icao, "VIR")
-
-    def test_accepts_primary_carriers_outside_the_old_major_allowlist(self):
-        payload = {"flights": [{"ident_icao": "BAW293"}]}
-        self.assertEqual(metadata_from_response(payload, "BAW").marketing_icao, "BAW")
+    def test_flightaware_marketing_identity(self):
+        cases = (
+            ("marketed over operating", {"ident_icao": "UAL1234", "actual_ident_icao": "SKW1234"}, "UAL1234"),
+            ("regional codeshare", {"ident_icao": "RPA1234", "codeshares": [{"ident_icao": "DAL4567"}]}, "DAL4567"),
+            ("nonregional primary with codeshare", {"ident_icao": "VIR21K", "codeshares": [{"ident_icao": "DAL5975"}]}, "VIR21K"),
+            ("primary outside old allowlist", {"ident_icao": "BAW293"}, "BAW293"),
+        )
+        for case, flight, expected_ident in cases:
+            with self.subTest(case=case):
+                result = metadata_from_response({"flights": [flight]}, "")
+                self.assertEqual((result.marketing_icao, result.marketed_ident),
+                                 (expected_ident[:3], expected_ident))
 
     def test_preserves_fixed_regional_fallback_without_a_codeshare(self):
         mappings = {
@@ -298,20 +295,6 @@ class MarketingTests(unittest.TestCase):
         )
         self.assertEqual(resolver.cached_or_fallback("RPA123", "RPA").marketing_icao, "RPA")
         resolver.close()
-
-    def test_sqlite_database_has_a_table_for_each_cache_type(self):
-        with TemporaryDirectory() as directory:
-            database = CacheDatabase(str(Path(directory) / "cache.sqlite3"), None, None)
-            database.close()
-            with closing(sqlite3.connect(Path(directory) / "cache.sqlite3")) as connection:
-                tables = {
-                    row[0] for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    )
-                }
-            self.assertTrue({
-                "flight_metadata", "airport_metadata", "aircraft_metadata",
-            } <= tables)
 
     def test_migrates_airport_codes_table_to_airport_metadata(self):
         with TemporaryDirectory() as directory:

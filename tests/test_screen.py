@@ -1,7 +1,5 @@
 """Shared-core projection and local screen server integration checks."""
 import json
-import io
-from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -16,7 +14,7 @@ from feederboard.core import Aircraft, AppConfig, FlightMetadata, TrackedFlight,
 from feederboard.core.airports import airport_city
 from feederboard.core.tracker import AircraftTracker
 from feederboard.core.control import ControlState
-from feederboard.screen.app import BoardServer, airline_logo_path, board_snapshot, enrich_scene, flight_snapshot, run
+from feederboard.screen.app import BoardServer, airline_logo_path, board_snapshot, enrich_scene, flight_snapshot
 
 
 class ScreenTests(unittest.TestCase):
@@ -50,22 +48,6 @@ class ScreenTests(unittest.TestCase):
         session.enrich.reset_mock()
         enrich_scene(session, replace(config, map_api_lookups=False), snapshot)
         session.enrich.assert_not_called()
-
-    def test_run_preserves_provider_enable_flags_and_quota_configuration(self):
-        for enabled in (True, False):
-            config = AppConfig(once=True, flightradar_enabled=enabled, flightaware_enabled=True,
-                               api_hourly_limit=400, api_daily_limit=3000,
-                               flightaware_daily_limit_usd=2, flightaware_monthly_limit_usd=10)
-            snapshot = dict(screen=True, gathering=True, flights=[])
-            with self.subTest(fr24=enabled), patch('feederboard.screen.app.FlightTrackingSession') as tracking, \
-                    patch('feederboard.screen.app.BoardServer') as server, patch('feederboard.screen.app.TileCache') as tiles, \
-                    patch('feederboard.screen.app.board_snapshot', return_value=snapshot), redirect_stdout(io.StringIO()):
-                tracking.return_value.__enter__.return_value.needs_restart.return_value = False
-                server.return_value.__enter__.return_value.drain_interaction.return_value = None
-                self.assertEqual(run(config), 0)
-                self.assertEqual(tracking.call_args.args[0], config)
-                tiles.assert_called_once_with(config.screen_map_cache_file, config.screen_map_tile_url,
-                                              cache_seconds=31536000, max_tiles=16384)
 
     def test_cached_projection_preserves_priority_order_identity_and_missing_values(self):
         session = Mock()

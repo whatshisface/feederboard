@@ -22,20 +22,16 @@ class ScreenMapPresentationTests(unittest.TestCase):
                 self.assertEqual(map_aircraft_color(aircraft, metadata, overrides),
                                  intense_map_color(flight_list_color(aircraft, metadata, overrides)))
 
-    def test_helicopters_use_known_cached_types(self):
-        for aircraft_type in ['R22', 'R44', 'R66', 'B06', 'B407', 'EC35', 'H60', 'S76',
-                              ' a139 ', 'A149', 'A169', 'A189']:
-            with self.subTest(aircraft_type=aircraft_type):
-                self.assertEqual(aircraft_icon(aircraft_type), 'helicopter')
-
-    def test_missing_unknown_and_similar_prefixes_are_generic_planes(self):
-        for aircraft_type in [None, '', 'UNKNOWN', 'B738', 'B350', 'EC99', 'H25B', 'R44X', 'V22']:
-            with self.subTest(aircraft_type=aircraft_type):
-                self.assertEqual(aircraft_icon(aircraft_type), 'plane')
-
-    def test_astra_is_a_fixed_wing_aircraft_not_an_astar_helicopter(self):
-        self.assertEqual(aircraft_icon('ASTR'), 'plane')
-        self.assertEqual(aircraft_icon('AS50'), 'helicopter')
+    def test_aircraft_icon_by_cached_type(self):
+        cases = {
+            'helicopter': ('R22', 'R44', 'R66', 'B06', 'B407', 'EC35', 'H60', 'S76',
+                           ' a139 ', 'A149', 'A169', 'A189', 'AS50'),
+            'plane': (None, '', 'UNKNOWN', 'B738', 'B350', 'EC99', 'H25B', 'R44X', 'V22', 'ASTR'),
+        }
+        for expected, aircraft_types in cases.items():
+            for aircraft_type in aircraft_types:
+                with self.subTest(aircraft_type=aircraft_type, expected_icon=expected):
+                    self.assertEqual(aircraft_icon(aircraft_type), expected)
 
 
 if __name__ == '__main__':

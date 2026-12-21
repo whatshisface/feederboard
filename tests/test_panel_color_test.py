@@ -1,14 +1,15 @@
-import unittest
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
 from unittest.mock import Mock, call, patch
 
 from feederboard.led.display import BLACK
 from feederboard.led.panel_color_test import (
-    FULL_SCREEN_COLORS, SCENE_DURATION_SECONDS, SWATCHES,
-    build_color_test_pattern, color_test_scenes, run_color_test,
-    main,
+    SWATCHES, build_color_test_pattern, color_test_scenes, main,
 )
+from test_panel import FakeMatrix
 
 
 class PanelColorTestPatternTests(unittest.TestCase):
@@ -27,64 +28,44 @@ class PanelColorTestPatternTests(unittest.TestCase):
     def test_adds_full_screen_full_intensity_color_scenes(self):
         scenes = color_test_scenes()
 
-        self.assertEqual(
-            [name for name, _ in scenes],
-            ["LABELED RGB", "FULL RED", "FULL BLUE", "FULL GREEN", "FULL WHITE"],
+        expected = (
+            ("FULL RED", (255, 0, 0)), ("FULL BLUE", (0, 0, 255)),
+            ("FULL GREEN", (0, 255, 0)), ("FULL WHITE", (255, 255, 255)),
         )
-        self.assertEqual(
-            FULL_SCREEN_COLORS,
-            (
-                ("FULL RED", (255, 0, 0)),
-                ("FULL BLUE", (0, 0, 255)),
-                ("FULL GREEN", (0, 255, 0)),
-                ("FULL WHITE", (255, 255, 255)),
-            ),
-        )
-        for (_, pattern), (_, expected_color) in zip(scenes[1:], FULL_SCREEN_COLORS):
-            self.assertTrue(all(
-                pixel == expected_color for row in pattern.pixels for pixel in row
-            ))
+        self.assertEqual([name for name, _ in scenes], ["LABELED RGB", *(name for name, _ in expected)])
+        for (name, pattern), (_, color) in zip(scenes[1:], expected):
+            with self.subTest(scene=name):
+                self.assertTrue(all(pixel == color for row in pattern.pixels for pixel in row))
 
-    def test_displays_every_scene_for_five_seconds(self):
-        display = Mock()
+    def test_diagnostics_render_configured_scenes_and_clear_panel(self):
         scenes = color_test_scenes()
-
-        with (
-            patch("feederboard.led.panel_color_test.color_test_scenes", return_value=scenes),
-            patch("feederboard.led.panel_color_test.time.sleep") as sleep,
-            patch("builtins.print"),
-        ):
-            run_color_test(display)
-
-        self.assertEqual(SCENE_DURATION_SECONDS, 5)
-        self.assertEqual(
-            display.render_matrix.call_args_list,
-            [call(pattern) for _, pattern in scenes],
-        )
-        self.assertEqual(sleep.call_args_list, [call(5)] * len(scenes))
-
-    def test_diagnostics_share_config_and_cli_driver_settings_without_network(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'panel.json'
             path.write_text('{"led_rgb_sequence":"RGB","led_gpio_slowdown":3}', encoding='utf-8')
-            with patch('feederboard.led.panel_color_test.PanelDisplay') as display, \
-                 patch('feederboard.led.panel_color_test.run_color_test') as run, \
-                 patch('feederboard.core.providers.urlopen') as network:
-                main(['--config', str(path), '--led-gpio-slowdown', '4', '--led-show-refresh-rate'])
-                config = display.call_args.args[0]
-                self.assertEqual(config.led_rgb_sequence, 'RGB')
-                self.assertEqual(config.led_gpio_slowdown, 4)
-                self.assertTrue(config.led_show_refresh_rate)
-                run.assert_called_once_with(display.return_value)
-                display.return_value.close.assert_called_once()
-                network.assert_not_called()
+            for case, interrupt, displayed in (('completed', None, scenes),
+                                               ('interrupted during first scene', KeyboardInterrupt, scenes[:1])):
+                with self.subTest(case=case):
+                    matrix = FakeMatrix()
+                    driver = SimpleNamespace(RGBMatrix=Mock(return_value=matrix), RGBMatrixOptions=SimpleNamespace)
+                    frames = []
 
-    def test_interrupt_still_clears_panel(self):
-        with patch('feederboard.led.panel_color_test.PanelDisplay') as display, \
-             patch('feederboard.led.panel_color_test.load_config', return_value={}), \
-             patch('feederboard.led.panel_color_test.run_color_test', side_effect=KeyboardInterrupt):
-            main([])
-            display.return_value.close.assert_called_once()
+                    def pause(_):
+                        frames.append(matrix.active.pixels)
+                        if interrupt:
+                            raise interrupt
+
+                    with patch.dict(sys.modules, {'rgbmatrix': driver}), \
+                         patch('feederboard.led.panel_color_test.time.sleep', side_effect=pause) as sleep, \
+                         patch('feederboard.core.providers.urlopen') as network:
+                        main(['--config', str(path), '--led-gpio-slowdown', '4', '--led-show-refresh-rate'])
+                    options = driver.RGBMatrix.call_args.kwargs['options']
+                    self.assertEqual((options.led_rgb_sequence, options.gpio_slowdown, options.show_refresh_rate),
+                                     ('RGB', 4, True))
+                    self.assertEqual(frames, [bytes(channel for row in pattern.pixels for pixel in row for channel in pixel)
+                                              for _, pattern in displayed])
+                    self.assertEqual(sleep.call_args_list, [call(5)] * len(displayed))
+                    self.assertFalse(any(matrix.active.pixels) or any(matrix.spare.pixels))
+                    network.assert_not_called()
 
 
 if __name__ == "__main__":

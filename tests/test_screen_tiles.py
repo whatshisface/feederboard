@@ -115,19 +115,23 @@ class TileCacheTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.cache.get(0, 0, 0)
 
-    def test_http_cache_policy(self):
-        self.assertEqual(_cache_policy({}, 100), (100 + 7*86400, True, True))
-        self.assertEqual(_cache_policy({'cache-control': 'max-age=60', 'age': '20'}, 100), (140, True, True))
-        self.assertEqual(_cache_policy({'cache-control': 'max-age=60, must-revalidate'}, 100), (160, True, False))
-        self.assertEqual(_cache_policy({'expires': 'Thu, 01 Jan 1970 00:03:20 GMT', 'age': '20'}, 100), (200, True, True))
-
-    def test_year_override_replaces_provider_freshness_but_preserves_cache_directives(self):
-        headers = {'cache-control': 'max-age=604800', 'age': '200', 'expires': 'Thu, 01 Jan 1970 00:00:00 GMT'}
-        self.assertEqual(_cache_policy(headers, 100, DEFAULT_CACHE_SECONDS), (100 + 31536000, True, True))
-        self.assertEqual(_cache_policy({'cache-control': 'no-store'}, 100, DEFAULT_CACHE_SECONDS), (100, False, False))
-        self.assertEqual(_cache_policy({'cache-control': 'no-cache'}, 100, DEFAULT_CACHE_SECONDS), (100, True, False))
-        self.assertEqual(_cache_policy({'cache-control': 'max-age=60, must-revalidate'}, 100, DEFAULT_CACHE_SECONDS),
-                         (100 + 31536000, True, False))
+    def test_http_cache_policy_respects_revalidation_with_or_without_override(self):
+        expiry = 100 + 31536000
+        cases = (
+            ('no freshness header', {}, (100 + 7 * 86400, True, True), (expiry, True, True)),
+            ('max age minus age header', {'cache-control': 'max-age=60', 'age': '20'},
+             (140, True, True), (expiry, True, True)),
+            ('must revalidate', {'cache-control': 'max-age=60, must-revalidate'},
+             (160, True, False), (expiry, True, False)),
+            ('absolute expiry', {'expires': 'Thu, 01 Jan 1970 00:03:20 GMT', 'age': '20'},
+             (200, True, True), (expiry, True, True)),
+            ('no store', {'cache-control': 'no-store'}, (100, False, False), (100, False, False)),
+            ('no cache', {'cache-control': 'no-cache'}, (100, True, False), (100, True, False)),
+        )
+        for case, headers, provider_policy, override_policy in cases:
+            with self.subTest(case=case):
+                self.assertEqual(_cache_policy(headers, 100), provider_policy)
+                self.assertEqual(_cache_policy(headers, 100, DEFAULT_CACHE_SECONDS), override_policy)
 
     def test_year_expiry_revalidates_without_extending_lifetime_on_reads(self):
         cache = TileCache(self.path)
