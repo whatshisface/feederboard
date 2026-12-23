@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import re
 
-from .airports import airport_label, airport_name
+from .airports import airport_code, airport_label, airport_name
 from .identity import (
     AIRLINES, ASSET_DIRECTORY, MANUFACTURERS, MILITARY_SERVICES,
     airline_display_color, manufacturer_for_aircraft_type, marketing_icao,
@@ -116,10 +116,12 @@ def flight_aliases(aircraft, metadata=None):
 
 
 def route_label(origin, destination, airport_overrides=None):
-    """Keep complete endpoints, including partial and unmapped ICAO routes."""
+    """Keep known endpoint labels, including unmapped ICAO codes on partial routes."""
+    origin = airport_label(origin, airport_overrides)
+    destination = airport_label(destination, airport_overrides)
     if not origin and not destination:
         return '---'
-    return f'{airport_label(origin, airport_overrides) or "???"}-{airport_label(destination, airport_overrides) or "???"}'
+    return f'{origin or "???"}-{destination or "???"}'
 
 
 def flight_summary(aircraft, metadata, airport_overrides=None, *, distance=None,
@@ -163,7 +165,7 @@ def flight_telemetry(aircraft, metadata, carrier, distance, bearing, color_overr
         service_key=next((key for key, value in MILITARY_SERVICES.items()
                           if value == service), None),
         aircraft_type=metadata.aircraft_type, registration=metadata.registration,
-        origin=metadata.origin, destination=metadata.destination,
+        origin=airport_code(metadata.origin), destination=airport_code(metadata.destination),
         latitude=finite(aircraft.latitude), longitude=finite(aircraft.longitude),
         altitude_ft=finite(aircraft.altitude_ft), speed_kts=finite(aircraft.groundspeed_kts),
         track_deg=finite(aircraft.track_deg), vertical_rate_fpm=finite(aircraft.vertical_rate_fpm),

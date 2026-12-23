@@ -22,7 +22,8 @@ def diagnose(config):
                           'results_per_utc_day': config.api_daily_limit,
                           'flightaware_daily_limit_usd': config.flightaware_daily_limit_usd,
                           'flightaware_monthly_limit_usd': config.flightaware_monthly_limit_usd},
-              'providers': {'flightradar24': config.flightradar_enabled and bool(config.flightradar_api_key),
+              'providers': {'airframes': config.airframes_enabled and bool(config.airframes_api_key),
+                            'flightradar24': config.flightradar_enabled and bool(config.flightradar_api_key),
                             'flightaware': config.flightaware_enabled and bool(config.flightaware_api_key)}}
     try:
         status = json.loads(Path(config.status_file).read_text())

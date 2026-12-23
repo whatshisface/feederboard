@@ -74,8 +74,8 @@ def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, 
     local_friend_logo = priority_kind == 'friend' and friends_logo_path(config) is not None
     return dict(
         hex_id=aircraft.hex_id, flight=list_flight_ident(aircraft, metadata), airline=summary['airline'],
-        origin=summary['origin_name'] or metadata.origin or 'Unknown origin',
-        destination=summary['destination_name'] or metadata.destination or 'Unknown destination',
+        origin=summary['origin_name'] or summary['origin'] or 'Unknown origin',
+        destination=summary['destination_name'] or summary['destination'] or 'Unknown destination',
         origin_city=airport_city(metadata.origin), destination_city=airport_city(metadata.destination),
         altitude_ft=aircraft.altitude_ft, speed_kts=aircraft.groundspeed_kts,
         distance_nm=round(distance, 1), priority=priority, priority_kind=priority_kind,

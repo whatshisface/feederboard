@@ -13,6 +13,7 @@ import threading
 import time
 import re
 
+from .airframes import Airframes
 from .config import AppConfig
 from .control import ControlState
 from .enrichment import MetadataLoader
@@ -72,7 +73,7 @@ class FlightTrackingSession:
         self.control = control if control is not None else ControlState(config)
         self.revision = self.control.settings()[1] if revision is None else revision
         self.shutdown = shutdown if shutdown is not None else threading.Event()
-        self.config = replace(config, flightradar_enabled=False, flightaware_enabled=False,
+        self.config = replace(config, airframes_enabled=False, flightradar_enabled=False, flightaware_enabled=False,
                               list_api_lookups=False, map_api_lookups=False) if config.replay else config
         self.stop = threading.Event()
         self.reconnect = threading.Event()
@@ -82,6 +83,7 @@ class FlightTrackingSession:
         self._ready = False
         self._final_snapshot = None
         self._selected_loader = None
+        self._airframes = None
         self._peer_cache = None
         self._peer_closed = False
 
@@ -100,6 +102,8 @@ class FlightTrackingSession:
             if args.peer_enabled and not args.replay:
                 self._peer_cache = PeerCache(args, self.requests_allowed, serve_allowed=self.peer_serving_allowed)
                 cleanup.callback(self._close_peer_cache)
+            if args.airframes_enabled and args.airframes_api_key:
+                self._airframes = Airframes(args.airframes_api_key, self.requests_allowed)
             options = dict(
                 flightradar_api_key=args.flightradar_api_key, flightaware_api_key=args.flightaware_api_key,
                 cache_database_path=args.cache_database_file,
@@ -112,7 +116,7 @@ class FlightTrackingSession:
                 flightaware_request_cost_usd=args.flightaware_request_cost_usd,
                 airport_overrides=args.airport_overrides, peer_cache=self._peer_cache,
                 check_credit_usage=True, credit_check_session=self.control.credit_check_session,
-                request_allowed=self.requests_allowed,
+                request_allowed=self.requests_allowed, airframes=self._airframes,
             )
             self._resolver_options = options
             self.resolver = MarketingCarrierResolver(**options)
@@ -127,6 +131,7 @@ class FlightTrackingSession:
                 lambda: MarketingCarrierResolver(**options, legacy_metadata_path=None, legacy_airport_path=None),
                 retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
                 maintenance=True,
+                airframes_aircraft=self.tracker.all_aircraft if self._airframes else None,
             )
             cleanup.callback(self.loader.close)
             cleanup.callback(self._close_selected_loader)
@@ -212,14 +217,14 @@ class FlightTrackingSession:
     def refresh_selected(self, hex_id):
         """Queue a refresh for a missing, expired, or incomplete selected route.
 
-        Try LAN peers first when enabled. Paid fallback requires FR24 to be
-        enabled and keyed, and bypasses local result and FR24 credit ceilings.
+        Try LAN peers first when enabled, then Airframes. A tap can request
+        FR24 with its usual quotas when Airframes is configured.
         """
         args = self.config
         if not self._ready or self._cleanup is None or args.replay or not self._selected_requests_allowed():
             return False
         fr24_available = args.flightradar_enabled and bool(args.flightradar_api_key)
-        if self._peer_cache is None and not fr24_available:
+        if self._peer_cache is None and self._airframes is None and not fr24_available:
             return False
         ident = str(hex_id or '').strip().upper()
         if not re.fullmatch(r'[0-9A-F]{6}', ident):
@@ -259,6 +264,8 @@ class FlightTrackingSession:
                 bool(self.tracker.closest(self.config.latitude, self.config.longitude, 1)), time.monotonic()):
             self.reconnect.set()
         changed = bool(self.loader.drain())
+        if self._airframes:
+            changed = self.loader.airframes_changed() or changed
         if self._selected_loader is not None:
             changed = bool(self._selected_loader.drain()) or changed
         return changed

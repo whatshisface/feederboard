@@ -14,6 +14,21 @@ from feederboard.core.models import FlightMetadata
 
 
 class FlightCacheTests(unittest.TestCase):
+    def test_cached_coordinate_endpoints_are_cleared_without_renewing_the_route(self):
+        location = 'L 40.00000 -120.00000'
+        with TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'cache.db')
+            with closing(CacheDatabase(path, None, None)) as cache:
+                cache.put_flight('AAL123', FlightMetadata('AAL', location, 'KDCA'), time.time() + 600)
+                self.assertIsNone(cache.get_flight('AAL123').origin)
+                with cache._connection as db:
+                    db.execute('UPDATE flight_metadata SET origin=?', (location,))
+                    timestamps = db.execute('SELECT expires_at, updated_at FROM flight_metadata').fetchone()
+            with closing(CacheDatabase(path, None, None)) as cache:
+                self.assertEqual(cache._connection.execute('''
+                    SELECT origin, destination, expires_at, updated_at FROM flight_metadata
+                ''').fetchone(), (None, 'KDCA', *timestamps))
+
     def test_additive_timestamps_backfill_existing_rows_once_and_track_new_writes(self):
         with TemporaryDirectory() as folder:
             path = str(Path(folder) / 'cache.db')

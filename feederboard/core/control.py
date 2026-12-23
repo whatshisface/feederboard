@@ -12,7 +12,7 @@ import time
 from .config import serialize_config
 from .trails import TrailDeltas
 
-SECRET_FIELDS = {'flightradar_api_key', 'flightaware_api_key', 'web_token', 'peer_token'}
+SECRET_FIELDS = {'airframes_api_key', 'flightradar_api_key', 'flightaware_api_key', 'web_token', 'peer_token'}
 
 
 def scheduled_on(config, now=None):

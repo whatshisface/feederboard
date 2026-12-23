@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from .cache import CacheDatabase
 from .models import FlightMetadata
-from .airports import airport_label, airport_override, reference_airports
+from .airports import airport_code, airport_label, airport_override, reference_airports
 from .presentation import airline_ident, normalize_flight
 from .identity import MARKETING_CARRIERS
 
@@ -101,12 +101,13 @@ def _icao_prefix(value: object) -> str | None:
 
 def _airport_code(flight: dict[str, Any], name: str) -> str | None:
     """Prefer IATA, then ICAO, from either AeroAPI airport response shape."""
-    for key in (f"{name}_iata", f"{name}_icao", name):
+    for key in (f'{name}_iata', f'{name}_icao', name):
         value = flight.get(key)
-        if isinstance(value, dict):
-            value = value.get("code_iata") or value.get("code_icao") or value.get("code")
-        if value:
-            return str(value).upper()
+        candidates = (value.get('code_iata'), value.get('code_icao'), value.get('code')) if isinstance(
+            value, dict) else (value,)
+        for candidate in candidates:
+            if code := airport_code(candidate):
+                return code
     return None
 
 
@@ -182,9 +183,9 @@ def metadata_from_flightradar_response(
             _icao_prefix(ident) or _icao_prefix(flight.get("painted_as"))
             or _icao_prefix(flight.get("operating_as") or flight.get("operated_as"))
             or fallback,
-            str(flight.get("orig_icao") or flight.get("origin_icao")).upper() if flight.get("orig_icao") or flight.get("origin_icao") else None,
-            str(flight.get("dest_icao_actual") or flight.get("destination_icao_actual") or flight.get("dest_icao") or flight.get("destination_icao")).upper()
-            if flight.get("dest_icao_actual") or flight.get("destination_icao_actual") or flight.get("dest_icao") or flight.get("destination_icao") else None,
+            airport_code(flight.get("orig_icao")) or airport_code(flight.get("origin_icao")),
+            airport_code(flight.get("dest_icao_actual")) or airport_code(flight.get("destination_icao_actual"))
+            or airport_code(flight.get("dest_icao")) or airport_code(flight.get("destination_icao")),
             str(flight["type"]).upper() if flight.get("type") else None,
             str(flight.get("reg") or flight.get("registration")).upper()
             if flight.get("reg") or flight.get("registration") else None,
@@ -211,7 +212,7 @@ class AirportCodeResolver:
 
     def cached(self, code: str | None) -> str | None:
         """Translate from the permanent cache without making an API request."""
-        code = str(code or "").strip().upper()
+        code = airport_code(code)
         if not code:
             return None
         overridden = airport_override(code, self._overrides)
@@ -219,10 +220,10 @@ class AirportCodeResolver:
             return overridden
         if len(code) == 3:
             return code
-        return self._database.get_airport(code) or airport_label(code)
+        return airport_code(self._database.get_airport(code)) or airport_label(code)
 
     def resolve(self, code: str | None) -> str | None:
-        code = str(code or "").strip().upper()
+        code = airport_code(code)
         if not code:
             return None
         overridden = airport_override(code, self._overrides)
@@ -230,14 +231,14 @@ class AirportCodeResolver:
             return overridden
         if len(code) == 3:
             return code
-        cached_code = self._database.get_airport(code)
+        cached_code = airport_code(self._database.get_airport(code))
         if cached_code:
             return cached_code
         if code in reference_airports():
             return airport_label(code)
         if self._peer_cache is not None:
             self._peer_cache.lookup(self._database, airports=[code])
-            cached_code = self._database.get_airport(code)
+            cached_code = airport_code(self._database.get_airport(code))
             if cached_code:
                 return cached_code
         if not self._api_key:
@@ -247,14 +248,14 @@ class AirportCodeResolver:
 
     def refresh(self, code: str) -> str | None:
         """Fetch and permanently store one airport's IATA code and name."""
-        code = str(code or "").strip().upper()
+        code = airport_code(code)
         if not code or len(code) == 3:
             return None
         if self._peer_cache is not None:
             self._peer_cache.lookup(self._database, airports=[code])
             cached = self._database.get_airport_metadata(code)
-            if cached and cached[1]:
-                return cached[0]
+            if cached and cached[1] and (cached_code := airport_code(cached[0])):
+                return cached_code
         if not self._api_key:
             return None
 
@@ -268,10 +269,13 @@ class AirportCodeResolver:
             },
         )
         payload = self.transport.get(request, 'flightradar24', 'airports')
-        if not payload or not (payload.get('iata') or payload.get('icao')):
+        if not payload:
             return None
 
-        iata = str(payload.get("iata") or code).strip().upper()
+        iata = airport_code(payload.get('iata'))
+        if not iata and not airport_code(payload.get('icao')):
+            return None
+        iata = iata or code
         name = str(payload.get("name") or "").strip() or None
         self._database.put_airport(code, iata, name)
         return iata

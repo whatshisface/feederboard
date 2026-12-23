@@ -211,7 +211,9 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
         matrix, arrow_x, 16, frame.bearing_deg, color, radius=arrow_radius,
     )
     matrix.text(46, 4, flight, WHITE, flight_scale)
-    matrix.text(46, 22, route, WHITE)
+    route_x = 46
+    route_width = arrow_x - arrow_radius - route_x
+    matrix.text(route_x, 22, route[:(route_width + 1) // 6], WHITE)
     matrix.text(46, 31, aircraft_type[:6], WHITE)
     matrix.text(distance_x, 31, distance, color)
     matrix.rect(0, 42, matrix.width, 1, brand.primary)
@@ -411,6 +413,7 @@ def draw_flight_list(
         identifier, route, distance_text, altitude = flight_list_values(
             aircraft, distance, metadata, airport_overrides,
         )
+        route = route[:(route_width + 1) // 4]
         color = flight_list_color(aircraft, metadata, color_overrides)
         kind = highlights.get(aircraft.hex_id) if highlights else None
         if kind:

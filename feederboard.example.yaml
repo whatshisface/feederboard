@@ -59,10 +59,14 @@ single_dwell_seconds: 10
 stale_seconds: 120
 # Expire positions independently after this many seconds without a position.
 position_stale_seconds: 60
+# Optional Airframes key; empty allows AIRFRAMES_API_KEY from the environment.
+airframes_api_key: ''
 # Optional FR24 key; empty also allows FR24_API_TOKEN from the environment.
 flightradar_api_key: ''
 # Optional fallback AeroAPI key; empty allows FLIGHTAWARE_API_KEY.
 flightaware_api_key: ''
+# Enrich tracked aircraft from Airframes while gathering is enabled.
+airframes_enabled: true
 # Allow FR24 flight/airport lookups and usage checks when a key is available.
 flightradar_enabled: true
 # Allow FlightAware fallback lookups and usage checks when a key is available.
@@ -94,7 +98,7 @@ list_duration_seconds: 20
 # Maximum number of five-flight list pages (positive).
 list_page_count: 4
 # Allow automatic paid list enrichment (LED pages; screen eligible list flights).
-# Screen taps independently check peers first, then enabled and keyed FR24 with a quota bypass.
+# Screen taps also check peers, Airframes, and enabled FR24.
 list_api_lookups: false
 # Allow paid map enrichment up to closest_count (screen uses the effective map radius).
 map_api_lookups: false

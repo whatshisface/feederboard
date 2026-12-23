@@ -2,6 +2,16 @@
 from functools import lru_cache
 import json
 from pathlib import Path
+import re
+
+
+def airport_code(value):
+    """Normalize a three- or four-character airport code, including local identifiers."""
+    if isinstance(value, str):
+        code = value.strip()
+        if re.fullmatch(r'[A-Za-z0-9]{3,4}', code):
+            return code.upper()
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -23,7 +33,7 @@ def airport_override(code, overrides=None):
 
 
 def airport_label(code, overrides=None):
-    code = str(code or '').strip().upper()
+    code = airport_code(code)
     if not code:
         return None
     if overrides:
@@ -35,6 +45,14 @@ def airport_label(code, overrides=None):
             return overridden
     entry = reference_airports().get(code)
     return (entry[0] or code) if entry else code
+
+
+def route_quality(origin, destination):
+    """Rank routes by how much usable information they provide."""
+    origin, destination = airport_label(origin), airport_label(destination)
+    if origin and destination:
+        return 3 if origin != destination else 1
+    return 2 if origin or destination else 0
 
 
 @lru_cache(maxsize=1)

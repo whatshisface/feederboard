@@ -58,9 +58,9 @@ Drag left or right to slide between pages; the list follows your finger and
 short swipes settle back. After a completed swipe,
 automatic paging resumes after a full page interval. Flight numbers use the
 same airline colors as the map. Routes render cached metadata immediately and
-update in the background when
-`list_api_lookups` or `map_api_lookups` is enabled for the active view. Both use
-the configured provider enable flags, result quotas, and spending limits. Unknown
+update in the background when Airframes is configured. Automatic FR24 and
+FlightAware lookups in these views require `list_api_lookups` or
+`map_api_lookups` and follow the provider limits. Unknown
 endpoints stay labeled as unknown. Flight labels use the same custom airline
 abbreviations as the LED list, such as `SW123` and `JB456`. `screen_port` changes
 the local server port.
@@ -101,11 +101,10 @@ behind it. **Save and apply** writes the YAML settings and applies them immediat
 × closes without saving remaining edits. **Reload** restores the saved settings.
 
 When a selected flight's route is missing, expired, or incomplete, the board
-checks enabled LAN peers in the background, even without an API key. If the
-route still needs a refresh, the board uses FR24 when enabled and configured
-with a key. This explicit FR24 lookup counts toward recorded usage and bypasses
-the local hourly/daily result limits and FR24 credit ceiling. Automatic lookups
-retain their configured limits.
+checks enabled LAN peers and configured Airframes in the background. If the
+route still needs a refresh, the board can use enabled FR24 with its configured
+limits. Boards without Airframes keep the existing FR24 quota exception for
+explicit taps. Automatic lookups follow their configured limits.
 
 Map tiles download as needed and are cached in `screen_map_cache_file`, separate
 from the flight cache. Tiles stay fresh for 365 days (`screen_map_cache_seconds`),
@@ -207,22 +206,23 @@ Aircraft need a fresh position to appear. By default, positions expire after
 
 ### Optional airline and route lookups
 
-The app works without API keys. To add flight metadata, set `flightradar_api_key`
-and/or `flightaware_api_key`. Environment variables `FR24_API_TOKEN` and
-`FLIGHTAWARE_API_KEY` are also supported. FlightAware is the fallback provider.
-Set either provider's `*_enabled` flag to `false` to disable it while keeping its
-key and cached data.
+The app works without API keys. Set `airframes_api_key` or `AIRFRAMES_API_KEY`
+to enrich all tracked aircraft while gathering is enabled. Airframes runs first
+and is exempt from Feederboard's API budgets. Set `flightradar_api_key` or
+`FR24_API_TOKEN` and `flightaware_api_key` or `FLIGHTAWARE_API_KEY` to enable
+fallback. Set a provider's `*_enabled` flag to `false` to disable it while
+keeping its key and cached data.
 
-Lookups can incur provider charges. Single-flight mode requests metadata as
-needed; list and map modes use the cache unless `list_api_lookups` or
-`map_api_lookups` is enabled. New cached routes expire in at most five hours if
+FR24 and FlightAware can incur charges. Single-flight mode requests fallback as
+needed. List and map modes require `list_api_lookups` or `map_api_lookups` to
+request paid fallback. New cached routes expire in at most five hours if
 an airport is missing, both airports are the same, or the callsign identifies a
 recognized military flight or aircraft registration. New routes for known
 on-demand and fractional operators expire in at most 24 hours. Existing entries
 keep their saved expiry dates.
 
-- `api_hourly_limit` and `api_daily_limit` limit returned results across providers;
-  `0` means unlimited. `api_daily_limit` also sets the rolling 24-hour FR24 credit
+- `api_hourly_limit` and `api_daily_limit` limit returned results from FR24 and
+  FlightAware. `0` means unlimited. `api_daily_limit` also sets the rolling 24-hour FR24 credit
   ceiling; `0` disables that ceiling.
 - FlightAware defaults to `flightaware_daily_limit_usd: 1.0` and
   `flightaware_monthly_limit_usd: 9.5`. Zero blocks paid calls. Verification runs

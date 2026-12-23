@@ -154,6 +154,8 @@ class PassengerBoardTests(unittest.TestCase):
         self.assertEqual(route_label('KDCA', None), 'DCA-???')
         self.assertEqual(route_label(None, 'KJFK'), '???-JFK')
         self.assertEqual(route_label('ZZZZ', 'YYYY'), 'ZZZZ-YYYY')
+        self.assertEqual(route_label('L 40.00000 -120.00000', 'KJFK'), '???-JFK')
+        self.assertEqual(route_label('L 40.00000 -120.00000', None), '---')
 
     def test_airport_overrides_win_over_cache_and_reference(self):
         database = CacheDatabase(':memory:', None, None)
@@ -248,6 +250,17 @@ class PassengerBoardTests(unittest.TestCase):
         self.assertTrue(any(pixel != BLACK for row in matrix.pixels[13:18] for pixel in row[43:84]))
         for column in (41, 42, 84, 85, 103, 104):
             self.assertTrue(all(matrix.pixels[y][column] == BLACK for y in range(12, 19)))
+
+    def test_oversized_route_text_is_clipped_before_drawing(self):
+        flight = self.aircraft, 999, FlightMetadata('RPA')
+        frame = build_frame(self.aircraft, 999, bearing=230)
+        with patch('feederboard.led.display.route_label', return_value='W' * 45) as label:
+            crowded_list = draw_flight_list([flight])
+            crowded_single = draw_matrix(frame)
+            label.return_value = 'W' * 10
+            self.assertEqual(crowded_list.pixels, draw_flight_list([flight]).pixels)
+            label.return_value = 'W' * 9
+            self.assertEqual(crowded_single.pixels, draw_matrix(frame).pixels)
 
     def test_readable_colors_and_override_consistency(self):
         for carrier in ('DAL', 'NKS', 'BAW', 'AFR', 'DLH'):

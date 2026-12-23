@@ -157,8 +157,26 @@ Expired positions are removed from ranking, pinned views, lists, and maps.
 
 ## Flight metadata and marketed-carrier logos
 
+Airframes is the first external flight provider when `airframes_enabled` is
+true and a key is configured. Set `airframes_api_key` in YAML or
+`AIRFRAMES_API_KEY` in the environment. The enrichment worker matches all
+non-stale SBS aircraft against a shared [Airframes live snapshot](https://api.airframes.io/api/docs/),
+including aircraft filtered out of the display or missing a position. Both
+front ends use this worker, regardless of the scene or screen state. The
+snapshot refreshes on demand at most every 30 seconds during live gathering
+and is shared with the selection worker. Airframes uses no local result or
+credit budget. Gathering pauses and replay suppress its network requests.
+
+Airframes route matches require the observed Mode S address and callsign.
+Without a callsign, a hex match can supply verified type and registration for
+the aircraft cache. Active records with a recent observation are eligible.
+Airframes saves incomplete routes for the normal short lifetime and can
+upgrade an incomplete cached route when it supplies a better one. A complete
+unexpired route stays in the cache. Airport codes from Airframes use the existing
+offline and cached mappings.
+
 Set `flightradar_api_key` in `feederboard.yaml`, `FR24_API_TOKEN` in the
-environment, or pass `--flightradar-api-key`. The primary lookup uses
+environment, or pass `--flightradar-api-key`. The FR24 lookup uses
 Flightradar24's Flight Summary Light endpoint, filtered by the current callsign
 over the previous 24 hours, then checks the returned Mode S hex against the
 observed aircraft. When available, a verified aircraft-cache registration or an
@@ -213,9 +231,16 @@ Existing SQLite rows keep their expiry. `updated_at` records when metadata was
 saved and guards against overwriting a newer row during an early repair. Expired
 routes use the same provider and retry policy as other cache misses.
 
-Provider enable flags, budgets, and FlightAware fallback on a missing FR24
-result apply. A partial FR24 result does not trigger a FlightAware call.
-Cache-only list/map views keep reading from the cache unless enrichment is enabled.
+The Airframes pass only calls Airframes. On flights eligible for paid
+enrichment, a missing, incomplete, or same-airport Airframes result can trigger
+FR24, then FlightAware if FR24 cannot supply a complete route. A result can
+replace an incomplete cached route when it improves the available endpoints.
+Providers supply whole routes, with no endpoint merging across responses. Paid
+fallback follows the scene or selection rules, provider enable flags, and
+applicable quota and spending limits. With Airframes disabled or unconfigured,
+ordinary lookups use the existing FR24-first policy and call FlightAware only
+on an FR24 miss. Airframes enrichment appears in cache-only list/map views
+without enabling paid lookups.
 
 The added commercial-identity fields do not invalidate existing cache entries or
 trigger replacement lookups. Older entries retain their operating callsign until
@@ -246,6 +271,12 @@ not normal display enrichment or monthly allowances.
 
 ### Airport reference and provider fallback
 
+Flight providers must supply three- or four-character airport identifiers.
+AeroAPI can return a coordinate string for a location without a known airport.
+The decoder treats that endpoint as missing and uses another airport-code
+field if one is available. Startup clears malformed cached endpoints while
+preserving the other airport, flight identity, and existing cache timestamps.
+
 Flight Summary Light supplies four-letter ICAO airport codes. The app converts
 them using permanent cached mappings or a bundled public-domain OurAirports
 reference covering 8,062 airports. Familiar codes such as `DCA`, `JFK`, and `LHR`
@@ -265,9 +296,8 @@ remains available when either provider is disabled. The equivalent command-line
 switches are `--no-flightradar-enabled` and `--no-flightaware-enabled`.
 
 FlightAware AeroAPI remains available as a fallback through
-`flightaware_api_key`, `FLIGHTAWARE_API_KEY`, or `--flightaware-api-key`. It is
-only called when the FlightRadar24 lookup fails or returns no matching summary.
-Without either key or a successful lookup, the app uses its local unambiguous
+`flightaware_api_key`, `FLIGHTAWARE_API_KEY`, or `--flightaware-api-key`.
+Without a successful lookup, the app uses its local unambiguous
 parent-carrier mapping and leaves multi-partner operators unchanged unless a
 flight-specific translation is cached. Known marketed carriers are used across
 single-flight, list, map, and web flight views even when a cached entry lacks a
@@ -324,8 +354,10 @@ control-panel diagnostics, and cached/provider identities retain their normal
 behavior. Pins and priorities
 accept both list labels and official IATA/ICAO identities. Flight-number digits
 and suffixes are never changed by this table.
-Partial routes retain their known endpoint (`DCA-???`); unmapped routes retain
-four-letter ICAO codes, using compact text where necessary to fit the columns.
+Partial routes retain their known endpoint (`DCA-???`). Unmapped routes retain
+four-letter ICAO codes. The LED list uses compact text for longer routes and
+clips text to the route column before centering it. Single-flight routes fit
+in the space before the bearing arrow.
 The table only reads cached metadata; it never starts a paid API
 lookup by default. Set `list_api_lookups` to `true` to resolve uncached or incomplete-route flight
 metadata for the current and following list pages. Set `map_api_lookups` to
@@ -696,8 +728,8 @@ panel-driver problem. If terminal mode is launched without a TTY (for example,
 under systemd), its ANSI frames are written to the journal rather than a visible
 terminal; use panel mode for the physical matrix.
 
-`api_hourly_limit` and `api_daily_limit` budget **returned results across both
-providers and airport conversion**, rather than HTTP calls. Defaults are `0`
+`api_hourly_limit` and `api_daily_limit` budget **returned FR24 and FlightAware
+results, including airport conversion**, rather than HTTP calls. Defaults are `0`
 (unlimited). Every returned flight record counts, including records discarded by
 local aircraft/flight-status filtering. A returned airport record counts as one;
 empty responses and failed requests count as zero results. Requests, successes,
@@ -1152,21 +1184,19 @@ Unknown/stale/off-screen-for-filtering targets cannot be newly requested.
 
 The core reuses complete, unexpired local routes. For missing or expired entries
 and incomplete routes, the dedicated selection worker checks enabled LAN peers
-first. Peer lookup works with FR24 disabled or without a provider key. If the
-route still needs a refresh, FR24 is the only paid fallback and requires both
+first, then configured Airframes. Peer lookup works without a provider key. If
+the route still needs a refresh, FR24 is the only paid fallback and requires both
 the enable flag and an API key. FR24 uses the same observed-hex and registration
 matching and provider error handling as ordinary lookups. The worker respects
 gathering and screen controls, shutdown, and replay suppression. Periodic usage
 checks run through the ordinary enrichment worker.
 
-For this explicit action only, local hourly/daily result limits and the FR24
-rolling-credit gate are bypassed. Requests, returned results and errors are
-still recorded in the common SQLite usage counters. Provider-enforced errors
-remain effective. Ordinary list/map enrichment and its usage monitoring keep
-their existing quota checks. The tap path uses a bounded background queue with
-deduplication/backoff, and never repeats lookups merely because a panel is open.
-A tap can ask for an early refresh when an endpoint is missing. An early repair
-fills gaps while preserving known endpoints, commercial identity, and expiry.
+FR24 fallback from Airframes respects the hourly/daily result limits and
+rolling-credit gate. Without configured Airframes, explicit taps retain the
+legacy exemption from these local limits and can fill missing endpoints while
+preserving existing route information and expiry. Paid requests, returned
+results, and errors are still recorded in the common SQLite usage counters.
+The tap path uses a bounded background queue with deduplication and backoff.
 Successful replacement lookups save an expiry under the current category cap.
 Updates flow back through the regular snapshot polling without blocking touch.
 

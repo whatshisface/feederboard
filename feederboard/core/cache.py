@@ -1,12 +1,13 @@
 """SQLite persistence and atomic, restart-safe API result budgets."""
 from __future__ import annotations
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
 import sqlite3
 import time
 from typing import Any, NamedTuple
-from .airports import airport_label
+from .airports import airport_code, route_quality
 from .identity import ON_DEMAND_OPERATORS, is_military_flight, is_registration_callsign
 from .models import FlightMetadata
 
@@ -25,9 +26,8 @@ class RouteGeneration(NamedTuple):
 def flight_cache_expiry(callsign: str, carrier: str, origin: str | None, destination: str | None,
                         *, now: float, expires_at: float, registration: str | None = None) -> float:
     """Cap a new entry's configured or supplier-provided expiry."""
-    origin, destination = airport_label(origin), airport_label(destination)
     callsign, carrier = callsign.strip().upper(), str(carrier or '').strip().upper()
-    if (not origin or not destination or origin == destination or is_registration_callsign(callsign, registration)
+    if (route_quality(origin, destination) < 3 or is_registration_callsign(callsign, registration)
             or is_military_flight(callsign, carrier)):
         return min(expires_at, now + SHORT_FLIGHT_CACHE_SECONDS)
     if carrier in ON_DEMAND_OPERATORS or (callsign[:3] in ON_DEMAND_OPERATORS and callsign[3:4].isdigit()):
@@ -186,6 +186,11 @@ class CacheDatabase:
                     self._connection.execute(f'ALTER TABLE {table} ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
                 self._connection.execute(f'UPDATE {table} SET updated_at = ? WHERE updated_at IS NULL OR updated_at = 0',
                                          (now,))
+            # Older provider adapters could cache coordinate strings in route fields.
+            for endpoint in ('origin', 'destination'):
+                self._connection.execute(f'''UPDATE flight_metadata SET {endpoint} = NULL
+                    WHERE length(trim({endpoint})) NOT BETWEEN 3 AND 4
+                       OR trim({endpoint}) GLOB '*[^A-Za-z0-9]*' ''')
             if self._connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='airport_codes'").fetchone():
                 self._connection.execute('''INSERT OR IGNORE INTO airport_metadata (icao, iata, updated_at)
                                             SELECT icao, iata, ? FROM airport_codes''', (now,))
@@ -213,7 +218,8 @@ class CacheDatabase:
                     or not _icao_prefix(saved.get("carrier"))):
                 continue
             callsign = str(callsign).strip().upper()
-            expiry = flight_cache_expiry(callsign, saved['carrier'], saved.get('origin'), saved.get('destination'),
+            origin, destination = airport_code(saved.get('origin')), airport_code(saved.get('destination'))
+            expiry = flight_cache_expiry(callsign, saved['carrier'], origin, destination,
                                          now=now, expires_at=saved['expires_at'])
             self._connection.execute(
                 """INSERT OR REPLACE INTO flight_metadata
@@ -221,8 +227,7 @@ class CacheDatabase:
                     expires_at, version, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    callsign, saved["carrier"], saved.get("origin"),
-                    saved.get("destination"), saved.get("aircraft_type"),
+                    callsign, saved["carrier"], origin, destination, saved.get("aircraft_type"),
                     expiry, CACHE_VERSION, now,
                 ),
             )
@@ -251,15 +256,19 @@ class CacheDatabase:
                               codeshares=tuple(json.loads(row[8])) if row[8] else ())
 
     def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
-                   *, only_if_missing: bool = False) -> bool:
+                   *, only_if_missing: bool = False, only_if_better: bool = False) -> bool:
         now = time.time()
+        metadata = replace(metadata, origin=airport_code(metadata.origin),
+                           destination=airport_code(metadata.destination))
         expires_at = flight_cache_expiry(callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
                                          now=now, expires_at=expires_at, registration=metadata.registration)
         with self._connection:
-            if only_if_missing:
+            if only_if_missing or only_if_better:
                 self._connection.execute('BEGIN IMMEDIATE')
-                if self._connection.execute('''SELECT 1 FROM flight_metadata
-                    WHERE callsign = ? AND version = ? AND expires_at > ?''', (callsign, CACHE_VERSION, now)).fetchone():
+                route = self._connection.execute('''SELECT origin, destination FROM flight_metadata
+                    WHERE callsign = ? AND version = ? AND expires_at > ?''', (callsign, CACHE_VERSION, now)).fetchone()
+                if route is not None and (only_if_missing or
+                        route_quality(*route) >= route_quality(metadata.origin, metadata.destination)):
                     return False
             self._connection.execute("DELETE FROM peer_provenance WHERE kind='flights' AND key=?", (callsign,))
             self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (now,))

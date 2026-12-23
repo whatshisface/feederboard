@@ -28,6 +28,19 @@ class MarketingTests(unittest.TestCase):
         payload = {"flights": [{"ident_icao": "UAL1234", "actual_ident_icao": "SKW1234"}]}
         self.assertEqual(marketed_icao_from_response(payload), "UAL")
 
+    def test_provider_routes_ignore_coordinates_and_keep_airport_codes(self):
+        location = 'L 40.00000 -120.00000'
+        flightaware = metadata_from_response({'flights': [{
+            'origin_iata': location, 'origin': {'code': location},
+            'destination': {'code_iata': location, 'code_icao': 'kdca'},
+        }]}, 'AAL')
+        fr24 = metadata_from_flightradar_response({'data': [{
+            'orig_icao': location, 'origin_icao': 'KJFK',
+            'dest_icao_actual': location, 'dest_icao': 'KPHL',
+        }]}, 'AAL')
+        self.assertEqual((flightaware.origin, flightaware.destination), (None, 'KDCA'))
+        self.assertEqual((fr24.origin, fr24.destination), ('KJFK', 'KPHL'))
+
     def test_uses_a_major_codeshare_when_primary_is_regional(self):
         payload = {"flights": [{"ident_icao": "RPA1234", "codeshares": [{"ident_icao": "DAL4567"}]}]}
         self.assertEqual(marketed_icao_from_response(payload), "DAL")

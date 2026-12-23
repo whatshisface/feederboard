@@ -12,9 +12,12 @@ log = logging.getLogger(__name__)
 
 
 class MetadataLoader:
-    def __init__(self, resolver_factory, *, retry_seconds=30, refresh_seconds=900, clock=None, maintenance=False):
+    def __init__(self, resolver_factory, *, retry_seconds=30, refresh_seconds=900, clock=None,
+                 maintenance=False, airframes_aircraft=None):
         self._resolver_factory = resolver_factory
         self._maintenance = maintenance
+        self._airframes_aircraft = airframes_aircraft
+        self._airframes_changed = False
         self._requests = queue.Queue(maxsize=128)
         self._results = queue.Queue(maxsize=128)
         self._pending = set()
@@ -55,6 +58,12 @@ class MetadataLoader:
         with self._lock:
             return bool(self._pending)
 
+    def airframes_changed(self):
+        with self._lock:
+            changed = self._airframes_changed
+            self._airframes_changed = False
+            return changed
+
     def snapshot(self):
         with self._lock:
             return dict(self._stats, pending=len(self._pending), alive=self._thread.is_alive())
@@ -73,6 +82,7 @@ class MetadataLoader:
 
     def _run(self):
         resolver = None
+        next_airframes = 0
         try:
             while not self._stop.is_set():
                 if self._maintenance:
@@ -90,6 +100,19 @@ class MetadataLoader:
                             self._stats['last_error'] = type(exception).__name__
                         self._stop.wait(1)
                         continue
+                if self._airframes_aircraft and self._clock() >= next_airframes:
+                    next_airframes = self._clock() + 5
+                    try:
+                        if resolver is None:
+                            resolver = self._resolver_factory()
+                        changed = resolver.enrich_airframes(self._airframes_aircraft())
+                        with self._lock:
+                            self._airframes_changed |= changed
+                            self._stats['last_error'] = resolver.last_error
+                    except Exception as exception:
+                        log.warning('Airframes enrichment recovered from %s', type(exception).__name__)
+                        with self._lock:
+                            self._stats['last_error'] = type(exception).__name__
                 try:
                     request = self._requests.get(timeout=1)
                 except queue.Empty:

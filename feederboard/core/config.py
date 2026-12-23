@@ -135,8 +135,10 @@ class AppConfig:
     single_dwell_seconds: float = 10
     stale_seconds: float = 120
     position_stale_seconds: float = 60
+    airframes_api_key: str = ''
     flightradar_api_key: str = ''
     flightaware_api_key: str = ''
+    airframes_enabled: bool = True
     flightradar_enabled: bool = True
     flightaware_enabled: bool = True
     flightaware_daily_limit_usd: float = 1.0
@@ -246,7 +248,9 @@ class AppConfig:
             raise ValueError('peer_token must contain 32-256 characters when sharing is enabled')
         if any(ord(char) < 33 or ord(char) > 126 for char in self.peer_token):
             raise ValueError('peer_token must use printable ASCII without spaces')
-        if self.peer_enabled and self.peer_token in {self.web_token, self.flightradar_api_key, self.flightaware_api_key}:
+        if self.peer_enabled and self.peer_token in {
+            self.web_token, self.airframes_api_key, self.flightradar_api_key, self.flightaware_api_key,
+        }:
             raise ValueError('peer_token must be different from web and provider tokens')
         if self.display not in {'terminal', 'panel'}:
             raise ValueError('display must be terminal or panel')
@@ -442,7 +446,8 @@ def serialize_config(config) -> str:
 def build_parser(config: dict | None = None, config_path: str = 'feederboard.yaml') -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Display nearby SBS aircraft. Use --diagnose for health and API usage.')
     defaults = asdict(AppConfig())
-    defaults.update(flightradar_api_key=os.getenv('FR24_API_TOKEN', ''),
+    defaults.update(airframes_api_key=os.getenv('AIRFRAMES_API_KEY', ''),
+                    flightradar_api_key=os.getenv('FR24_API_TOKEN', ''),
                     flightaware_api_key=os.getenv('FLIGHTAWARE_API_KEY', ''), config=config_path)
     for field in fields(AppConfig):
         name = field.name
@@ -473,5 +478,5 @@ def build_parser(config: dict | None = None, config_path: str = 'feederboard.yam
         except (ValueError, argparse.ArgumentTypeError) as error:
             parser.error(str(error))
         parser.set_defaults(**{key: value for key, value in validated.items()
-                               if key not in {'flightradar_api_key', 'flightaware_api_key'} or value})
+                               if key not in {'airframes_api_key', 'flightradar_api_key', 'flightaware_api_key'} or value})
     return parser

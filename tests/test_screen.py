@@ -20,6 +20,13 @@ from feederboard.screen.app import BoardServer, airline_logo_path, board_snapsho
 
 
 class ScreenTests(unittest.TestCase):
+    def test_board_payload_shows_unknown_for_a_coordinate_endpoint(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='DAL456')
+        metadata = FlightMetadata('DAL', 'L 40.00000 -120.00000', 'KPHL')
+        row = flight_snapshot(aircraft, metadata, 1, 90, False, AppConfig())
+        self.assertEqual(row['origin'], 'Unknown origin')
+        self.assertEqual(row['destination_city'], 'Philadelphia')
+
     def test_enrichment_uses_scene_switches_and_live_eligible_aircraft(self):
         session = Mock()
         live = object()
