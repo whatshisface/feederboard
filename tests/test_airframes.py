@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 
 from feederboard.core.airframes import Airframes
 from feederboard.core.config import AppConfig
@@ -111,3 +112,46 @@ class AirframesTests(unittest.TestCase):
                           return_value=FlightMetadata('AAL', 'DCA', 'PHL', source='flightradar24')) as fr24:
             self.assertEqual(resolver.resolve('AAL123', 'AAL', 'ABC001').source, 'flightradar24')
             fr24.assert_called_once()
+
+    def test_snapshot_survives_timeouts_until_it_expires(self):
+        self.respond(flight('ABC001', 'AAL123'))
+        with patch('feederboard.core.airframes.time.monotonic', return_value=100) as clock:
+            snapshot = self.airframes.snapshot()
+            self.assertIn('ABC001', snapshot)
+            self.http.side_effect = URLError(TimeoutError())
+            clock.return_value = 130
+            self.assertIs(self.airframes.snapshot(), snapshot)
+            self.assertIsNone(self.airframes.last_error)
+            clock.return_value = 395
+            self.assertIs(self.airframes.snapshot(), snapshot)
+            clock.return_value = 400
+            self.assertEqual(self.airframes.snapshot(), {})
+            self.assertEqual(self.airframes.last_error, 'Airframes: TimeoutError')
+            self.assertEqual(self.http.call_count, 3)
+            self.http.side_effect = None
+            self.respond()
+            clock.return_value = 425
+            self.assertEqual(self.airframes.snapshot(), {})
+            self.assertIsNone(self.airframes.last_error)
+
+    def test_stale_snapshot_does_not_match_an_expired_observation(self):
+        now = time.time()
+        self.respond(flight('ABC001', 'AAL123', lastSeenAt=now - 890))
+        with patch('feederboard.core.airframes.time.time', return_value=now) as clock:
+            snapshot = self.airframes.snapshot()
+            self.assertIsNotNone(Airframes.match(snapshot, 'AAL123', 'AAL', 'ABC001'))
+            clock.return_value += 15
+            self.assertIsNone(Airframes.match(snapshot, 'AAL123', 'AAL', 'ABC001'))
+
+    def test_airframes_requires_known_airports_and_accepts_cached_local_codes(self):
+        self.respond(flight('ABC001', 'AAL123', 'PHOT', 'KDCA'),
+                     flight('ABC002', 'UAL123', 'KFIT', 'TST1'),
+                     flight('ABC003', 'DAL123', 'TSS', '6N5'))
+        resolver = self.resolver()
+        resolver._database.put_airport('TST1', 'TST1', 'Local airfield')
+        for ident, icao, expected in (('AAL123', 'ABC001', (None, 'DCA')),
+                                      ('UAL123', 'ABC002', ('KFIT', 'TST1')),
+                                      ('DAL123', 'ABC003', ('TSS', 'TSS'))):
+            with self.subTest(ident=ident):
+                route = resolver.resolve(ident, ident[:3], icao)
+                self.assertEqual((route.origin, route.destination), expected)

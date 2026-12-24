@@ -166,14 +166,22 @@ front ends use this worker, regardless of the scene or screen state. The
 snapshot refreshes on demand at most every 30 seconds during live gathering
 and is shared with the selection worker. Airframes uses no local result or
 credit budget. Gathering pauses and replay suppress its network requests.
+After a refresh timeout, the worker can use the last successful snapshot for
+up to five minutes from receipt. Each record must still meet the observation
+age limit when matched. Timeouts remain in the service log. A timeout appears
+in the enrichment status when the worker no longer has a usable snapshot.
 
 Airframes route matches require the observed Mode S address and callsign.
 Without a callsign, a hex match can supply verified type and registration for
 the aircraft cache. Active records with a recent observation are eligible.
 Airframes saves incomplete routes for the normal short lifetime and can
 upgrade an incomplete cached route when it supplies a better one. A complete
-unexpired route stays in the cache. Airport codes from Airframes use the existing
-offline and cached mappings.
+unexpired route stays in the cache. Airframes endpoints must match the bundled
+airport reference or the permanent airport cache. The same rule applies to
+Airframes routes imported from peers. Unknown endpoints are treated as missing
+and can trigger paid fallback when eligible. On startup, the cache clears
+unverified endpoints from existing Airframes routes while preserving verified
+endpoints, flight identity, and timestamps.
 
 Set `flightradar_api_key` in `feederboard.yaml`, `FR24_API_TOKEN` in the
 environment, or pass `--flightradar-api-key`. The FR24 lookup uses
@@ -279,7 +287,7 @@ preserving the other airport, flight identity, and existing cache timestamps.
 
 Flight Summary Light supplies four-letter ICAO airport codes. The app converts
 them using permanent cached mappings or a bundled public-domain OurAirports
-reference covering 8,062 airports. Familiar codes such as `DCA`, `JFK`, and `LHR`
+reference covering more than 8,000 airports. Familiar codes such as `DCA`, `JFK`, and `LHR`
 and airport names therefore need no paid lookup. Airports outside the reference
 still use Flightradar24's Airports Light endpoint and save the returned code and
 name permanently in `airport_metadata`. Cached airports never expire. Airports

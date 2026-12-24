@@ -65,6 +65,15 @@ def _airport_names():
     return names
 
 
+def known_airport_code(value, cached_airport=None):
+    """Validate provider endpoints against airport data, including local identifiers."""
+    code = airport_code(value)
+    if code and code not in {'UNK', 'XXX', 'XXXX', 'ZZZ', 'ZZZZ', '0000'}:
+        if code in _airport_names() or (cached_airport and cached_airport(code)):
+            return code
+    return None
+
+
 def airport_name(code):
     return _airport_names().get(str(code or '').strip().upper())
 

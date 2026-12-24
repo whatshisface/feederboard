@@ -13,10 +13,13 @@ def build_reference(path):
         for row in csv.DictReader(stream):
             code = row.get('icao_code', '').strip().upper()
             iata = row.get('iata_code', '').strip().upper()
-            if not re.fullmatch(r'[A-Z]{4}', code) or row['type'] == 'closed':
+            # This heliport uses its local identifier alongside its IATA code.
+            if row['ident'] == '6N5':
+                code = '6N5'
+            if row['type'] == 'closed' or not (code == '6N5' or re.fullmatch(r'[A-Z]{4}', code)):
                 continue
             if not re.fullmatch(r'[A-Z]{3}', iata):
-                if row['type'] not in {'large_airport', 'medium_airport'}:
+                if code != 'KFIT' and row['type'] not in {'large_airport', 'medium_airport'}:
                     continue
                 iata = None
             airports[code] = [iata, row['name']]

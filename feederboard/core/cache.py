@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 import time
 from typing import Any, NamedTuple
-from .airports import airport_code, route_quality
+from .airports import airport_code, known_airport_code, route_quality
 from .identity import ON_DEMAND_OPERATORS, is_military_flight, is_registration_callsign
 from .models import FlightMetadata
 
@@ -195,6 +195,13 @@ class CacheDatabase:
                 self._connection.execute('''INSERT OR IGNORE INTO airport_metadata (icao, iata, updated_at)
                                             SELECT icao, iata, ? FROM airport_codes''', (now,))
                 self._connection.execute('DROP TABLE airport_codes')
+            routes = self._connection.execute('''SELECT callsign, origin, destination
+                FROM flight_metadata WHERE source = 'airframes' AND expires_at > ?''', (now,)).fetchall()
+            for callsign, origin, destination in routes:
+                cleaned = (self.airframes_airport(origin), self.airframes_airport(destination))
+                if cleaned != (origin, destination):
+                    self._connection.execute('UPDATE flight_metadata SET origin = ?, destination = ? WHERE callsign = ?',
+                                             (*cleaned, callsign))
 
     @staticmethod
     def _read_legacy(path: str | None) -> dict[str, Any]:
@@ -258,8 +265,9 @@ class CacheDatabase:
     def put_flight(self, callsign: str, metadata: FlightMetadata, expires_at: float,
                    *, only_if_missing: bool = False, only_if_better: bool = False) -> bool:
         now = time.time()
-        metadata = replace(metadata, origin=airport_code(metadata.origin),
-                           destination=airport_code(metadata.destination))
+        normalize_airport = self.airframes_airport if metadata.source == 'airframes' else airport_code
+        metadata = replace(metadata, origin=normalize_airport(metadata.origin),
+                           destination=normalize_airport(metadata.destination))
         expires_at = flight_cache_expiry(callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
                                          now=now, expires_at=expires_at, registration=metadata.registration)
         with self._connection:
@@ -371,6 +379,13 @@ class CacheDatabase:
             self._connection.execute('''DELETE FROM identity_backfill_attempts
                 WHERE callsign = ? AND expires_at = ? AND outcome = 'pending' ''',
                 (callsign, expires_at))
+
+    def airframes_airport(self, value) -> str | None:
+        def cached(code):
+            return self._connection.execute('SELECT 1 FROM airport_metadata WHERE icao = ? OR iata = ? LIMIT 1',
+                                            (code, code)).fetchone()
+
+        return known_airport_code(value, cached)
 
     def get_airport(self, icao: str) -> str | None:
         metadata = self.get_airport_metadata(icao)

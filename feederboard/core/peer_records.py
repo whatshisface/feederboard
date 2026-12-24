@@ -176,35 +176,40 @@ def import_records(database, value, wanted, *, max_flight_seconds, bulk=False):
     now = time.time()
     with database._connection as db:
         db.execute('BEGIN IMMEDIATE')
-        for kind in KINDS:
+        # Install airport mappings first so same-batch Airframes routes can use them.
+        for kind in ('airports', 'flights', 'aircraft'):
             for record in value[kind]:
                 key = record['key']
                 updated = False
                 if kind == 'flights':
                     meta = record['metadata']
+                    origin, destination = meta['origin'], meta['destination']
+                    if meta['source'] == 'airframes':
+                        origin = database.airframes_airport(origin)
+                        destination = database.airframes_airport(destination)
                     current = db.execute('''SELECT origin,destination,expires_at FROM flight_metadata
                                             WHERE callsign=? AND version=? AND expires_at>?''', (key, CACHE_VERSION, now)).fetchone()
                     if current is None:
                         # Never extend the supplier's expiry or exceed local cache policy.
-                        expiry = flight_cache_expiry(key, meta['marketing_icao'], meta['origin'], meta['destination'],
+                        expiry = flight_cache_expiry(key, meta['marketing_icao'], origin, destination,
                                                      now=now, expires_at=min(record['expires_at'], now + max_flight_seconds))
                         db.execute('''INSERT OR REPLACE INTO flight_metadata
                             (callsign,carrier,origin,destination,aircraft_type,flight_id,source,
                              marketed_ident,identity_basis,codeshares,expires_at,version,updated_at)
                             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                            (key, meta['marketing_icao'], meta['origin'], meta['destination'], meta['aircraft_type'],
+                            (key, meta['marketing_icao'], origin, destination, meta['aircraft_type'],
                              meta['flight_id'], meta['source'], meta['marketed_ident'], meta['identity_basis'],
                              json.dumps(meta['codeshares']), expiry, CACHE_VERSION, now))
                         updated = True
                     elif (not any(old and new and old != new for old, new in
-                                  zip(current[:2], (meta['origin'], meta['destination'])))
-                          and any(not old and new for old, new in zip(current[:2], (meta['origin'], meta['destination'])))):
+                                  zip(current[:2], (origin, destination)))
+                          and any(not old and new for old, new in zip(current[:2], (origin, destination)))):
                         # Preserve local commercial identity and all known endpoints.
                         db.execute('''UPDATE flight_metadata SET origin=COALESCE(NULLIF(origin,''),?),
                                       destination=COALESCE(NULLIF(destination,''),?), expires_at=MIN(expires_at,?),
                                       updated_at=?
                                       WHERE callsign=?''',
-                                   (meta['origin'], meta['destination'], record['expires_at'], now, key))
+                                   (origin, destination, record['expires_at'], now, key))
                         updated = True
                 elif kind == 'aircraft':
                     current = db.execute('SELECT aircraft_type,registration,verified FROM aircraft_metadata WHERE icao=?', (key,)).fetchone()

@@ -219,7 +219,7 @@ class AirportCodeResolver:
         if overridden != code:
             return overridden
         if len(code) == 3:
-            return code
+            return airport_label(code)
         return airport_code(self._database.get_airport(code)) or airport_label(code)
 
     def resolve(self, code: str | None) -> str | None:
@@ -230,7 +230,7 @@ class AirportCodeResolver:
         if overridden != code:
             return overridden
         if len(code) == 3:
-            return code
+            return airport_label(code)
         cached_code = airport_code(self._database.get_airport(code))
         if cached_code:
             return cached_code

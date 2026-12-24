@@ -6,22 +6,18 @@ import logging
 import re
 from threading import Lock
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .airports import airport_code, route_quality
+from .airports import known_airport_code, route_quality
 from .models import FlightMetadata
 from .presentation import airline_ident, normalize_flight, normalize_ident
 
 log = logging.getLogger(__name__)
 SNAPSHOT_SECONDS = 30
+MAX_SNAPSHOT_AGE = 5 * 60
 MAX_LAST_SEEN_AGE = 900
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-
-
-def _airport(value):
-    code = airport_code(value)
-    return code if code not in {'UNK', 'XXX', 'XXXX', 'ZZZ', 'ZZZZ', '0000'} else None
 
 
 class Airframes:
@@ -31,7 +27,19 @@ class Airframes:
         self._lock = Lock()
         self._flights = {}
         self._refresh_at = 0
-        self.last_error = None
+        self._snapshot_expires_at = 0
+        self._last_error = None
+        self._timed_out = False
+
+    def _usable_snapshot(self):
+        return self._flights if time.monotonic() < self._snapshot_expires_at else {}
+
+    @property
+    def last_error(self):
+        with self._lock:
+            if self._timed_out and self._usable_snapshot():
+                return None
+            return self._last_error
 
     def snapshot(self):
         """Return one indexed response shared by background and selected lookups."""
@@ -39,7 +47,7 @@ class Airframes:
             if not self._request_allowed():
                 return {}
             if time.monotonic() < self._refresh_at:
-                return self._flights
+                return self._usable_snapshot()
             self._refresh_at = time.monotonic() + SNAPSHOT_SECONDS
             request = Request('https://api.airframes.io/v1/flights/live?limit=15000',
                               headers={'Accept': 'application/json', 'User-Agent': 'Feederboard/1.0'})
@@ -53,17 +61,22 @@ class Airframes:
                 if not isinstance(rows, list):
                     raise ValueError('Expected an Airframes flight list')
             except (OSError, ValueError, HTTPException) as error:
-                self._flights = {}
-                self.last_error = (f'Airframes: HTTP {error.code}' if isinstance(error, HTTPError)
-                                   else f'Airframes: {type(error).__name__}')
+                reason = error.reason if isinstance(error, URLError) else error
+                self._timed_out = isinstance(reason, TimeoutError)
+                if not self._timed_out:
+                    self._flights = {}
+                if isinstance(error, HTTPError):
+                    self._last_error = f'Airframes: HTTP {error.code}'
+                else:
+                    self._last_error = f'Airframes: {type(reason if self._timed_out else error).__name__}'
                 if isinstance(error, HTTPError):
                     if error.code == 429:
                         retry_after = error.headers.get('Retry-After', '') if error.headers else ''
                         if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 10:
                             self._refresh_at = max(self._refresh_at, time.monotonic() + int(retry_after))
                     error.close()
-                log.warning('Metadata request failed: %s', self.last_error)
-                return self._flights
+                log.warning('Metadata request failed: %s', self._last_error)
+                return self._usable_snapshot()
 
             flights = defaultdict(list)
             now = time.time()
@@ -78,17 +91,25 @@ class Airframes:
                     continue
                 flights[hex_id].append(row)
             self._flights = dict(flights)
-            self.last_error = None
+            self._snapshot_expires_at = time.monotonic() + MAX_SNAPSHOT_AGE
+            self._last_error = None
+            self._timed_out = False
             return self._flights
 
     @staticmethod
-    def match(snapshot, callsign, fallback, icao):
-        candidates = [row for row in snapshot.get(icao, ()) if not callsign or
-                      callsign in (normalize_ident(row.get('flightIcao')), normalize_ident(row.get('flightRaw')))]
+    def match(snapshot, callsign, fallback, icao, validate_airport=known_airport_code):
+        oldest = time.time() - MAX_LAST_SEEN_AGE
+        candidates = []
+        for row in snapshot.get(icao, ()):
+            if row['lastSeenAt'] >= oldest and (not callsign or callsign in (
+                    normalize_ident(row.get('flightIcao')), normalize_ident(row.get('flightRaw')))):
+                origin = validate_airport(row.get('departure'))
+                destination = validate_airport(row.get('arrival'))
+                candidates.append((row, origin, destination))
         if not candidates:
             return None
-        row = max(candidates, key=lambda item: (
-            item['lastSeenAt'], route_quality(_airport(item.get('departure')), _airport(item.get('arrival')))))
+        row, origin, destination = max(candidates, key=lambda item: (
+            item[0]['lastSeenAt'], route_quality(item[1], item[2])))
         ident = airline_ident(row.get('flightIata'))
         ident = normalize_flight(ident) if ident else ''
         carrier = ident[:3]
@@ -97,7 +118,7 @@ class Airframes:
         if not re.fullmatch(r'[A-Z]{3}', carrier) or carrier == callsign[:3] and carrier != fallback:
             ident = ''
         return FlightMetadata(
-            carrier if ident else fallback, _airport(row.get('departure')), _airport(row.get('arrival')),
+            carrier if ident else fallback, origin, destination,
             normalize_ident(row.get('aircraftType')) or None, normalize_ident(row.get('tail')) or None,
             str(row['dbId']) if row.get('dbId') else None, icao, 'airframes',
             marketed_ident=ident or None, identity_basis='provider_ident' if ident else None,

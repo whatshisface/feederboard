@@ -133,7 +133,7 @@ class MarketingCarrierResolver:
             callsign, metadata, time.time() + self.flight_cache_seconds, only_if_better=True)
 
     def _cache_airframes(self, snapshot, callsign, fallback, icao, cached):
-        result = Airframes.match(snapshot, callsign, fallback, icao)
+        result = Airframes.match(snapshot, callsign, fallback, icao, self._database.airframes_airport)
         if result is None:
             return False
         before = self._database.get_aircraft(icao)

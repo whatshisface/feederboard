@@ -3,6 +3,10 @@
   "license": "Public domain",
   "source_sha256": "ee5a1ebce3661288cec7297f6bb21112b7448e7dc41f62cda1f2315989a57d21",
   "airports": {
+    "6N5": [
+      "TSS",
+      "East 34th Street Heliport"
+    ],
     "AGAF": [
       "AFT",
       "Afutara Aerodrome"
@@ -10614,6 +10618,10 @@
     "KFHU": [
       "FHU",
       "Sierra Vista Municipal Airport / Libby Army Air Field"
+    ],
+    "KFIT": [
+      null,
+      "Fitchburg Municipal Airport"
     ],
     "KFKL": [
       "FKL",

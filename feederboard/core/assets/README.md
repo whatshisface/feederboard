@@ -12,7 +12,10 @@ rewrites are required.
 `airport_codes.json` is an offline ICAO-to-IATA/name reference derived from
 [OurAirports data](https://ourairports.com/data/), which is public domain.
 It includes airports with a four-letter ICAO and three-letter IATA code, plus
-medium/large airports without an IATA code; closed airports are excluded.
+medium/large airports without an IATA code. It also includes two verified
+Airframes endpoints outside those filters, [East 34th Street Heliport](https://ourairports.com/airports/6N5/)
+and [Fitchburg Municipal Airport](https://ourairports.com/airports/KFIT/).
+Closed airports are excluded.
 The source CSV URL and SHA-256 checksum are embedded in the JSON. It supplies
 recognizable labels and names without runtime network requests.
 

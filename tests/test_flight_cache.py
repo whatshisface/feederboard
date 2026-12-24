@@ -1,5 +1,6 @@
 """Flight-number reuse must reduce requests without reassigning aircraft identity."""
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -11,9 +12,44 @@ from feederboard.core.cache import CACHE_VERSION, CacheDatabase, DEFAULT_FLIGHT_
 from feederboard.core.config import AppConfig, build_parser
 from feederboard.core.marketing import MarketingCarrierResolver
 from feederboard.core.models import FlightMetadata
+from feederboard.core.peer_records import import_records, query
 
 
 class FlightCacheTests(unittest.TestCase):
+    def test_repairs_unverified_airframes_endpoints_without_renewing_routes(self):
+        with TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'cache.db')
+            with closing(CacheDatabase(path, None, None)) as cache:
+                expiry = time.time() + 600
+                cache.put_airport('TST1', 'TST1', 'Local airfield')
+                cache.put_flight('AAL123', FlightMetadata('AAL', 'KDCA', 'TST1', source='airframes',
+                                                        marketed_ident='AAL456'), expiry)
+                cache.put_flight('UAL123', FlightMetadata('UAL', 'KDCA', 'PHOT', source='flightaware'), expiry)
+                with cache._connection as db:
+                    db.execute("UPDATE flight_metadata SET origin='PHOT' WHERE callsign='AAL123'")
+                    timestamps = db.execute("SELECT expires_at, updated_at FROM flight_metadata "
+                                            "WHERE callsign='AAL123'").fetchone()
+            with closing(CacheDatabase(path, None, None)) as cache:
+                repaired = cache._connection.execute('''
+                    SELECT origin, destination, marketed_ident, expires_at, updated_at
+                    FROM flight_metadata WHERE callsign='AAL123'
+                ''').fetchone()
+                self.assertEqual(repaired, (None, 'TST1', 'AAL456', *timestamps))
+                self.assertEqual(cache.get_flight('UAL123').destination, 'PHOT')
+
+    def test_peer_airframes_route_uses_same_batch_airport_mapping(self):
+        node = 'a' * 32
+        metadata = asdict(FlightMetadata('AAL', 'PHOT', 'TST1', source='airframes'))
+        metadata['codeshares'] = []
+        value = dict(flights=[dict(key='AAL123', metadata=metadata, expires_at=time.time() + 600,
+                                   origin_node=node)], aircraft=[],
+                     airports=[dict(key='TST1', icao='TST1', iata='TST1', name='Local airfield', origin_node=node)])
+        with closing(CacheDatabase(':memory:', None, None)) as cache:
+            self.assertEqual(import_records(cache, value, query('AAL123', airports=['TST1']),
+                                            max_flight_seconds=600), 2)
+            route = cache.get_flight('AAL123')
+            self.assertEqual((route.origin, route.destination), (None, 'TST1'))
+
     def test_cached_coordinate_endpoints_are_cleared_without_renewing_the_route(self):
         location = 'L 40.00000 -120.00000'
         with TemporaryDirectory() as folder:

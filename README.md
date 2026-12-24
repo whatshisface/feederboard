@@ -221,7 +221,9 @@ Aircraft need a fresh position to appear. By default, positions expire after
 
 The app works without API keys. Set `airframes_api_key` or `AIRFRAMES_API_KEY`
 to enrich all tracked aircraft while gathering is enabled. Airframes runs first
-and is exempt from Feederboard's API budgets. Set `flightradar_api_key` or
+and is exempt from Feederboard's API budgets. After a timeout, it can use the
+last successful snapshot for up to five minutes. Airport codes are checked
+against the bundled reference and local airport cache. Set `flightradar_api_key` or
 `FR24_API_TOKEN` and `flightaware_api_key` or `FLIGHTAWARE_API_KEY` to enable
 fallback. Set a provider's `*_enabled` flag to `false` to disable it while
 keeping its key and cached data.
