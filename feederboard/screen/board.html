@@ -20,6 +20,9 @@ h1{margin:0;font-size:clamp(28px,3vw,56px);font-weight:500;letter-spacing:-.04em
 #list-viewport{flex:1;min-height:0;position:relative;overflow:hidden}#rows{height:100%;position:relative}.swipe-preview{position:absolute;inset:0;pointer-events:none}#rows,.swipe-preview{will-change:transform}.flight-row{height:var(--row);padding:8px 16px;border-bottom:1px solid var(--line);font-size:clamp(18px,1.7vw,32px)}
 .flight-row:nth-child(even){background:#171a1d}.flight-row>div{min-width:0}.primary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.secondary{display:block;font-size:clamp(11px,.87vw,17px);color:var(--muted);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ident{font-weight:600;letter-spacing:.015em}.priority .ident{color:var(--amber)}.priority{border-left:3px solid var(--amber);padding-left:13px}.friend{--amber:#61bddb}.friend-logo{width:1.4em;height:1.4em;object-fit:contain;float:left;margin-right:.35em}
 #map-scene{touch-action:none}#board{touch-action:pan-y}.ident .primary{color:var(--flight-color)}
+.flight-row>.ident,.flight-row>.number{container-type:inline-size}
+.flight-row .ident .primary,.flight-row .number .primary{font-family:"DejaVu Sans Mono",monospace;font-size:min(1em,calc(160cqi / var(--characters)))}
+.ident:has(.friend-logo) .primary{font-size:min(1em,calc((100cqi - 1.75em) * 1.6 / var(--characters)))}
 .mode-preview{position:fixed;top:0;left:0;width:100%;z-index:1;pointer-events:none;overflow:hidden;will-change:transform}
 .empty{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:var(--muted);gap:14px;font-size:18px}.empty strong{color:#ecece5;font-size:28px;font-weight:400}
 footer{padding-top:8px;display:flex;align-items:center;justify-content:center;gap:20px;color:var(--muted);font-size:13px;letter-spacing:.04em}#pagination{color:#e7e7e0}.hidden{visibility:hidden}
@@ -200,9 +203,17 @@ function modePointerUp(event,cancelled=false){
  if(!modePointers.size)cancelModeGesture();
  return consumed;
 }
-const format=(value,digits=0)=>value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+const format=(value,digits=0)=>value==null?'':Number(value).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 function text(tag,value,cls){const el=document.createElement(tag);el.textContent=value;el.className=cls||'';return el;}
-function cell(primary,secondary,cls=''){const el=document.createElement('div');el.className=cls;el.append(text('span',primary,'primary'));if(secondary)el.append(text('span',secondary,'secondary'));return el;}
+function cell(primary,secondary,cls=''){
+ const el=document.createElement('div');el.className=cls;
+ if(primary){
+   el.append(text('span',primary,'primary'));
+   el.style.setProperty('--characters',primary.length);
+ }
+ if(secondary&&secondary!==primary)el.append(text('span',secondary,'secondary'));
+ return el;
+}
 function empty(title,subtitle){const el=document.createElement('div');el.className='empty';el.append(text('strong',title),text('span',subtitle));$('rows').replaceChildren(el);$('pagination').textContent='';}
 function layout(){const size=innerWidth>1000?82:innerWidth>650?72:64;document.documentElement.style.setProperty('--row',size+'px');return Math.max(1,Math.floor($('rows').clientHeight/size));}
 function flightRow(flight){

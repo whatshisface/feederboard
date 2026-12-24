@@ -1035,7 +1035,10 @@ is maintained. Priority flights
 come first, then remaining flights by distance, directly following core's order.
 City labels come from the bundled OurAirports municipality field; airport names
 come from the existing reference. Missing city names fall back to airport names;
-unmapped endpoints show their known code, and missing endpoints say unknown.
+unmapped endpoints show their known code. Missing endpoints and readings
+leave empty list cells. The detail panel removes absent endpoints, metric
+labels and units, duplicate registrations and empty sections. A lone endpoint
+retains its From or To label. Airline subtitles require a recognized name.
 No city is guessed from airport-name text.
 
 The browser polls once per second. Page capacity follows available viewport

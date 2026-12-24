@@ -18,11 +18,11 @@ from feederboard.screen.app import BoardServer, airline_logo_path, board_snapsho
 
 
 class ScreenTests(unittest.TestCase):
-    def test_board_payload_shows_unknown_for_a_coordinate_endpoint(self):
+    def test_board_payload_leaves_a_coordinate_endpoint_blank(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='DAL456')
         metadata = FlightMetadata('DAL', 'L 40.00000 -120.00000', 'KPHL')
         row = flight_snapshot(aircraft, metadata, 1, 90, False, AppConfig())
-        self.assertEqual(row['origin'], 'Unknown origin')
+        self.assertEqual(row['origin'], '')
         self.assertEqual(row['destination_city'], 'Philadelphia')
 
     def test_enrichment_uses_scene_switches_and_live_eligible_aircraft(self):
@@ -88,7 +88,8 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(snapshot['map']['latitude'], AppConfig().latitude)
         self.assertIsNone(second['altitude_ft'])
         self.assertIsNone(second['logo'])
-        self.assertEqual(second['origin'], 'Unknown origin')
+        self.assertEqual(second['origin'], '')
+        self.assertEqual(second['airline'], '')
         session.enrich.assert_not_called()
         self.assertNotIn('api_key', json.dumps(snapshot))
 

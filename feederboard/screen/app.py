@@ -73,11 +73,14 @@ def enrich_scene(session, config, snapshot):
 def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, include_trail=True, priority_kind=None):
     """Serialize cached identity and telemetry consistently for rows and details."""
     summary = flight_summary(aircraft, metadata, config.airport_overrides)
+    airline = summary['airline']
+    if airline in ('Unknown', summary['airline_icao']):
+        airline = ''
     local_friend_logo = priority_kind == 'friend' and friends_logo_path(config) is not None
     return dict(
-        hex_id=aircraft.hex_id, flight=list_flight_ident(aircraft, metadata), airline=summary['airline'],
-        origin=summary['origin_name'] or summary['origin'] or 'Unknown origin',
-        destination=summary['destination_name'] or summary['destination'] or 'Unknown destination',
+        hex_id=aircraft.hex_id, flight=list_flight_ident(aircraft, metadata), airline=airline,
+        origin=summary['origin_name'] or summary['origin'] or '',
+        destination=summary['destination_name'] or summary['destination'] or '',
         origin_city=airport_city(metadata.origin), destination_city=airport_city(metadata.destination),
         altitude_ft=aircraft.altitude_ft, speed_kts=aircraft.groundspeed_kts,
         distance_nm=round(distance, 1), priority=priority, priority_kind=priority_kind,

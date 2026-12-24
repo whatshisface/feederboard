@@ -2,7 +2,7 @@
 body{touch-action:manipulation}
 body.flight-selected main{height:calc(100dvh - var(--flight-detail-height,0px))}
 body.flight-selected #map-scene{bottom:var(--flight-detail-height,0px)}
-#flight-detail{position:fixed;inset:auto 0 0;height:auto;z-index:10;background:#171b20;border-top:3px solid var(--flight-color,#f2b544);padding:8px clamp(12px,2vw,38px);padding-right:clamp(64px,5vw,96px);display:grid;grid-template-columns:1.05fr 1.8fr 1.55fr;gap:clamp(16px,2vw,40px);align-items:center;overflow:hidden}
+#flight-detail{position:fixed;inset:auto 0 0;height:auto;min-height:72px;z-index:10;background:#171b20;border-top:3px solid var(--flight-color,#f2b544);padding:8px clamp(12px,2vw,38px);padding-right:clamp(64px,5vw,96px);display:grid;grid-template-columns:1.05fr 1.8fr 1.55fr;gap:clamp(16px,2vw,40px);align-items:center;overflow:hidden}
 #flight-detail>div{min-width:0}
 #detail-close{position:absolute;right:16px;top:14px;width:48px;height:48px;padding:0;border:1px solid #68717a;border-radius:50%;background:#222a31;color:#edf1f3;font-size:32px;line-height:1;cursor:pointer;touch-action:manipulation}
 #detail-close:focus-visible,.flight-row:focus-visible{outline:3px solid #f2b544;outline-offset:-3px}
@@ -29,3 +29,8 @@ body .flight-row.selected{background:#26313b;box-shadow:inset 3px 0 var(--flight
 @media(max-width:1400px){#flight-detail{grid-template-columns:1fr 1.65fr 1.5fr;gap:18px}.detail-brand{gap:10px}#detail-logo{width:64px;height:50px}.detail-aircraft{margin-top:12px}.detail-route{gap:10px}.detail-metrics{gap:14px 10px}.detail-route-label{margin-bottom:5px}.detail-airport{margin-top:5px}#detail-close{right:10px;top:10px}}
 @media(max-height:800px){#flight-detail{padding-top:8px;padding-bottom:8px}.detail-metrics{gap:10px}.detail-metrics dt{margin-bottom:4px}.detail-aircraft{margin-top:10px}.detail-airport{line-height:1.25}#detail-airline{margin-top:5px}}
 @media(max-width:900px){#flight-detail{padding:8px 60px 8px 16px;grid-template-columns:1fr 1.4fr;gap:12px 18px;align-content:center}.detail-metrics{grid-column:1/-1;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.detail-city{font-size:20px}.detail-airport{font-size:11px}.detail-aircraft{font-size:12px;margin-top:8px}#detail-logo{width:46px;height:40px}#detail-flight{font-size:26px}.detail-metrics dd{font-size:18px}.detail-metrics small{font-size:9px;margin-left:2px}.detail-route-label{font-size:9px}}
+
+#detail-type:not([hidden])+#detail-registration::before{content:" · "}
+.detail-route:has(.detail-route-arrow[hidden]){grid-template-columns:1fr}
+#flight-detail:has(.detail-route[hidden]){grid-template-columns:1fr 2fr}
+@media(max-width:900px){#flight-detail:has(.detail-route[hidden]){grid-template-columns:1fr}}

@@ -90,6 +90,17 @@ setTimeout(async () => {
   check('small vertical panel margins',parseFloat(panelStyle.paddingTop)===8&&parseFloat(panelStyle.paddingBottom)===8);
   check('list has fewer rows',rows().length<initialRows,{before:initialRows,after:rows().length});
   check('panel shows full route and identity',detail().textContent.includes('AA123')&&detail().textContent.includes('Heathrow')&&detail().textContent.includes('N123XY'));
+  const original=data.flights[0];
+  data.flights[0]={...original,flight:'N1DS',registration:'N1DS',airline:'',aircraft_type:null,origin:'',destination:'',
+    origin_city:null,destination_city:null,altitude_ft:0,speed_kts:null,track_deg:null,vertical_rate_fpm:null,bearing_deg:null};
+  render();
+  check('missing values leave blank cells',row('ABC000').children[3].textContent==='0'&&!row('ABC000').children[4].textContent);
+  check('sparse panel hides route and duplicate registration',detail().querySelector('.detail-route').hidden&&detail().querySelector('.detail-aircraft').hidden);
+  check('sparse metrics keep zero and remove missing units',detail().querySelectorAll('.detail-metrics>div:not([hidden])').length===2&&document.getElementById('detail-altitude').textContent==='0');
+  data.flights[0].destination='Heathrow';render();
+  check('single endpoint shows only To',!detail().querySelector('.detail-route').hidden&&detail().querySelector('.detail-route-arrow').hidden&&detail().innerText.includes('Heathrow'));
+  data.flights[0]=original;render();
+  check('complete route returns on refresh',!detail().querySelector('.detail-route-arrow').hidden);
   check('priority flight number uses map color',getComputedStyle(row('ABC000').querySelector('.ident .primary')).color==='rgb(255, 47, 61)');
   data.flights[1].color=[0,196,255];render();
   check('other flight number uses its own map color',getComputedStyle(row('ABC001').querySelector('.ident .primary')).color==='rgb(0, 196, 255)');

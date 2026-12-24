@@ -9,8 +9,13 @@ window.FlightDetail=(()=>{
  <dl class="detail-metrics"><div><dt>Altitude</dt><dd><span id="detail-altitude"></span><small>ft</small></dd></div><div><dt>Ground speed</dt><dd><span id="detail-speed"></span><small>kt</small></dd></div><div><dt>Distance</dt><dd><span id="detail-distance"></span><small>NM</small></dd></div><div><dt>Ground track</dt><dd><span id="detail-track"></span><small>°</small></dd></div><div><dt>Vertical rate</dt><dd><span id="detail-vertical"></span><small>ft/min</small></dd></div><div><dt>Bearing</dt><dd><span id="detail-bearing-arrow" aria-hidden="true">↑</span><span id="detail-bearing"></span></dd></div></dl>`;
  document.body.append(panel);
  const find=id=>document.getElementById('detail-'+id);
- const set=(id,value)=>{find(id).textContent=value??'—';};
- const number=(value,digits=0)=>value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+ const set=(id,value)=>{
+   const field=find(id);
+   field.textContent=value??'';
+   field.hidden=!field.textContent;
+   if(field.closest('dd'))field.closest('dd').parentElement.hidden=field.hidden;
+ };
+ const number=(value,digits=0)=>value==null?'':Number(value).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
  function syncHeight(){
    const height=panel.hidden?0:Math.ceil(panel.getBoundingClientRect().height);
    if(height===reservedHeight)return false;
@@ -27,15 +32,23 @@ window.FlightDetail=(()=>{
    if(!enabled){syncHeight();return flight;}
    const color=`rgb(${flight.color.join(',')})`;panel.style.setProperty('--flight-color',color);
    set('flight',flight.flight);set('airline',flight.airline);
-   set('type',flight.aircraft_type||'Aircraft type unknown');set('registration',flight.registration?' · '+flight.registration:'');
+   const registration=flight.registration!==flight.flight?flight.registration:'';
+   set('type',flight.aircraft_type);set('registration',registration);
+   panel.querySelector('.detail-aircraft').hidden=!flight.aircraft_type&&!registration;
+   let endpoints=0;
    for(const endpoint of ['origin','destination']){
-     set(endpoint+'-city',flight[endpoint+'_city']||flight[endpoint]);
-     set(endpoint,flight[endpoint+'_city']?flight[endpoint]:'');
+     const city=flight[endpoint+'_city'],airport=flight[endpoint];
+     set(endpoint+'-city',city||airport);
+     set(endpoint,city&&airport!==city?airport:'');
+     find(endpoint).parentElement.hidden=!city&&!airport;
+     if(city||airport)endpoints++;
    }
+   panel.querySelector('.detail-route').hidden=endpoints===0;
+   panel.querySelector('.detail-route-arrow').hidden=endpoints<2;
    set('altitude',number(flight.altitude_ft));set('speed',number(flight.speed_kts));set('distance',number(flight.distance_nm,1));
-   set('track',flight.track_deg==null?'—':number(flight.track_deg%360));set('vertical',number(flight.vertical_rate_fpm));
+   set('track',flight.track_deg==null?'':number(flight.track_deg%360));set('vertical',number(flight.vertical_rate_fpm));
    const bearing=flight.bearing_deg;
-   set('bearing',bearing==null?'—':Math.round(bearing%360)+'° '+['N','NE','E','SE','S','SW','W','NW'][Math.round(bearing/45)%8]);
+   set('bearing',bearing==null?'':Math.round(bearing%360)+'° '+['N','NE','E','SE','S','SW','W','NW'][Math.round(bearing/45)%8]);
    find('bearing-arrow').style.transform=`rotate(${bearing??0}deg)`;
    const logo=find('logo');
    if(flight.logo){if(logo.getAttribute('src')!==flight.logo){logo.hidden=false;logo.src=flight.logo;}}

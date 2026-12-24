@@ -60,7 +60,8 @@ automatic paging resumes after a full page interval. Flight numbers use the
 same airline colors as the map. Routes render cached metadata immediately and
 update in the background when Airframes is configured. Automatic FR24 and
 FlightAware lookups in these views require `list_api_lookups` or
-`map_api_lookups` and follow the provider limits. Missing LED readings stay blank.
+`map_api_lookups` and follow the provider limits. Missing readings stay blank.
+The touchscreen shows only known endpoints and measurements.
 LED routes use `DCA→` for a known origin, `→JFK` for a known destination
 and `DCA↩` for a return. The LED and touchscreen lists use two-character
 IATA airline prefixes from a bundled reference, with custom labels such as
