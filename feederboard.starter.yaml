@@ -3,7 +3,7 @@
 host: 127.0.0.1
 port: 30003
 
-# Example location in decimal degrees. South and west are negative.
+# Replace the Washington National Airport (DCA) example. South and west are negative.
 latitude: 38.8512
 longitude: -77.0402
 

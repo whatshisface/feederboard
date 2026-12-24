@@ -31,14 +31,15 @@ class FixtureTiles:
 
 
 def snapshot():
+    latitude, longitude = 38.8512, -77.0402  # DCA
     flights = []
     for index in range(18):
         flights.append(dict(
             hex_id=f'ABC{index:03}', flight=f'AA{123 + index}', airline='American Airlines',
             origin='Ronald Reagan Washington National Airport', origin_city='Washington',
             destination='London Heathrow Airport', destination_city='London',
-            latitude=38.90120 if index == 0 else 45 + index / 100,
-            longitude=-76.96020 if index == 0 else -70,
+            latitude=latitude + .05 if index == 0 else 45 + index / 100,
+            longitude=longitude + .08 if index == 0 else -70,
             altitude_ft=12000 + index * 100, speed_kts=250, distance_nm=6 + index,
             aircraft_type='B738', registration='N123XY', bearing_deg=90,
             track_deg=45, vertical_rate_fpm=500, position_age_seconds=0,
@@ -50,7 +51,7 @@ def snapshot():
                 scene=dict(mode='list', visit=0, neighbors={
                     'next':dict(mode='map',visit=1,zoom=2,radius_miles=25),
                     'previous':dict(mode='map',visit=0,zoom=5,radius_miles=50)}),
-                map=dict(latitude=38.8512, longitude=-77.0402, brightness=45,
+                map=dict(latitude=latitude, longitude=longitude, brightness=45,
                          details=True, position_stale_seconds=60, attribution='Fixture map', runways=[]))
 
 
@@ -334,8 +335,8 @@ setTimeout(async()=>{
   check('location source defaults to manual',locationSource.value==='manual');
   FlightSettings.updateLocation({automatic:true,source:'manual'});
   check('location shows the manual fallback while acquiring GPS',get('location-status').textContent.includes('Waiting for GPS'));
-  FlightSettings.updateLocation({automatic:true,source:'gps',latitude:30.66968,longitude:-81.46259});
-  check('live GPS status preserves the saved manual coordinates',get('location-status').textContent.includes('30.66968')&&input('latitude').value==='39.25');
+  FlightSettings.updateLocation({automatic:true,source:'gps',latitude:30.12345,longitude:-81.54321});
+  check('live GPS status preserves the saved manual coordinates',get('location-status').textContent.includes('30.12345')&&input('latitude').value==='39.25');
   input('latitude').value='91';input('latitude').dispatchEvent(new Event('input',{bubbles:true}));get('save').click();
   await wait(()=>get('status').classList.contains('error'));
   check('validation error keeps edits visible',input('latitude').value==='91'&&!get('overlay').hidden);

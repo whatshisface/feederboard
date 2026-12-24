@@ -19,6 +19,9 @@ from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.presentation import aircraft_type_label, aircraft_type_labels
 
 
+DCA = (38.8512, -77.0402)
+
+
 class DisplayTests(unittest.TestCase):
     def test_resolves_icao_prefix_case_insensitively(self):
         self.assertEqual(airline_for_callsign("dal123").name, "Delta Air Lines")
@@ -377,16 +380,16 @@ class DisplayTests(unittest.TestCase):
         ), 5)
 
     def test_overview_draws_aircraft_dot_inside_radius(self):
-        aircraft = Aircraft("ABC123", utcnow(), latitude=38.8512, longitude=-77.0402)
+        aircraft = Aircraft("ABC123", utcnow(), latitude=DCA[0], longitude=DCA[1])
         color = AIRLINES["AAL"].accent
         intense_color = intense_map_color(color)
-        matrix = draw_overview([(aircraft, color)], 38.8512, -77.0402, 200)
+        matrix = draw_overview([(aircraft, color)], *DCA, 200)
         self.assertEqual(matrix.pixels[32][64], intense_color)
         self.assertEqual(max(intense_color), 255)
         self.assertEqual(sum(pixel == intense_color for row in matrix.pixels for pixel in row), 1)
 
     def test_overview_uses_equal_miles_per_pixel_on_both_axes(self):
-        latitude, longitude = 38.8512, -77.0402
+        latitude, longitude = DCA
         miles_per_degree = 60 * 1.15078
         longitude_scale = miles_per_degree * math.cos(math.radians(latitude))
         north = Aircraft(
@@ -406,14 +409,14 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(matrix.pixels[32][80], (0, 255, 0))
 
     def test_overview_center_marker_is_four_pixels(self):
-        matrix = draw_overview([], 38.8512, -77.0402, 200)
+        matrix = draw_overview([], *DCA, 200)
         self.assertEqual(sum(pixel == MAP_CENTER for row in matrix.pixels for pixel in row), 4)
         self.assertEqual(matrix.pixels[31][63:65], [MAP_CENTER, MAP_CENTER])
         self.assertEqual(matrix.pixels[32][63:65], [MAP_CENTER, MAP_CENTER])
 
     def test_overview_switches_major_airports_between_runways_and_pixels(self):
-        close_map = draw_overview([], 38.8512, -77.0402, 60)
-        wide_map = draw_overview([], 38.8512, -77.0402, 61)
+        close_map = draw_overview([], *DCA, 60)
+        wide_map = draw_overview([], *DCA, 61)
 
         def runway_pixels(matrix):
             return [
@@ -440,7 +443,8 @@ class DisplayTests(unittest.TestCase):
 
     def test_airport_runways_are_not_antialiased(self):
         matrix = Matrix()
-        latitude, longitude, radius = 38.8512, -77.0402, 60
+        latitude, longitude = DCA
+        radius = 60
         miles_per_degree = 60 * 1.15078
         draw_major_airports(
             matrix, latitude, longitude, radius, radius / 2,
@@ -454,10 +458,10 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(runway_pixels, {AIRPORT_RUNWAY})
 
     def test_map_background_brightness_changes_only_outlines(self):
-        normal = draw_overview([], 38.8512, -77.0402, 200)
-        brighter = draw_overview([], 38.8512, -77.0402, 200,
+        normal = draw_overview([], *DCA, 200)
+        brighter = draw_overview([], *DCA, 200,
                                  background_brightness=200)
-        hidden = draw_overview([], 38.8512, -77.0402, 200,
+        hidden = draw_overview([], *DCA, 200,
                                background_brightness=0)
         changed = 0
         for original_row, bright_row, hidden_row in zip(normal.pixels, brighter.pixels, hidden.pixels):
@@ -473,7 +477,7 @@ class DisplayTests(unittest.TestCase):
         self.assertGreater(changed, 0)
 
     def test_overview_draws_coastline_beneath_markers(self):
-        matrix = draw_overview([], 38.8512, -77.0402, 200)
+        matrix = draw_overview([], *DCA, 200)
         coast_pixels = [
             pixel for row in matrix.pixels for pixel in row
             if pixel not in {BLACK, MAP_CENTER, AIRPORT_MARKER}

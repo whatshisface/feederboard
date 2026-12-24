@@ -137,6 +137,7 @@ class AppConfig:
     led_pwm_dither_bits: int = 2
     led_rp1_pio: bool = True
     led_show_refresh_rate: bool = False
+    # Demo observer at Washington National Airport (DCA).
     latitude: float = 38.8512
     longitude: float = -77.0402
     host: str = '127.0.0.1'

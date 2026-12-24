@@ -14,8 +14,8 @@ python3 -m venv .venv
 .venv/bin/feederboard --replay examples/demo.sbs --replay-loop
 ```
 
-Two simulated flights should appear. Use a true-color terminal at least
-256 columns wide and 64 rows high. Press **Ctrl+C** to stop.
+Two simulated flights should appear near Washington National Airport (DCA).
+Use a true-color terminal at least 256 columns wide and 64 rows high. Press **Ctrl+C** to stop.
 
 For a smaller screen, try the browser demo and open [the local board](http://127.0.0.1:8081/).
 
