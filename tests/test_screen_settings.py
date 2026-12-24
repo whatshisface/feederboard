@@ -98,6 +98,27 @@ class ScreenSettingsTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 403)
         self.assertEqual(self.control.settings()[1], 0)
 
+    def test_wifi_requests_require_local_origin_and_accept_only_scan_ids(self):
+        auth = {'Content-Type': 'application/json', 'Origin': self.base,
+                'X-Feederboard-Token': self.server.selection_token}
+        attempts = [
+            ('scan', {}, {'Origin': 'http://example.org'}, 403),
+            ('scan', {}, {'Host': 'example.org'}, 403),
+            ('scan', {}, {'X-Feederboard-Token': ''}, 403),
+            ('connect', {'id': '/org/freedesktop/NetworkManager/AccessPoint/1'}, {}, 400),
+            ('connect', {'id': 'a' * 22, 'password': 'bad\x00password'}, {}, 400),
+            ('connect', {'id': 'a' * 22, 'password': 'example-password'}, {}, 409),
+        ]
+        with patch('feederboard.screen.wifi.run_network_manager') as manager:
+            for action, body, headers, code in attempts:
+                request = Request(self.base + '/api/wifi/' + action, data=json.dumps(body).encode(),
+                                  headers=auth | headers)
+                with self.subTest(action=action, headers=headers, code=code), self.assertRaises(HTTPError) as error:
+                    urlopen(request)
+                self.assertEqual(error.exception.code, code)
+                self.assertNotIn(b'example-password', error.exception.read())
+            manager.assert_not_called()
+
     def test_failed_save_leaves_active_and_saved_settings_unchanged(self):
         original = self.path.read_bytes()
         with patch('feederboard.core.control.os.replace', side_effect=OSError('disk unavailable')):

@@ -42,9 +42,10 @@ class ListPagingTests(unittest.TestCase):
             snapshot = FlightListSnapshot(flights(count), 100, 4)
             for index in range(snapshot.page_count()):
                 now = 100 + index * 4
-                expected = {a.hex_id for a, _, _ in snapshot.page(now) + snapshot.page(now + 4)}
-                actual = {snapshot.flights[i][0].hex_id for i in snapshot.prefetch_indices(now)}
-                self.assertEqual(actual, expected)
+                with self.subTest(flights=count, page=index + 1):
+                    expected = dict.fromkeys(a.hex_id for a, _, _ in snapshot.page(now) + snapshot.page(now + 4))
+                    actual = [snapshot.flights[i][0].hex_id for i in snapshot.prefetch_indices(now)]
+                    self.assertEqual(actual, list(expected))
 
     def test_expired_positions_compact_before_paging_even_without_refresh(self):
         now = utcnow()

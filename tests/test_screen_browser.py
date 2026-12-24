@@ -12,8 +12,10 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from feederboard.screen.app import BoardServer
+from feederboard.screen.wifi import WifiError
 from feederboard.core import AppConfig, load_config
 from feederboard.core.control import ControlState
 
@@ -274,6 +276,7 @@ setTimeout(async()=>{
   const nativeFetch=window.fetch.bind(window);let writes=0,lookups=0;
   window.fetch=(url,options={})=>{
    if(url==='/api/settings'){if(options.method==='POST')writes++;return nativeFetch(url,options);}
+   if(url.startsWith('/api/wifi/'))return nativeFetch(url,options);
    if(url==='/api/selection'){lookups++;return Promise.resolve({ok:true});}
    return new Promise(()=>{});
   };
@@ -291,7 +294,7 @@ setTimeout(async()=>{
   check('background views are inert',document.getElementById('board').inert&&document.getElementById('map-scene').inert);
   document.querySelector('[data-flight-id="ABC001"]').click();
   check('overlay prevents background selection',FlightDetail.selected()===selected&&lookups===1);
-  check('all requested categories available',get('tabs').children.length===5);
+  check('all requested categories available',get('tabs').children.length===6);
   tab('location');input('latitude').focus();
   check('focusing coordinate opens keypad',!get('keyboard').hidden);
   key('Clear');for(const character of '39.25')key(character);key('Done');
@@ -310,6 +313,12 @@ setTimeout(async()=>{
   check('save completes without dismissing overlay',writes===1&&!get('overlay').hidden&&!get('save').disabled);
   check('successful save keeps selected flight',FlightDetail.selected()===selected&&lookups===1);
   tab('location');check('saved values are reloaded',input('latitude').value==='39.25');
+  const locationSource=input('screen_location_source');
+  check('location source defaults to manual',locationSource.value==='manual');
+  FlightSettings.updateLocation({automatic:true,source:'manual'});
+  check('location shows the manual fallback while acquiring GPS',get('location-status').textContent.includes('Waiting for GPS'));
+  FlightSettings.updateLocation({automatic:true,source:'gps',latitude:30.66968,longitude:-81.46259});
+  check('live GPS status preserves the saved manual coordinates',get('location-status').textContent.includes('30.66968')&&input('latitude').value==='39.25');
   input('latitude').value='91';input('latitude').dispatchEvent(new Event('input',{bubbles:true}));get('save').click();
   await wait(()=>get('status').classList.contains('error'));
   check('validation error keeps edits visible',input('latitude').value==='91'&&!get('overlay').hidden);
@@ -324,6 +333,35 @@ setTimeout(async()=>{
   check('touch keypad supports negative coordinates',input('latitude').value==='-38.5');
   const dialogBounds=get('dialog').getBoundingClientRect();
   check('dialog stays within viewport with keyboard',dialogBounds.top>=0&&dialogBounds.bottom<=innerHeight+1&&document.documentElement.scrollWidth<=innerWidth);
+  const yamlWrites=writes;
+  tab('wifi');
+  const rows=()=>get('wifi-networks').querySelectorAll('button'),password=get('wifi-password');
+  const wifiStatus=()=>get('wifi-status').textContent;
+  check('Wi-Fi has separate scan and connect controls',!get('wifi-actions').hidden&&get('actions').hidden&&get('wifi-connect').disabled);
+  get('wifi-scan').click();await wait(()=>rows().length===2);
+  check('scan renders network names as text',rows()[0].textContent.includes('Cafe <b>')&&!rows()[0].querySelector('b'));
+  rows()[0].click();
+  check('open Wi-Fi skips password entry',get('wifi-credentials').hidden&&!get('wifi-connect').disabled);
+  get('wifi-connect').click();await wait(()=>wifiStatus().startsWith('Connected'));
+  check('open Wi-Fi reports connected',rows()[0].textContent.includes('Connected'));
+  rows()[1].click();
+  check('secured Wi-Fi opens the keyboard for a masked password',!get('wifi-credentials').hidden&&!get('keyboard').hidden&&password.type==='password');
+  const toggle=get('wifi-password-toggle');
+  for(const character of 'incrrect')key(character);
+  password.setSelectionRange(3,3);
+  toggle.click();key('o');
+  check('show password preserves the cursor and touch keyboard',password.type==='text'&&password.value==='incorrect'&&!get('keyboard').hidden&&toggle.textContent==='Hide password');
+  toggle.click();
+  check('hide password masks the same value',password.type==='password'&&password.value==='incorrect'&&toggle.textContent==='Show password');
+  toggle.click();
+  get('wifi-connect').click();await wait(()=>get('wifi-status').classList.contains('error'));
+  check('failed connection clears and masks the password for retry',password.value===''&&password.type==='password'&&!get('wifi-connect').disabled);
+  password.focus();key('ABC');key('M');key('abc');key('y');key('Space');key('!#?');key('!');key('\\');key('abc');
+  for(const character of 'wifi')key(character);
+  key('Done');get('wifi-connect').click();await wait(()=>wifiStatus()==='Connected to Home.');
+  check('touch keyboard enters mixed case, spaces and symbols',rows()[1].textContent.includes('Connected')&&password.value===''&&get('wifi-credentials').hidden);
+  tab('location');
+  check('Wi-Fi preserves unrelated configuration drafts',input('latitude').value==='-38.5'&&writes===yamlWrites);
   check('touch settings do not start aircraft lookups',lookups===1);
   document.body.dataset.testResults=JSON.stringify({checks,finished:true});
  }catch(error){document.body.dataset.testResults=JSON.stringify({checks,finished:true,error:String(error),stack:error.stack});}
@@ -521,10 +559,23 @@ class ScreenBrowserTests(unittest.TestCase):
         self.run_probe(PROBE)
 
     def test_configuration_overlay_touch_edit_save_and_mode_changes(self):
+        def network_manager(request):
+            if request['action'] == 'scan':
+                return {'networks': [
+                    dict(name='Cafe <b>', security='open', signal=70, connected=False, saved=False, device='wifi'),
+                    dict(name='Home', security='personal', signal=60, connected=False, saved=False, device='wifi'),
+                ]}
+            if request['password'] == 'incorrect':
+                raise WifiError('Could not connect. Try again.', 502)
+            expected = '' if request['network']['security'] == 'open' else 'My !\\wifi'
+            self.assertEqual(request['password'], expected)
+            return {'saved': True}
+
         with TemporaryDirectory() as folder:
             path=Path(folder)/'settings.yaml'
             control=ControlState(AppConfig(config=str(path)))
-            self.run_probe(SETTINGS_PROBE,control=control)
+            with patch('feederboard.screen.wifi.run_network_manager', side_effect=network_manager):
+                self.run_probe(SETTINGS_PROBE,control=control)
             saved=load_config(str(path),required=True)
             self.assertEqual(saved['latitude'],39.25)
             self.assertEqual(saved['priority_flights'],('AAL123','UAL456'))

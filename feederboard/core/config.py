@@ -100,6 +100,8 @@ class AppConfig:
     peer_discovery: bool = True
     peer_addresses: tuple[str, ...] = ()
     screen_port: int = 8081
+    screen_location_source: str = 'manual'
+    screen_receiver_location_file: str = ''
     screen_page_seconds: float = 12
     screen_map_brightness: int = 45
     screen_map_cache_file: str = 'feederboard-map-tiles.sqlite3'
@@ -280,6 +282,8 @@ class AppConfig:
             raise ValueError('web_port must be within 1..65535')
         if not 1 <= self.screen_port <= 65535:
             raise ValueError('screen_port must be within 1..65535')
+        if self.screen_location_source not in ('manual', 'gps'):
+            raise ValueError('screen_location_source must be manual or gps')
         if not 1 <= self.screen_page_seconds <= 300:
             raise ValueError('screen_page_seconds must be within 1..300')
         if not 0 <= self.screen_map_brightness <= 100:

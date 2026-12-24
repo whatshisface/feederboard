@@ -1,8 +1,11 @@
+from contextlib import closing
+from io import StringIO
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.models import FlightMetadata
 from feederboard.core.providers import FlightProviders
 
 
@@ -35,31 +38,31 @@ class FlightQueryTests(unittest.TestCase):
                 self.assertEqual(queries[0]['registrations'], queries[1]['registrations'])
                 self.assertEqual(queries[0]['flight_datetime_from'], queries[1]['flight_datetime_from'])
 
-    def test_no_match_stops_after_expansion(self):
-        provider, transport = self.provider({'data': []}, {'data': [{'hex': 'WRONG'}]})
-        self.assertIsNone(provider.flightradar('AAL123', 'AAL', 'ABC123'))
-        self.assertEqual(transport.get.call_count, 2)
-        self.assertNotIn('registrations', self.queries(transport)[0])
-
-    def test_transport_failure_and_unknown_hex_do_not_expand(self):
-        provider, transport = self.provider(None)
-        self.assertIsNone(provider.flightradar('AAL123', 'AAL', 'ABC123'))
-        self.assertEqual(transport.get.call_count, 1)
-        provider, transport = self.provider({'data': []})
-        self.assertIsNone(provider.flightradar('AAL123', 'AAL'))
-        self.assertEqual(transport.get.call_count, 1)
+    def test_query_stops_without_a_match(self):
+        cases = (
+            ('no match after expansion', 'ABC123', ({'data': []}, {'data': [{'hex': 'WRONG'}]}), [['1'], ['10']]),
+            ('transport failure', 'ABC123', (None,), [['1']]),
+            ('unknown aircraft hex', '', ({'data': []},), [['1']]),
+        )
+        for case, icao, responses, limits in cases:
+            with self.subTest(case=case):
+                provider, transport = self.provider(*responses)
+                self.assertIsNone(provider.flightradar('AAL123', 'AAL', icao))
+                queries = self.queries(transport)
+                self.assertEqual([query['limit'] for query in queries], limits)
+                self.assertNotIn('registrations', queries[0])
 
     def test_resolver_uses_aircraft_cache_observation_or_explicit_registration(self):
         cases = [('AAL123', None, 'N123AA'), ('N456BB', None, 'N456BB'),
                  ('AAL123', ' c-fabc ', 'C-FABC')]
         for callsign, supplied, expected in cases:
             with self.subTest(callsign=callsign, supplied=supplied):
-                resolver = MarketingCarrierResolver('test', cache_database_path=':memory:',
-                    legacy_metadata_path=None, legacy_airport_path=None)
-                try:
-                    resolver._database.put_aircraft('ABC123', 'A319', 'N123AA')
-                    with patch.object(resolver._providers, 'flightradar', return_value=None) as query:
-                        resolver.resolve(callsign, 'AAL', 'ABC123', registration=supplied)
-                    query.assert_called_once_with(callsign, 'AAL', 'ABC123', registration=expected)
-                finally:
-                    resolver.close()
+                with closing(MarketingCarrierResolver('test', cache_database_path=':memory:',
+                             legacy_metadata_path=None, legacy_airport_path=None)) as resolver:
+                    resolver.with_aircraft_cache('ABC123', FlightMetadata('AAL'), 'N123AA')
+                    response = StringIO('{"data": [{"hex": "ABC123", "type": "A319"}]}')
+                    with patch('feederboard.core.providers.urlopen', return_value=response) as network:
+                        result = resolver.resolve(callsign, 'AAL', 'ABC123', registration=supplied)
+                    self.assertEqual(result.aircraft_type, 'A319')
+                    request = network.call_args.args[0]
+                    self.assertEqual(parse_qs(urlsplit(request.full_url).query)['registrations'], [expected])

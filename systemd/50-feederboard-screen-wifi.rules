@@ -1,0 +1,26 @@
+// Optional Wi-Fi access for the system-installed screen service.
+polkit.addRule(function(action, subject) {
+    if (action.id !== "org.freedesktop.NetworkManager.wifi.scan" &&
+        action.id !== "org.freedesktop.NetworkManager.network-control" &&
+        action.id !== "org.freedesktop.NetworkManager.settings.modify.system") {
+        return;
+    }
+    var unit = "feederboard-screen.service";
+    if (subject.system_unit === unit) {
+        return polkit.Result.YES;
+    }
+    // NetworkManager can supply a Unix process subject without an authenticated
+    // D-Bus process descriptor. In that case Polkit leaves system_unit empty.
+    var pid = String(subject.pid);
+    if (subject.system_unit || subject.session || !/^[1-9][0-9]*$/.test(pid)) {
+        return;
+    }
+    try {
+        var process = polkit.spawn(["/usr/bin/ps", "-q", pid, "-o", "ruser:64=,euser:64=,unit="]);
+        if (process.trim().split(/\s+/).join(" ") === subject.user + " " + subject.user + " " + unit) {
+            return polkit.Result.YES;
+        }
+    } catch (error) {
+        // The process may have exited during authorization.
+    }
+});

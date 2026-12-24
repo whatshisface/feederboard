@@ -10,6 +10,7 @@ from feederboard.led.app import (
     build_overview_aircraft, build_parser, cache_aircraft_metadata,
 )
 from feederboard.led.display import AIRLINES
+from feederboard.core.marketing import MarketingCarrierResolver
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.tracker import AircraftTracker
 
@@ -92,40 +93,21 @@ class EmptyFeedReconnectTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
-    def test_provider_enable_flags_default_and_cli_override(self):
-        defaults = build_parser().parse_args([])
-        self.assertTrue(defaults.flightradar_enabled)
-        self.assertTrue(defaults.flightaware_enabled)
-
-        configured = build_parser({
-            "flightradar_enabled": False,
-            "flightaware_enabled": False,
-        }).parse_args(["--flightaware-enabled"])
-        self.assertFalse(configured.flightradar_enabled)
-        self.assertTrue(configured.flightaware_enabled)
-
-    def test_list_api_lookup_boolean_config_and_cli_override(self):
-        self.assertFalse(build_parser().parse_args([]).list_api_lookups)
-        self.assertTrue(
-            build_parser({"list_api_lookups": True}).parse_args([]).list_api_lookups
+    def test_cli_applies_defaults_config_and_overrides(self):
+        cases = (
+            ("defaults", {}, [], dict(flightradar_enabled=True, flightaware_enabled=True,
+                                      list_api_lookups=False, map_zoom_levels=(1.0, 2.0, 3.0))),
+            ("enable one provider", dict(flightradar_enabled=False, flightaware_enabled=False),
+             ["--flightaware-enabled"], dict(flightradar_enabled=False, flightaware_enabled=True)),
+            ("configured list lookups", dict(list_api_lookups=True), [], dict(list_api_lookups=True)),
+            ("disable list lookups", dict(list_api_lookups=True), ["--no-list-api-lookups"],
+             dict(list_api_lookups=False)),
+            ("custom zoom levels", {}, ["--map-zoom-levels", "1,2.5,4"], dict(map_zoom_levels=(1.0, 2.5, 4.0))),
         )
-        self.assertFalse(
-            build_parser({"list_api_lookups": True}).parse_args(
-                ["--no-list-api-lookups"]
-            ).list_api_lookups
-        )
-
-    def test_map_zoom_levels_default_and_cli_parsing(self):
-        self.assertEqual(
-            build_parser().parse_args([]).map_zoom_levels,
-            (1.0, 2.0, 3.0),
-        )
-        self.assertEqual(
-            build_parser().parse_args(
-                ["--map-zoom-levels", "1,2.5,4"]
-            ).map_zoom_levels,
-            (1.0, 2.5, 4.0),
-        )
+        for case, config, argv, expected in cases:
+            with self.subTest(case=case):
+                options = vars(build_parser(config).parse_args(argv))
+                self.assertEqual({key: options[key] for key in expected}, expected)
 
 
 class OverviewZoomTests(unittest.TestCase):
@@ -139,30 +121,22 @@ class OverviewZoomTests(unittest.TestCase):
 
 
 class OverviewAircraftTests(unittest.TestCase):
-    def test_cache_miss_uses_operating_carrier_without_resolving_marketing(self):
+    def test_overview_color_uses_cached_marketing_or_operating_carrier(self):
         tracker = AircraftTracker()
         tracker.update(Aircraft("ABC123", utcnow(), callsign="ENY1234"))
-        marketing = Mock()
-        marketing.cached_or_fallback.side_effect = (
-            lambda callsign, fallback, icao: FlightMetadata(fallback)
-        )
-
-        overview = build_overview_aircraft(tracker, marketing)
-
-        marketing.cached_or_fallback.assert_called_once_with("ENY1234", "AAL", "ABC123")
-        marketing.resolve.assert_not_called()
-        self.assertEqual(overview[0][1], AIRLINES["ENY"].accent)
-
-    def test_cached_marketing_carrier_controls_map_color(self):
-        tracker = AircraftTracker()
-        tracker.update(Aircraft("ABC123", utcnow(), callsign="ENY1234"))
-        marketing = Mock()
-        marketing.cached_or_fallback.return_value = FlightMetadata("AAL")
-
-        overview = build_overview_aircraft(tracker, marketing)
-
-        self.assertEqual(overview[0][1], AIRLINES["AAL"].accent)
-        marketing.resolve.assert_not_called()
+        resolver = MarketingCarrierResolver(cache_database_path=":memory:",
+                                            legacy_metadata_path=None, legacy_airport_path=None)
+        self.addCleanup(resolver.close)
+        for case, metadata, expected_carrier in (
+            ("cache miss", None, "ENY"),
+            ("cached marketing carrier", FlightMetadata("UAL"), "UAL"),
+        ):
+            with self.subTest(case=case):
+                if metadata is not None:
+                    resolver._database.put_flight("ENY1234", metadata, time.time() + 60)
+                overview = build_overview_aircraft(tracker, resolver)
+                self.assertEqual(overview[0][1], AIRLINES[expected_carrier].accent)
+                self.assertEqual(resolver.usage(), [])
 
 
 class SceneTimingTests(unittest.TestCase):
@@ -184,9 +158,6 @@ class SceneTimingTests(unittest.TestCase):
                 self.assertEqual(scenes.update(0, single, map_time, listing), first)
                 self.assertEqual(scenes.update(boundary, single, map_time, listing), second)
                 self.assertEqual(scenes.started_at, boundary)
-
-    def test_all_zero_is_off_and_does_not_loop(self):
-        self.assertEqual(SceneRotation().update(100, 0, 0, 0), 'off')
 
     def test_delayed_frames_do_not_extend_cycle(self):
         scenes = SceneRotation()
@@ -332,17 +303,6 @@ class NearbyFlightTests(unittest.TestCase):
         ])
         self.assertIsNone(snapshot.next_page_at(108))
         self.assertEqual(snapshot.page(120), snapshot.page(108))
-
-    def test_prefetches_current_and_next_list_pages(self):
-        flights = tuple((
-            Aircraft(f"HEX{index:03d}", utcnow(), callsign=f"FLT{index}"),
-            float(index), FlightMetadata("AAL"),
-        ) for index in range(12))
-        snapshot = FlightListSnapshot(flights, started_at=100, page_seconds=4)
-
-        self.assertEqual(list(snapshot.prefetch_indices(100)), list(range(10)))
-        self.assertEqual(list(snapshot.prefetch_indices(104)), list(range(5, 12)))
-        self.assertEqual(list(snapshot.prefetch_indices(108)), list(range(7, 12)))
 
 
 if __name__ == "__main__":

@@ -309,7 +309,7 @@ function render(){
  if(rows.length){if(!swipeMotion?.settling)$('rows').replaceChildren(...rows);}else empty('Updating nearby flights','The next page will appear shortly.');
  $('pagination').textContent=`Page ${Math.min(page+1,pages)} / ${pages}`;
 }
-async function refresh(){try{const response=await fetch('/api/board',{cache:'no-store',signal:AbortSignal.timeout(2500)});if(!response.ok)throw Error('HTTP');selectionToken=response.headers.get('X-Feederboard-Token')||selectionToken;const next=await response.json();if(!Array.isArray(next.flights)||!next.feed||Date.now()/1000-next.updated_at>5)throw Error('Stale data');data=next;lastSuccess=Date.now();}catch(error){/* Keep the last snapshot briefly, then clear it explicitly. */}render();setTimeout(refresh,1000);}
+async function refresh(){try{const response=await fetch('/api/board',{cache:'no-store',signal:AbortSignal.timeout(2500)});if(!response.ok)throw Error('HTTP');selectionToken=response.headers.get('X-Feederboard-Token')||selectionToken;const next=await response.json();if(!Array.isArray(next.flights)||!next.feed||Date.now()/1000-next.updated_at>5)throw Error('Stale data');data=next;FlightSettings.updateLocation(next.location);lastSuccess=Date.now();}catch(error){/* Keep the last snapshot briefly, then clear it explicitly. */}render();setTimeout(refresh,1000);}
 function pickedFlight(target,x,y){
  if(target instanceof Element&&target.closest('#flight-detail'))return null;
  const row=target instanceof Element?target.closest('[data-flight-id]'):null;

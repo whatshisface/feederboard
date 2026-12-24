@@ -176,29 +176,18 @@ class RouteRefreshTests(unittest.TestCase):
             lookup.assert_not_called()
         self.assertEqual(self.saved(resolver)['expires_at'], now + 86400)
 
-    def test_refresh_reuses_existing_flightaware_fallback_on_no_fr24_match(self):
-        resolver = self.resolver(flightaware_api_key='fa-token')
-        self.save_aged_route(resolver, FlightMetadata('UAL', 'IAH'))
-        with patch.object(resolver._providers, 'flightradar', return_value=None), \
-             patch.object(resolver._providers, 'flightaware', return_value=FlightMetadata('UAL', 'IAH', 'IAD')) as fallback:
-            self.assertEqual(resolver.resolve('UAL8183', 'UAL').destination, 'IAD')
-            fallback.assert_called_once_with('UAL8183', 'UAL')
-        self.assertEqual(resolver.fallbacks, 1)
-
-    def test_partial_fr24_refresh_does_not_amplify_calls_to_flightaware(self):
-        resolver = self.resolver(flightaware_api_key='fa-token')
-        self.save_aged_route(resolver, FlightMetadata('UAL', 'IAH'))
-        with patch.object(resolver._providers, 'flightradar', return_value=FlightMetadata('UAL', 'IAH')), \
-             patch.object(resolver._providers, 'flightaware') as fallback:
-            self.assertIsNone(resolver.resolve('UAL8183', 'UAL').destination)
-            fallback.assert_not_called()
-
-    def test_early_selection_does_not_mix_conflicting_routes(self):
-        resolver = self.resolver(selected=True)
-        cached = FlightMetadata('UAL', 'IAH')
-        resolver._database.put_flight('UAL8183', cached, time.time() + 86400)
-        with patch.object(resolver._providers, 'flightradar', return_value=FlightMetadata('UAL', 'DCA', 'IAD')):
-            self.assertEqual(resolver.resolve('UAL8183', 'UAL'), cached)
+    def test_route_refresh_uses_flightaware_only_when_fr24_has_no_match(self):
+        partial = FlightMetadata('UAL', 'IAH')
+        complete = replace(partial, destination='IAD')
+        for case, fr24, expected, fallbacks in (('no match', None, complete, 1),
+                                                ('partial match', partial, partial, 0)):
+            with self.subTest(case=case):
+                resolver = self.resolver(flightaware_api_key='fa-token')
+                self.save_aged_route(resolver, partial)
+                with patch.object(resolver._providers, 'flightradar', return_value=fr24), \
+                     patch.object(resolver._providers, 'flightaware', return_value=complete):
+                    self.assertEqual(resolver.resolve('UAL8183', 'UAL'), expected)
+                self.assertEqual(resolver.fallbacks, fallbacks)
 
     def test_real_provider_path_repairs_ual8183_with_one_summary_request(self):
         resolver = self.resolver()

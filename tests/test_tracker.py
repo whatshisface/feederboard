@@ -47,15 +47,12 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual([item[0].hex_id for item in items], ["NEAR", "FAR"])
         self.assertEqual(items[0][0].callsign, "N123")
 
-    def test_generation_changes_when_adsb_data_arrives(self):
+    def test_generation_tracks_meaningful_adsb_updates(self):
         tracker = AircraftTracker()
-        generation = tracker.generation()
-        tracker.update(Aircraft("ABC123", utcnow()))
-        self.assertGreater(tracker.wait_for_change(generation, 0), generation)
-
-    def test_identical_adsb_update_does_not_change_generation(self):
-        tracker = AircraftTracker()
-        tracker.update(Aircraft("ABC123", utcnow(), altitude_ft=1000, latitude=1, longitude=1))
-        generation = tracker.generation()
-        tracker.update(Aircraft("ABC123", utcnow(), altitude_ft=1000, latitude=1, longitude=1))
-        self.assertEqual(tracker.generation(), generation)
+        now = utcnow()
+        for case, elapsed, changed in (("first report", 0, True), ("repeated position", 1, False)):
+            with self.subTest(case=case):
+                generation = tracker.generation()
+                tracker.update(Aircraft("ABC123", now + timedelta(seconds=elapsed),
+                                        altitude_ft=1000, latitude=1, longitude=1))
+                self.assertEqual(tracker.wait_for_change(generation, 0) != generation, changed)

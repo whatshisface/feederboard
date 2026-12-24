@@ -27,14 +27,15 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(flight_number("ZZZ123", "ABC123"), "ZZZ123")
         self.assertEqual(flight_number("N123AB", "ABC123"), "N123AB")
 
-    def test_single_view_uses_large_verified_number_without_prefix_when_logo_is_shown(self):
+    def test_single_view_uses_large_number_without_prefix_when_logo_is_shown(self):
         cases = [('AAL100', 'AAL', None, '100'),
                  ('JZA539', 'ACA', 'ACA8539', '8539'),
                  ('RPA1234', 'DAL', 'DAL4567', '4567'),
+                 ('RPA1234', 'DAL', None, '1234'),
                  ('VIR21K', 'VIR', 'VIR21K', '21K'),
                  ('JBU123', 'JBU', 'B6123', '123')]
         for callsign, carrier, marketed, expected in cases:
-            with self.subTest(callsign=callsign):
+            with self.subTest(callsign=callsign, marketed_ident=marketed):
                 self.assertIsNotNone(operator_logo(carrier))
                 aircraft = Aircraft('ABC123', utcnow(), callsign=callsign)
                 matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier=carrier, marketed_ident=marketed))
@@ -49,14 +50,6 @@ class DisplayTests(unittest.TestCase):
             matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='ACA', marketed_ident='ACA8539'))
         number = Matrix()
         number.text(46, 4, 'AC8539', WHITE)
-        self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
-                         [row[46:100] for row in number.pixels[4:18]])
-
-    def test_known_parent_logo_shows_large_number_for_carrier_only_translation(self):
-        aircraft = Aircraft('ABC123', utcnow(), callsign='RPA1234')
-        matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='DAL'))
-        number = Matrix()
-        number.text(46, 4, '1234', WHITE, scale=2)
         self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
                          [row[46:100] for row in number.pixels[4:18]])
 
@@ -117,26 +110,15 @@ class DisplayTests(unittest.TestCase):
                 assert manufacturer is not None
                 self.assertEqual(manufacturer.name, name)
 
-    def test_loads_bundled_manufacturer_logo(self):
-        manufacturer = manufacturer_for_aircraft_type("A321")
-        self.assertIsNotNone(manufacturer_logo(manufacturer))
-
-    def test_boeing_uses_square_icao_operator_logo(self):
-        manufacturer = manufacturer_for_aircraft_type("B38M")
-        logo = manufacturer_logo(manufacturer)
-
-        self.assertIsNotNone(logo)
-        assert logo is not None
-        self.assertEqual(logo[:2], (90, 90))
-        self.assertEqual(logo, operator_logo("BOE"))
-
-    def test_airbus_uses_square_icao_logo(self):
-        manufacturer = manufacturer_for_aircraft_type("A321")
-        logo = manufacturer_logo(manufacturer)
-
-        self.assertIsNotNone(logo)
-        assert logo is not None
-        self.assertEqual(logo[:2], (54, 54))
+    def test_manufacturers_use_square_icao_logos(self):
+        for aircraft_type, size, operator in (("B38M", 90, "BOE"), ("A321", 54, None)):
+            with self.subTest(aircraft_type=aircraft_type):
+                logo = manufacturer_logo(manufacturer_for_aircraft_type(aircraft_type))
+                self.assertIsNotNone(logo)
+                assert logo is not None
+                self.assertEqual(logo[:2], (size, size))
+                if operator:
+                    self.assertEqual(logo, operator_logo(operator))
 
     def test_identifies_military_service_from_distinctive_identifiers(self):
         expected = {

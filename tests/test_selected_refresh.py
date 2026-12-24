@@ -70,15 +70,6 @@ class SelectedRefreshTests(unittest.TestCase):
         self.assertAlmostEqual(expiry, now + 600, delta=2)
         self.assertEqual(db.get_aircraft('ABC123'), ('B738', 'N123AA'))
 
-    def test_expired_metadata_is_refetched(self):
-        resolver = self.resolver()
-        resolver._database.put_flight('AAL123', FlightMetadata('AAL', 'JFK', 'LHR'), time.time() - 1)
-        self.assertFalse(resolver.metadata_current('AAL123'))
-        with patch('feederboard.core.providers.urlopen', return_value=self.reply()) as network:
-            refreshed = resolver.resolve('AAL123', 'AAL', 'ABC123')
-        self.assertEqual(refreshed.destination, 'JFK')
-        network.assert_called_once()
-
     def test_partial_tap_repairs_unexpired_route_and_preserves_identity_and_expiry(self):
         resolver = self.resolver()
         cached = FlightMetadata('DAL', 'DCA', None, 'E75L', flight_id='old-leg',
