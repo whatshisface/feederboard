@@ -8,9 +8,11 @@ import re
 from .airports import airport_code, airport_label, airport_name
 from .identity import (
     AIRLINES, ASSET_DIRECTORY, MANUFACTURERS, MILITARY_SERVICES,
-    airline_display_color, manufacturer_for_aircraft_type, marketing_icao,
+    airline_display_color, is_registration_callsign, manufacturer_for_aircraft_type, marketing_icao,
     military_service_for_flight,
 )
+
+LIST_FLIGHT_NUMBER = re.compile(r'([A-Z]{3}|[A-Z0-9]{2})([0-9][A-Z0-9]{0,5})')
 
 
 def normalize_ident(value):
@@ -79,38 +81,70 @@ def passenger_ident(aircraft, metadata):
 
 
 @lru_cache(maxsize=1)
+def airline_iata_codes():
+    """Use the bundled list reference with the app's explicit carrier definitions."""
+    path = Path(__file__).with_name('assets') / 'airline_iata_codes.json'
+    reference = json.loads(path.read_text(encoding='utf-8'))['airlines']
+    reference.update({icao: brand.iata for icao, brand in AIRLINES.items() if brand.iata})
+    return reference
+
+
+@lru_cache(maxsize=1)
+def known_iata_codes():
+    return frozenset(airline_iata_codes().values())
+
+
+@lru_cache(maxsize=1)
 def airline_list_codes():
-    """Local list abbreviations; unlisted carriers keep their official IATA code."""
+    """Local display aliases keyed by IATA or ICAO designator."""
     path = Path(__file__).with_name('assets') / 'airline_list_codes.json'
     aliases = json.loads(path.read_text(encoding='utf-8'))
     iata_codes = {brand.iata for brand in AIRLINES.values() if brand.iata}
     if (not isinstance(aliases, dict) or any(
-            code not in iata_codes or not isinstance(label, str) or not re.fullmatch(r'[A-Z]{2}', label)
+            (code not in known_iata_codes() and not re.fullmatch(r'[A-Z]{3}', code))
+            or not isinstance(label, str) or not re.fullmatch(r'[A-Z]{2}', label)
             for code, label in aliases.items())):
-        raise ValueError('airline_list_codes.json must map known IATA codes to two uppercase letters')
-    labels = [aliases.get(code, code) for code in iata_codes]
+        raise ValueError('airline_list_codes.json must map known IATA or three-letter ICAO codes to two uppercase letters')
+    labels = [aliases.get(code, code) for code in iata_codes | aliases.keys()]
     if len(set(labels)) != len(labels):
         raise ValueError('airline_list_codes.json contains overlapping airline display codes')
     return aliases
 
 
-def list_flight_ident(aircraft, metadata):
-    """Shared LED/touchscreen labels: customize prefixes, preserving flight numbers."""
-    value = passenger_ident(aircraft, metadata)
+def list_flight_ident(aircraft, metadata, *, use_aliases=True):
+    """Format airline flight numbers with a local alias or a two-character IATA code."""
+    callsign = normalize_ident(aircraft.callsign)
+    registration = normalize_ident(metadata.registration)
     carrier = display_carrier(aircraft, metadata)
-    brand = AIRLINES.get(carrier)
-    if not brand or not brand.iata or military_service_for_flight(aircraft.callsign, carrier):
-        return value
-    match = re.fullmatch(re.escape(brand.iata) + r'([0-9][A-Z0-9]*)', value)
-    if match:
-        return airline_list_codes().get(brand.iata, brand.iata) + match[1]
-    return value
+    if military_service_for_flight(callsign, carrier):
+        return callsign or registration or aircraft.hex_id
+
+    commercial = LIST_FLIGHT_NUMBER.fullmatch(normalize_ident(metadata.marketed_ident))
+    if commercial and len(commercial[1]) == 2 and commercial[1] not in known_iata_codes():
+        commercial = None
+    if not commercial and is_registration_callsign(callsign, registration):
+        return callsign
+    match = commercial or LIST_FLIGHT_NUMBER.fullmatch(callsign)
+    if not match:
+        return callsign or registration or aircraft.hex_id
+
+    prefix, number = match.groups()
+    iata = airline_iata_codes().get(carrier)
+    if prefix in known_iata_codes() and (commercial or not iata):
+        if commercial and prefix != iata:
+            carrier = ''
+        iata = prefix
+    if use_aliases:
+        aliases = airline_list_codes()
+        iata = aliases.get(carrier) or aliases.get(iata, iata)
+    return iata + number if iata else registration or aircraft.hex_id
 
 
 def flight_aliases(aircraft, metadata=None):
     values = [aircraft.hex_id, aircraft.callsign]
     if metadata:
         values.extend([passenger_ident(aircraft, metadata), list_flight_ident(aircraft, metadata),
+                       list_flight_ident(aircraft, metadata, use_aliases=False),
                        metadata.marketed_ident, *metadata.codeshares])
     return {normalize_flight(value) for value in values if value}
 

@@ -40,6 +40,26 @@ from .presentation import single_flight_ident
 
 log = logging.getLogger(__name__)
 
+
+def api_error_size(error: str | None) -> int:
+    """Return the LED indicator width for the worker's sanitized error status."""
+    if not error:
+        return 0
+    detail = error.rsplit(': ', 1)[-1]
+    if detail in {
+        'TimeoutError', 'URLError', 'OSError', 'ConnectionError',
+        'ConnectionAbortedError', 'ConnectionRefusedError', 'ConnectionResetError',
+        'BrokenPipeError', 'RemoteDisconnected', 'IncompleteRead', 'gaierror',
+    }:
+        return 1
+    if detail.startswith('HTTP '):
+        status = detail[5:]
+        if status in {'408', '429'} or (len(status) == 3 and status.isdecimal()
+                                        and '500' <= status <= '599' and status not in {'501', '505'}):
+            return 1
+    return 2
+
+
 def draw_manufacturer_mark(
     matrix: Matrix, manufacturer: ManufacturerBrand, x: int, y: int,
     width: int, height: int,
@@ -588,7 +608,7 @@ class MatrixDisplay:
 
     brightness = 100.0
     status_color = None
-    api_problem = False
+    api_error_width = 0
     map_background_brightness = 100
     map_details = False
     position_stale_seconds = 60
@@ -599,13 +619,13 @@ class MatrixDisplay:
     last_lit_pixels = 0
 
     def render_matrix(self, matrix: Matrix) -> None:
-        if self.brightness != 100 or self.status_color is not None or self.api_problem:
+        if self.brightness != 100 or self.status_color is not None or self.api_error_width:
             output = Matrix()
             output.pixels = [list(row) for row in matrix.pixels]
             if self.status_color is not None:
                 output.rect(127, 0, 1, 1, self.status_color)
-            if self.api_problem:
-                output.rect(123, 0, 2, 2, (255, 0, 220))
+            if self.api_error_width:
+                output.rect(123, 0, self.api_error_width, self.api_error_width, (255, 0, 220))
             if self.brightness != 100:
                 factor = self.brightness / 100
                 output.pixels = [[tuple(round(channel * factor) for channel in color) for color in row]

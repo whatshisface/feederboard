@@ -61,9 +61,10 @@ same airline colors as the map. Routes render cached metadata immediately and
 update in the background when Airframes is configured. Automatic FR24 and
 FlightAware lookups in these views require `list_api_lookups` or
 `map_api_lookups` and follow the provider limits. Unknown
-endpoints stay labeled as unknown. Flight labels use the same custom airline
-abbreviations as the LED list, such as `SW123` and `JB456`. `screen_port` changes
-the local server port.
+endpoints stay labeled as unknown. The LED and touchscreen lists use two-character
+IATA airline prefixes from a bundled reference, with custom labels such as
+`SW123` and `JB456`. If an airline flight has no known prefix, the list shows its
+registration or aircraft hex ID. `screen_port` changes the local server port.
 
 With `scene: auto`, the screen alternates a full-screen map and the flight list,
 using `map_duration_seconds` and `list_duration_seconds`. Each map visit advances
@@ -345,8 +346,10 @@ The command reports imported counts and makes no external API calls.
 `--diagnose` reads local status/cache information without starting hardware or
 network requests. Runtime status is saved to `feederboard-status.json`.
 On the display, a red corner pixel means disconnected feed, amber means a quiet
-feed, and magenta means an enrichment error or exhausted result budget. For a
-blank screen, check `display`, brightness, operating hours, and browser overrides.
+feed, and magenta means an enrichment error or exhausted result budget.
+Temporary API failures use one magenta pixel. Other API errors and exhausted
+budgets use a larger marker. For a blank screen, check `display`, brightness,
+operating hours, and browser overrides.
 
 Developer architecture, tests, rendering rules, cache migrations, and historical
 repair procedures are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

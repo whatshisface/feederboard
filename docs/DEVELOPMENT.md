@@ -332,10 +332,11 @@ By default, the display rotates through single flights for 60 seconds, then show
 a 20-second north-up map of all currently tracked aircraft. Dots are colored by advertised carrier, and
 simplified Natural Earth coastline and US state outlines are drawn beneath
 them. The map is followed by a 20-second table of the five closest current
-flights. Its `IDENT`, `ROUTE`, `NM`, and `KFT` columns show the flight number with
-the known marketed carrier's readable list prefix (or ICAO when no IATA alias is known).
-The operating prefix is retained only when no translation is known; registration
-or Mode S hex is used when a callsign is unavailable. Other columns show the known IATA
+flights. Its `IDENT` column uses the marketed flight number when available, with
+a two-character IATA prefix from the bundled reference or a local display alias.
+When an airline flight lacks both, the list shows its registration or Mode S hex.
+Military callsigns and registration-based identities retain their usual format.
+The other columns, `ROUTE`, `NM`, and `KFT`, show the known IATA
 route, distance from the configured center in nautical miles, and altitude in
 thousands of feet. Each row uses the top-line accent color from that airline's
 single-flight display. All views share one carrier selection rule, including
@@ -352,10 +353,15 @@ The local [airline list-code table](../feederboard/core/assets/airline_list_code
 maps less intuitive IATA prefixes to custom two-letter labels: Southwest
 `WN` → `SW`, JetBlue `B6` → `JB`, Frontier `F9` → `FR`, Spirit `NK` → `SP`,
 Lufthansa `LH` → `LU`, Virgin Atlantic `VS` → `VA`, and Jazz `QK` → `JZ`.
-Unlisted codes, including `AA`, `UA`, `DL`, `FX`, and `AC`, remain unchanged.
-List labels are unique across the app's known IATA-coded airlines; they are not
-official IATA codes and may match codes used by airlines elsewhere. Edit this
-JSON asset and restart to adjust them. Shared `core.presentation.list_flight_ident()`
+Other IATA codes appear as assigned, including alphanumeric codes such as
+Allegiant's `G4`. The [offline airline reference](../feederboard/core/assets/airline_iata_codes.json)
+adds coverage for operators outside the built-in branding table. See the
+[asset sources and update instructions](../feederboard/core/assets/README.md#airline-designators).
+To add a local alias, edit the list-code table and restart. Keys can be IATA
+codes or three-letter ICAO designators. An ICAO alias takes precedence over an
+IATA alias, and can supply a label for an operator with no IATA designator.
+Aliases can coincide with official IATA codes outside the built-in branding
+table. Shared `core.presentation.list_flight_ident()`
 applies this table to LED list text and touchscreen flight labels, including the
 selected-flight panel. Airline logos/colors, LED single-flight formatting, LED
 control-panel diagnostics, and cached/provider identities retain their normal
@@ -704,8 +710,11 @@ python3 -m feederboard --scene map --map-radius-miles 60
 
 The feed indicator is hidden when connected with recent valid messages.
 Otherwise, a single pixel at the upper-right corner is amber for a connected feed
-with no recent valid messages, or red for a disconnected feed. A separate magenta indicator marks
-the latest enrichment error or exhausted result budget. Empty flight screens
+with no recent valid messages, or red for a disconnected feed. A separate magenta
+indicator marks the latest enrichment error or exhausted result budget. The
+LED renderer uses one pixel for timeouts, connection failures, HTTP rate limits,
+and retryable server errors. Authentication failures, exhausted budgets, and
+other errors use a 2×2 marker. Empty flight screens
 distinguish an offline receiver, no aircraft, and aircraft excluded by filters.
 The receiver preserves partial records across quiet periods and drops records
 larger than 4096 bytes. SBS ground flags `-1` and `1` both mean ground.

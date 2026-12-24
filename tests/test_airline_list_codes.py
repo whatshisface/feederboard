@@ -9,7 +9,10 @@ from feederboard.core.config import AppConfig
 from feederboard.led.display import draw_flight_list, flight_list_color, flight_list_values, Matrix
 from feederboard.core.identity import AIRLINES
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
-from feederboard.core.presentation import airline_list_codes, flight_aliases, flight_summary, list_flight_ident, normalize_flight, passenger_ident
+from feederboard.core.presentation import (
+    airline_list_codes, flight_aliases, flight_summary, known_iata_codes, list_flight_ident, normalize_flight,
+    passenger_ident,
+)
 from feederboard.led.presentation import single_flight_ident
 from feederboard.core.selection import FilteredTracker
 from feederboard.core.tracker import AircraftTracker
@@ -55,6 +58,28 @@ class AirlineListCodeTests(unittest.TestCase):
         self.assertEqual(list_flight_ident(aircraft, FlightMetadata('ACA', marketed_ident='ACA8539')), 'AC8539')
         self.assertEqual(list_flight_ident(aircraft, FlightMetadata('JZA', marketed_ident='QK539')), 'JZ539')
 
+    def test_bundled_reference_maps_carriers_without_a_built_in_brand(self):
+        for carrier, prefix in [('AAY', 'G4'), ('RPA', 'YX'), ('UCA', 'C5'), ('BMA', '2T'), ('VOS', 'N3')]:
+            with self.subTest(carrier=carrier):
+                aircraft = self.aircraft(carrier + '0034A')
+                metadata = FlightMetadata(carrier)
+                expected = prefix + '0034A'
+                self.assertEqual(flight_list_values(aircraft, 1, metadata)[0], expected)
+                self.assertEqual(flight_snapshot(aircraft, metadata, 1, 90, False, AppConfig())['flight'], expected)
+                self.assertEqual(passenger_ident(aircraft, metadata), carrier + '0034A')
+        self.assertEqual(list_flight_ident(self.aircraft('RPA1234'),
+                                           FlightMetadata('RPA', marketed_ident='G4567')), 'G4567')
+
+    def test_display_aliases_support_icao_only_operators_and_keep_official_pin_labels(self):
+        with patch('feederboard.core.presentation.airline_list_codes', return_value={'EJA': 'NJ', 'G4': 'AG'}):
+            aircraft = self.aircraft('EJA782')
+            self.assertEqual(list_flight_ident(aircraft, FlightMetadata('EJA')), 'NJ782')
+            aircraft = self.aircraft('AAY123')
+            self.assertEqual(flight_aliases(aircraft, FlightMetadata('AAY')),
+                             {'ABC123', 'AAY123', 'G4123', 'AG123'})
+        self.assertEqual(list_flight_ident(self.aircraft('EJA782'),
+                                           FlightMetadata('EJA', registration='N782QS')), 'N782QS')
+
     def test_only_list_text_changes_not_colors_summaries_or_metadata(self):
         aircraft = self.aircraft('SWA123')
         metadata = FlightMetadata('SWA', 'DCA', 'IAD', 'B738', marketed_ident='SWA456',
@@ -74,9 +99,10 @@ class AirlineListCodeTests(unittest.TestCase):
         self.assertEqual(asdict(metadata), before)
         self.assertEqual(color, AIRLINES['SWA'].accent)
 
-    def test_unknown_registrations_hex_and_tactical_callsigns_are_not_rewritten(self):
+    def test_unmapped_airlines_fall_back_without_rewriting_non_airline_idents(self):
         for callsign, carrier, expected in [('N123AB', 'SWA', 'N123AB'),
-                                             ('ZZZ123', 'ZZZ', 'ZZZ123'),
+                                             ('N3123', 'VOS', 'N3123'),
+                                             ('ZZZ123', 'ZZZ', 'ABC123'),
                                              ('B6123', 'RCH', 'B6123'),
                                              ('AF123', 'RCH', 'AF123'),
                                              ('BANNR58', 'RCH', 'BANNR58'),
@@ -97,6 +123,7 @@ class AirlineListCodeTests(unittest.TestCase):
         self.assertNotIn(normalize_flight('JB1234'), flight_aliases(aircraft, metadata))
 
     def test_invalid_or_colliding_asset_is_rejected(self):
+        known_iata_codes()
         for aliases in [{'WN': 'AA'}, {'WN': 'SW', 'B6': 'SW'}, {'WN': 'SWA'},
                         {'WN': 'sw'}, {'ZZ': 'ZZ'}, {'WN': 12}, []]:
             with self.subTest(aliases=aliases):

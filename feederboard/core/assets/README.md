@@ -24,6 +24,33 @@ To refresh the reference, download the upstream `airports.csv` and run
 JSON output as `feederboard/core/assets/airport_codes.json`. Review the data diff
 before replacing the bundled reference.
 
+## Airline designators
+
+`airline_iata_codes.json` is the offline list-mode reference. It pairs [ICAO
+designators (P230)](https://www.wikidata.org/wiki/Property:P230) with [IATA
+designators (P229)](https://www.wikidata.org/wiki/Property:P229) from Wikidata
+under CC0. The bundled export was retrieved December 24, 2026. Wikidata can
+retain old assignments. The generator omits ICAO codes with conflicting
+IATA values, adds [BermudAir](https://centreforaviation.com/data/profiles/airlines/bermudair-2t),
+and excludes [NetJets' recalled designator](https://www.avcodes.co.uk/details.asp?ID=30188).
+
+To refresh, export this query as SPARQL JSON from [Wikidata Query Service](https://query.wikidata.org/).
+
+```sparql
+SELECT DISTINCT ?icao ?iata WHERE {
+  ?airline wdt:P230 ?icao; wdt:P229 ?iata; p:P230 ?icaoClaim; p:P229 ?iataClaim.
+  ?icaoClaim ps:P230 ?icao.
+  ?iataClaim ps:P229 ?iata.
+  FILTER NOT EXISTS { ?icaoClaim pq:P582 ?end. FILTER(?end <= NOW()) }
+  FILTER NOT EXISTS { ?iataClaim pq:P582 ?end. FILTER(?end <= NOW()) }
+  FILTER NOT EXISTS { ?airline (wdt:P576|wdt:P3999) ?end. FILTER(?end <= NOW()) }
+}
+```
+
+Run `python3 scripts/build_airline_reference.py export.json` and save the
+output as `feederboard/core/assets/airline_iata_codes.json`. Review changes
+to existing pairs because airline designators can be reassigned.
+
 `ne_50m_coastline.geojson` is the 1:50m coastline dataset from
 [Natural Earth](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-coastline/).
 Natural Earth data is in the public domain. The file is used locally to draw

@@ -17,7 +17,7 @@ from .web import ControlServer
 from ..core.config import AppConfig, PANEL_CONFIG_KEYS, build_parser, load_config
 from ..core.identity import friends_logo_path
 from ..core.diagnostics import diagnose, write_status
-from .display import PanelDisplay, TerminalDisplay, build_frame, flight_list_color
+from .display import PanelDisplay, TerminalDisplay, api_error_size, build_frame, flight_list_color
 from ..core.runtime import (
     FlightTrackingSession, build_nearby_flights, cached_flight_metadata,
     cache_aircraft_metadata,
@@ -216,8 +216,8 @@ def _render_session(session, control, revision, shutdown, display):
         display.brightness = brightness_at(args) if effective['screen'] and scene != 'off' else 0
         age = feed['message_age_seconds']
         display.status_color = (None if age is not None and age < args.stale_seconds else (255, 170, 0)) if feed['connected'] else (220, 25, 20)
-        display.api_problem = bool(worker['last_error'])
-        decoration = (display.brightness, display.status_color, display.api_problem)
+        display.api_error_width = api_error_size(worker['last_error'])
+        decoration = (display.brightness, display.status_color, display.api_error_width)
         rendered = None
         if scene == 'off':
             key = (scene, decoration)

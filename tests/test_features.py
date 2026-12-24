@@ -8,7 +8,7 @@ from unittest.mock import patch
 from feederboard.led.app import run
 from feederboard.core.config import AppConfig
 from feederboard.core.diagnostics import diagnose, write_status
-from feederboard.led.display import Matrix, MatrixDisplay, draw_overview
+from feederboard.led.display import Matrix, MatrixDisplay, api_error_size, draw_overview
 from feederboard.core.models import Aircraft, utcnow
 from feederboard.led.preferences import brightness_at
 from feederboard.core.receiver import FeedHealth, replay_forever, replay_records
@@ -48,7 +48,7 @@ class DisplayPreferenceTests(unittest.TestCase):
         display = CaptureDisplay()
         display.brightness = 50
         display.status_color = (200, 0, 0)
-        display.api_problem = True
+        display.api_error_width = api_error_size('flightradar24: HTTP 401')
         source = Matrix()
         source.rect(0, 0, 128, 64, (100, 80, 60))
         display.render_matrix(source)
@@ -63,9 +63,28 @@ class DisplayPreferenceTests(unittest.TestCase):
         display.render_matrix(source)
         self.assertEqual(display.frames[-1].pixels[0][127], (100, 80, 60))
         self.assertEqual(display.frames[-1].pixels[0][123], (255, 0, 220))
-        display.api_problem = False
+        display.api_error_width = api_error_size(None)
         display.render_matrix(source)
         self.assertEqual(display.frames[-1].pixels, source.pixels)
+
+    def test_api_error_overlay_uses_one_pixel_for_transient_failures(self):
+        display = CaptureDisplay()
+        display.status_color = (200, 0, 0)
+        for error, pixels in (
+            ('Airframes: TimeoutError', 1),
+            ('flightradar24: URLError', 1),
+            ('FR24 usage check failed: HTTP 503', 1),
+            ('Airframes: HTTP 429', 1),
+            ('flightaware: HTTP 403', 4),
+            ('result budget reached', 4),
+            (None, 0),
+        ):
+            with self.subTest(error=error):
+                display.api_error_width = api_error_size(error)
+                display.render_matrix(Matrix())
+                frame = display.frames[-1]
+                self.assertEqual(sum(row.count((255, 0, 220)) for row in frame.pixels), pixels)
+                self.assertEqual(frame.pixels[0][127], (200, 0, 0))
 
     def test_map_details_add_trail_without_heading_or_labels(self):
         aircraft = Aircraft('ABC123', utcnow(), latitude=39.0, longitude=-77.0,
