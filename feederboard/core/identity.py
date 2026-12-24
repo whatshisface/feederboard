@@ -341,10 +341,3 @@ def military_logo(
 ) -> tuple[int, int, tuple[RGB, ...]] | None:
     """Load a bundled service logo when one is available."""
     return _load_png_logo(service.logo_path) if service and service.logo_path else None
-
-
-def flight_number(callsign: str | None, fallback: str) -> str:
-    """Remove an operator prefix when its ICAO logo identifies the carrier."""
-    value = (callsign or "").strip().upper()
-    prefix = value[:3]
-    return value[3:] if len(value) > 3 and operator_logo(prefix) else value or fallback

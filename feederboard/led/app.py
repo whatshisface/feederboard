@@ -13,14 +13,11 @@ import time
 
 from ..core.control import ControlState
 from .web import ControlServer
-from ..core.config import AppConfig, PANEL_CONFIG_KEYS, build_parser, parse_config_args
+from ..core.config import AppConfig, PANEL_CONFIG_KEYS, parse_config_args
 from ..core.identity import friends_logo_path
 from ..core.diagnostics import diagnose, write_status
 from .display import PanelDisplay, TerminalDisplay, api_error_size, build_frame, flight_list_color
-from ..core.runtime import (
-    FlightTrackingSession, build_nearby_flights, cached_flight_metadata,
-    cache_aircraft_metadata,
-)
+from ..core.runtime import FlightTrackingSession, cached_flight_metadata
 from .preferences import brightness_at
 from ..core.presentation import flight_summary
 from .scenes import FlightRotation, FlightListSnapshot, OverviewZoomRotation, SceneRotation, ranked_list_rows

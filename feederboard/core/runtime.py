@@ -43,11 +43,6 @@ def submit_aircraft(loader, aircraft):
         loader.submit(flight.callsign, fallback, flight.hex_id)
 
 
-def build_nearby_flights(tracker, resolver, latitude, longitude, count=None):
-    return [(aircraft, distance, cached_flight_metadata(aircraft, resolver))
-            for aircraft, distance in tracker.closest(latitude, longitude, count)]
-
-
 @dataclass(frozen=True)
 class TrackedFlight:
     """A positioned flight with cached identity and observer-relative geometry."""

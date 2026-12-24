@@ -280,23 +280,6 @@ class AirportCodeResolver:
         self._database.put_airport(code, iata, name)
         return iata
 
-    def backfill_missing_names(self) -> tuple[int, int]:
-        """Refresh only cached airports without names; return attempted/saved."""
-        missing = self._database.airports_missing_names()
-        saved = 0
-        for code in missing:
-            self.refresh(code)
-            metadata = self._database.get_airport_metadata(code)
-            saved += bool(metadata and metadata[1])
-        return len(missing), saved
-
-
-def marketed_icao_from_response(payload: dict[str, Any]) -> str | None:
-    """Backward-compatible helper for the carrier-only part of a lookup."""
-    metadata = metadata_from_response(payload, "")
-    return metadata.marketing_icao or None
-
-
 
 class FlightProviders:
     def __init__(self, fr24_key, flightaware_key, airports, transport):

@@ -7,9 +7,10 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from feederboard.core.marketing import (
-    AirportCodeResolver, CacheDatabase, MarketingCarrierResolver,
-    metadata_from_flightradar_response, metadata_from_response,
+from feederboard.core.cache import CacheDatabase
+from feederboard.core.marketing import MarketingCarrierResolver
+from feederboard.core.providers import (
+    AirportCodeResolver, metadata_from_flightradar_response, metadata_from_response,
 )
 from feederboard.core.models import FlightMetadata
 
@@ -260,27 +261,6 @@ class MarketingTests(unittest.TestCase):
         )
         self.assertEqual(resolver.cached_or_fallback("RPA123", "RPA").marketing_icao, "RPA")
         resolver.close()
-
-    def test_airport_name_backfill_only_calls_missing_rows(self):
-        database = CacheDatabase(":memory:")
-        database.put_airport("KDCA", "DCA")
-        database.put_airport("KLGA", "LGA", "LaGuardia")
-        resolver = AirportCodeResolver("fr24-token", database)
-        with patch(
-            "feederboard.core.providers.urlopen",
-            return_value=StringIO(json.dumps({
-                "icao": "KDCA", "iata": "DCA", "name": "Reagan National",
-            })),
-        ) as open_url:
-            attempted, saved = resolver.backfill_missing_names()
-
-        self.assertEqual((attempted, saved), (1, 1))
-        self.assertEqual(open_url.call_count, 1)
-        self.assertEqual(
-            database.get_airport_metadata("KDCA"),
-            ("DCA", "Reagan National"),
-        )
-        database.close()
 
     def test_aircraft_metadata_is_cached_permanently_by_icao(self):
         with TemporaryDirectory() as directory:

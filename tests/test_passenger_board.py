@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from feederboard.core.cache import CacheDatabase
-from feederboard.led.app import _run_session, build_nearby_flights, build_overview_aircraft, map_enrichment_candidates
+from feederboard.led.app import _run_session, build_overview_aircraft, map_enrichment_candidates
 from feederboard.core.control import ControlState
 from feederboard.core.config import AppConfig, build_parser
 from feederboard.led.display import (
@@ -19,6 +19,7 @@ from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.presentation import airline_ident, display_carrier, flight_summary, normalize_flight, passenger_ident, route_label
 from feederboard.core.identity import AIRLINES, airline_display_color
 from feederboard.core.providers import AirportCodeResolver, metadata_from_response, metadata_from_flightradar_response
+from feederboard.core.runtime import cached_flight_metadata
 from feederboard.core.selection import FilteredTracker
 from feederboard.core.tracker import AircraftTracker
 from feederboard.led.presentation import led_route
@@ -128,8 +129,7 @@ class PassengerBoardTests(unittest.TestCase):
                 tracker = AircraftTracker()
                 tracker.update(aircraft)
                 with patch('feederboard.core.providers.urlopen') as network:
-                    rows = build_nearby_flights(tracker, resolver, 39, -77)
-                    metadata = rows[0][2]
+                    metadata = cached_flight_metadata(aircraft, resolver)
                     self.assertEqual(flight_list_values(aircraft, 0, metadata)[0], prefix + number)
                     self.assertEqual(flight_summary(aircraft, metadata)['airline'], AIRLINES[carrier].name)
                     self.assertEqual(flight_summary(aircraft, metadata)['flight'], prefix + number)

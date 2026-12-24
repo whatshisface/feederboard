@@ -15,7 +15,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from ..core import AppConfig, FlightTrackingSession, bearing_deg, distance_nm
+from ..core import FlightTrackingSession, bearing_deg, distance_nm
 from ..core.config import parse_config_args
 from ..core.control import ControlState
 from ..core.airports import airport_city

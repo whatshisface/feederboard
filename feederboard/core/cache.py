@@ -209,14 +209,6 @@ class CacheDatabase:
         )
         self._connection.commit()
 
-    def airports_missing_names(self) -> list[str]:
-        return [
-            str(row[0]) for row in self._connection.execute(
-                """SELECT icao FROM airport_metadata
-                   WHERE name IS NULL OR trim(name) = '' ORDER BY icao"""
-            )
-        ]
-
     def get_aircraft(self, icao: str) -> tuple[str | None, str | None] | None:
         row = self._connection.execute(
             "SELECT aircraft_type, registration FROM aircraft_metadata WHERE icao = ? AND verified = 1",

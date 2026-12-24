@@ -3,15 +3,17 @@ import unittest
 from unittest.mock import patch
 
 from feederboard.led.display import (
-    AIRLINES, AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_CENTER, MAP_OUTLINE,
-    MILITARY_SERVICES, Matrix, WHITE,
-    airline_for_callsign,
+    AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_CENTER, MAP_OUTLINE,
+    Matrix, WHITE,
     build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
-    draw_matrix, draw_overview, flight_list_color, flight_list_values, flight_number,
+    draw_matrix, draw_overview, flight_list_color, flight_list_values,
     intense_map_color,
+    state_boundary_polylines,
+)
+from feederboard.core.identity import (
+    AIRLINES, MILITARY_SERVICES, airline_for_callsign,
     manufacturer_for_aircraft_type, manufacturer_logo, marketing_icao,
     military_logo, military_service_for_flight, operator_logo,
-    state_boundary_polylines,
 )
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.presentation import aircraft_type_label, aircraft_type_labels
@@ -21,12 +23,6 @@ class DisplayTests(unittest.TestCase):
     def test_resolves_icao_prefix_case_insensitively(self):
         self.assertEqual(airline_for_callsign("dal123").name, "Delta Air Lines")
         self.assertEqual(airline_for_callsign("ZZZ123").wordmark, "FLIGHT")
-
-    def test_hides_icao_prefix_from_flight_number(self):
-        self.assertEqual(flight_number("AAL123", "ABC123"), "123")
-        self.assertEqual(flight_number("VIR21K", "ABC123"), "21K")
-        self.assertEqual(flight_number("ZZZ123", "ABC123"), "ZZZ123")
-        self.assertEqual(flight_number("N123AB", "ABC123"), "N123AB")
 
     def test_single_view_uses_large_number_without_prefix_when_logo_is_shown(self):
         cases = [('AAL100', 'AAL', None, '100'),

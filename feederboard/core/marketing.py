@@ -5,7 +5,7 @@ from dataclasses import replace
 import time
 
 from .airframes import Airframes
-from .cache import (CACHE_VERSION, DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS,
+from .cache import (DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS,
                     SHORT_FLIGHT_CACHE_SECONDS, CacheDatabase)
 from .identity import REGISTRATION_CALLSIGN, marketing_icao
 from .models import FlightMetadata
@@ -13,12 +13,7 @@ from .airports import airport_override, route_quality
 from .presentation import normalize_ident
 from .credit_usage import CreditUsage
 from .flightaware_usage import FlightAwareUsage, SPEND_LIMIT_REASONS
-from .providers import (
-    AirportCodeResolver, ApiTransport, FlightProviders,
-    marketed_icao_from_response, metadata_from_flightradar_response, metadata_from_response,
-)
-
-DISK_CACHE_SECONDS = DEFAULT_FLIGHT_CACHE_SECONDS
+from .providers import AirportCodeResolver, ApiTransport, FlightProviders
 
 
 def complete_route(metadata):
@@ -35,7 +30,7 @@ class MarketingCarrierResolver:
                  cache_database_path: str = DEFAULT_CACHE_DATABASE,
                  cache_seconds: float = 30,
                  flightradar_enabled: bool = True, flightaware_enabled: bool = True,
-                 flight_cache_seconds: float = DISK_CACHE_SECONDS,
+                 flight_cache_seconds: float = DEFAULT_FLIGHT_CACHE_SECONDS,
                  api_hourly_limit: int = 0, api_daily_limit: int = 0, request_allowed=None,
                  check_credit_usage: bool = False, credit_check_session: str = "",
                  airport_overrides=None, flightaware_daily_limit_usd=1.0,

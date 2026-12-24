@@ -14,7 +14,7 @@ QUICK = {
                    'led_pwm_bits', 'led_pwm_dither_bits', 'led_rp1_pio', 'led_show_refresh_rate'},
 }
 
-# The same fields are accepted by all three launchers for compatibility.
+# All three launchers share one configuration schema.
 # The full reference identifies settings specific to a particular frontend.
 GROUPS = {
     'Configuration and receiver': {

@@ -27,14 +27,13 @@ AIRPORT_MARKER: RGB = (255, 255, 255)
 AIRPORT_RUNWAY_SCALE = 1.6
 
 
-from .canvas import Matrix, FONT
+from .canvas import Matrix
 from ..core.identity import (
-    AIRLINES, UNKNOWN_AIRLINE, LOGO_ROOT, ASSET_DIRECTORY, COASTLINE_PATH,
-    STATE_BOUNDARIES_PATH, MAJOR_AIRPORT_RUNWAYS_PATH, MARKETING_CARRIERS,
-    MANUFACTURERS, MILITARY_SERVICES, AirlineBrand, ManufacturerBrand, MilitaryService,
-    airline_for_callsign, marketing_icao, military_service_for_flight,
+    COASTLINE_PATH, STATE_BOUNDARIES_PATH, MAJOR_AIRPORT_RUNWAYS_PATH,
+    AirlineBrand, ManufacturerBrand, MilitaryService,
+    airline_for_callsign, military_service_for_flight,
     manufacturer_for_aircraft_type, operator_logo, manufacturer_logo,
-    military_logo, flight_number,
+    military_logo,
     airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
 )
 from ..core.presentation import aircraft_type_label, display_carrier

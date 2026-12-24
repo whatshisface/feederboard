@@ -4,16 +4,14 @@ import unittest
 import time
 from unittest.mock import Mock
 
-from feederboard.led.app import (
-    FlightListSnapshot, FlightRotation,
-    OverviewZoomRotation, SceneRotation, build_nearby_flights,
-    build_overview_aircraft, build_parser, cache_aircraft_metadata,
-)
-from feederboard.led.display import AIRLINES
+from feederboard.led.app import build_overview_aircraft
+from feederboard.led.scenes import FlightListSnapshot, FlightRotation, OverviewZoomRotation, SceneRotation
+from feederboard.core.identity import AIRLINES
+from feederboard.core.runtime import cache_aircraft_metadata, cached_flight_metadata
 from feederboard.core.marketing import MarketingCarrierResolver
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.tracker import AircraftTracker
-from feederboard.core.config import AppConfig
+from feederboard.core.config import AppConfig, build_parser
 from feederboard.core.selection import FilteredTracker
 
 
@@ -70,7 +68,6 @@ class FlightRotationTests(unittest.TestCase):
         during_dwell, _ = rotation.choose(tracker, 0, 0, 1, 10, now=5)
         self.assertEqual(during_dwell.hex_id, "FIRST")
         self.assertEqual(during_dwell.altitude_ft, 2000)
-        self.assertTrue(rotation.is_dwelling(now=5))
 
         after_dwell, _ = rotation.choose(tracker, 0, 0, 1, 10, now=10)
         self.assertEqual(after_dwell.hex_id, "CLOSER")
@@ -123,14 +120,6 @@ class EmptyFeedReconnectTests(unittest.TestCase):
         self.assertIsNone(policy.next_retry)
         self.assertTrue(policy.update(False, now=21))
         self.assertEqual(policy.next_retry, 81)
-
-    def test_limits_wait_to_the_next_retry(self):
-        policy = EmptyFeedReconnect()
-        policy.update(True, now=0)
-        policy.update(False, now=10)
-
-        self.assertEqual(policy.limit_deadline(100), 70)
-        self.assertEqual(policy.limit_deadline(50), 50)
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -228,42 +217,17 @@ class NearbyFlightTests(unittest.TestCase):
         marketing.resolve.assert_not_called()
         self.assertEqual(result.registration, "N152TA")
 
-    def test_uses_closest_order_and_cached_metadata_without_api_calls(self):
-        tracker = AircraftTracker()
-        tracker.update(Aircraft(
-            "FAR123", utcnow(), callsign="AAL200",
-            latitude=0.2, longitude=0.2,
-        ))
-        tracker.update(Aircraft(
-            "NEAR12", utcnow(), callsign="AAL100",
-            latitude=0.01, longitude=0.01,
-        ))
-        marketing = Mock()
-        marketing.cached_or_fallback.side_effect = lambda callsign, fallback, icao: (
-            FlightMetadata(fallback, "DCA", "LGA", "B38M", "N12345")
-        )
-
-        flights = build_nearby_flights(tracker, marketing, 0, 0)
-
-        self.assertEqual([flight[0].hex_id for flight in flights], ["NEAR12", "FAR123"])
-        self.assertEqual(flights[0][2].registration, "N12345")
-        marketing.resolve.assert_not_called()
-
     def test_uses_local_marketing_mapping_as_cache_fallback(self):
-        tracker = AircraftTracker()
-        tracker.update(Aircraft(
-            "ABC123", utcnow(), callsign="ENY1234",
-            latitude=0.01, longitude=0.01,
-        ))
+        aircraft = Aircraft("ABC123", utcnow(), callsign="ENY1234")
         marketing = Mock()
         marketing.cached_or_fallback.side_effect = (
             lambda callsign, fallback, icao: FlightMetadata(fallback)
         )
 
-        flights = build_nearby_flights(tracker, marketing, 0, 0)
+        metadata = cached_flight_metadata(aircraft, marketing)
 
         marketing.cached_or_fallback.assert_called_once_with("ENY1234", "AAL", "ABC123")
-        self.assertEqual(flights[0][2].marketing_icao, "AAL")
+        self.assertEqual(metadata.marketing_icao, "AAL")
         marketing.resolve.assert_not_called()
 
     def test_background_loader_resolves_without_blocking_submitter(self):

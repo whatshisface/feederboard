@@ -35,11 +35,6 @@ class EmptyFeedReconnect:
             return True
         return False
 
-    def limit_deadline(self, deadline: float) -> float:
-        if self.next_retry is None:
-            return deadline
-        return min(deadline, self.next_retry)
-
 
 @dataclass
 class FeedHealth:

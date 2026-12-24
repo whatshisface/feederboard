@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from feederboard.led.app import build_parser, run
-from feederboard.core.config import AppConfig, PANEL_CONFIG_KEYS, load_config
+from feederboard.led.app import run
+from feederboard.core.config import AppConfig, PANEL_CONFIG_KEYS, build_parser, load_config
 from feederboard.core.control import ControlState
 from feederboard.led.display import (
     Matrix, PanelDisplay, TerminalDisplay, build_frame, draw_flight_list, draw_matrix, draw_overview,

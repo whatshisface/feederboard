@@ -104,9 +104,6 @@ class FlightRotation:
         self.deadline = now + dwell_seconds
         return chosen
 
-    def is_dwelling(self, now: float) -> bool:
-        return self.current is not None and now < self.deadline
-
     def next_aircraft(self, tracker: AircraftTracker) -> Aircraft | None:
         """Prefetch the next ranked flight only while it remains eligible."""
         return tracker.aircraft(self.following_id) if self.following_id else None
