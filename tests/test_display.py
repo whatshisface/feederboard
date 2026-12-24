@@ -67,13 +67,32 @@ class DisplayTests(unittest.TestCase):
                             groundspeed_kts=0, track_deg=0, vertical_rate_fpm=0)
         matrix = draw_matrix(build_frame(aircraft, 0, aircraft_type='C25A'))
         expected = Matrix()
-        expected.compact_text(46, 6, 'N414DH', WHITE, scale=2)
+        expected.text(46, 8, 'N414DH', WHITE)
         self.assertEqual([row[46:99] for row in matrix.pixels[3:31]],
                          [row[46:99] for row in expected.pixels[3:31]])
         for y in (46, 55):
             for x in (4, 68):
                 self.assertTrue(any(pixel != BLACK for row in matrix.pixels[y:y+7]
                                     for pixel in row[x+54:x+59]))
+
+    def test_registration_uses_large_flight_number_font_when_space_allows(self):
+        aircraft = Aircraft('ABC123', utcnow())
+        for registration, aircraft_type, x, y in [('N1DS', 'C25A', 46, 4),
+                                                  ('N414DH', None, 15, 15)]:
+            with self.subTest(registration=registration):
+                frame = build_frame(aircraft, 4, registration=registration, aircraft_type=aircraft_type)
+                expected = Matrix()
+                expected.text(x, y, registration, WHITE, scale=2)
+                self.assertEqual([row[x:99] for row in draw_matrix(frame).pixels[3:30]],
+                                 [row[x:99] for row in expected.pixels[3:30]])
+
+    def test_long_flight_number_keeps_its_font_even_with_cached_registration(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL1234A')
+        matrix = draw_matrix(build_frame(aircraft, 4, registration='N414DH'))
+        expected = Matrix()
+        expected.compact_text(46, 6, '1234A', WHITE, scale=2)
+        self.assertEqual([row[46:99] for row in matrix.pixels[3:20]],
+                         [row[46:99] for row in expected.pixels[3:20]])
 
     def test_single_flight_frame_keeps_cached_registration_as_identifier(self):
         aircraft = Aircraft("ABC123", utcnow())

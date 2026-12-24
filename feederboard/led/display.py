@@ -35,7 +35,7 @@ from ..core.identity import (
     airline_for_callsign, marketing_icao, military_service_for_flight,
     manufacturer_for_aircraft_type, operator_logo, manufacturer_logo,
     military_logo, flight_number,
-    airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
+    airline_display_color, friends_logo, is_registration_callsign, FRIEND_COLOR, PRIORITY_COLOR,
 )
 from ..core.presentation import display_carrier
 from .presentation import flight_list_identifier, led_route, single_flight_ident
@@ -192,18 +192,24 @@ def draw_bearing_arrow(
                 matrix.blend(x, y, color, covered / sample_count)
 
 
-def _draw_identity(matrix, flight, fallback, route, aircraft_type, *, has_mark, distance_x):
+def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
     """Reserve the right edge for the bearing arrow and its distance."""
     left = 46 if has_mark else 2
     width = 99 - left
     # A compact glyph takes four pixels including spacing.
     if len(flight) * 4 - 1 > width:
-        flight = fallback
-    # Pick the largest complete typeface that fits the identifier.
+        flight = frame.registration or frame.aircraft.hex_id
+        if len(flight) * 4 - 1 > width:
+            flight = frame.aircraft.hex_id
+    aircraft_type = frame.aircraft_type
+    registration = is_registration_callsign(flight, frame.registration)
+    # Doubled compact letters obscure the distinguishing strokes of a registration.
     for draw, advance, height, scale in (
         (matrix.text, 6, 7, 2), (matrix.compact_text, 4, 5, 2),
         (matrix.text, 6, 7, 1), (matrix.compact_text, 4, 5, 1),
     ):
+        if registration and draw == matrix.compact_text and scale == 2:
+            continue
         size = (advance * len(flight) - 1) * scale
         if size <= width:
             x = left if has_mark else left + (width - size) // 2
@@ -259,7 +265,6 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     friend_image = friends_logo(frame.friend_logo)
     flight = single_flight_ident(aircraft, metadata, display_icao if logo and friend_image is None else None)
     has_mark = bool(friend_image or service or logo or manufacturer)
-    fallback = frame.registration if frame.registration and len(frame.registration) <= 13 else aircraft.hex_id
     route = led_route(frame.origin, frame.destination, airport_overrides)
     color = _brighten_accent(service.accent if service else airline_display_color(display_icao, color_overrides))
     arrow_radius = 14
@@ -280,8 +285,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     draw_bearing_arrow(
         matrix, arrow_x, 16, frame.bearing_deg, color, radius=arrow_radius,
     )
-    _draw_identity(matrix, flight, fallback, route, frame.aircraft_type,
-                   has_mark=has_mark, distance_x=distance_x)
+    _draw_identity(matrix, flight, frame, route, has_mark=has_mark, distance_x=distance_x)
     matrix.text(distance_x, 31, distance, color)
     matrix.rect(0, 42, matrix.width, 1, brand.primary)
     _draw_metric(matrix, 4, 46, 'ALT', aircraft.altitude_ft, ',')
