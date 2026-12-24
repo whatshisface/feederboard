@@ -6,7 +6,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from feederboard.led.app import _run_session, build_nearby_flights
+from feederboard.led.app import _run_session, ranked_list_rows
 from feederboard.core.config import AppConfig
 from feederboard.core.control import ControlState
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
@@ -24,6 +24,16 @@ def flights(count, now=None):
 
 
 class ListPagingTests(unittest.TestCase):
+    def test_cached_registration_outranks_hex_but_never_overrides_priority(self):
+        nearby = [(Aircraft(f'ABC00{i}', utcnow(), callsign=call), i)
+                  for i, call in enumerate([None, None, 'N1DS', None, 'AAL123'])]
+        def metadata(aircraft):
+            return FlightMetadata('', registration='N123AB' if aircraft.hex_id == 'ABC003' else None)
+        for limit in (3, 5):
+            rows = ranked_list_rows(nearby, metadata, limit, {'ABC000': 'friend'})
+            self.assertEqual([a.hex_id for a, _, _ in rows],
+                             ['ABC000', 'ABC002', 'ABC003', 'ABC004', 'ABC001'][:limit])
+
     def test_every_page_is_full_and_all_flights_are_shown_without_duplicates_within_a_page(self):
         for count in range(26):
             with self.subTest(count=count):
@@ -161,13 +171,13 @@ class ListPagingTests(unittest.TestCase):
             worker.snapshot.return_value = {'last_error': None, 'alive': False}
             worker.drain.return_value = False
             def snapshot_rows(*args, **kwargs):
-                rows = build_nearby_flights(*args, **kwargs)
+                rows = ranked_list_rows(*args, **kwargs)
                 tracker.update(Aircraft('ABC001', utcnow(), on_ground=True))
                 return rows
             with patch('feederboard.core.runtime.AircraftTracker', return_value=tracker), \
                  patch('feederboard.core.runtime.MetadataLoader', return_value=worker), \
                  patch('feederboard.core.runtime.receive_forever'), \
-                 patch('feederboard.led.app.build_nearby_flights', side_effect=snapshot_rows), \
+                 patch('feederboard.led.app.ranked_list_rows', side_effect=snapshot_rows), \
                  patch('feederboard.core.providers.urlopen') as network:
                 self.assertEqual(_run_session(config, ControlState(config), 0, threading.Event(), CaptureDisplay()), 0)
                 network.assert_not_called()

@@ -50,7 +50,8 @@ priority flights, and SQLite cache as the LED app. Run the local server:
 ```
 
 Open `http://127.0.0.1:8081/` on the Pi. The dark departure-style board adapts to
-screen size, with priority flights first and remaining flights nearest first.
+screen size. Both lists put friends and priority flights first, then identified
+flights by distance. Aircraft known only by their hex ID come last.
 It shows cities and airport names, flight numbers, altitude (ft), ground speed
 (knots), and distance (NM). Pages advance every 12 seconds
 (`screen_page_seconds`), restarting at page one each time the list returns.
@@ -201,12 +202,17 @@ Use `--config PATH` for a different file. CLI options override YAML values; run
 `map_background_brightness` is configured through YAML or the browser, without a
 CLI flag.
 
+Single-flight mode favors nearby identified aircraft. A logo, aircraft type
+and route give a flight a small advantage over others at similar distances.
+The board always shows actual distance. Pins, friends and priorities take
+precedence.
+
 | Settings | What to change |
 | --- | --- |
 | `host`, `port`, `latitude`, `longitude` | SBS receiver and the location used for distance, bearing, and map center. |
 | `scene` | `auto` rotates **single → map → list**; `single`, `map`, or `list` selects one view. |
 | `single_duration_seconds`, `map_duration_seconds`, `list_duration_seconds` | Phase durations; defaults are 60, 20, and 20 seconds. Set a duration to `0` to skip that phase. |
-| `single_dwell_seconds`, `closest_count` | Time per flight (default 10 seconds) and number of nearest flights to rotate through (default 5). |
+| `single_dwell_seconds`, `closest_count` | Time per flight (default 10 seconds) and number of nearby flights to rotate through (default 5). |
 | `list_page_count` | Maximum five-flight pages; default 4, sharing the list phase's duration. |
 | `map_radius_miles`, `map_zoom_levels` | Horizontal map radius in statute miles (default 200); zoom multipliers default to `[1, 2, 3]`. |
 | `brightness`, `night_enabled`, `night_brightness`, `night_start`, `night_end` | Output brightness, 0–100%, and optional local-time night dimming. |

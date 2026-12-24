@@ -77,6 +77,12 @@ setTimeout(async () => {
   const detail=()=>document.getElementById('flight-detail');
   const scene=(mode,visit=0)=>{interactionUntil=0;heldScene=null;data.scene=mode==='map'?{mode,visit,zoom:5,radius_miles:50}:{mode,visit};render();};
   const click=(target,x=0,y=0)=>target.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:x,clientY:y}));
+  const firstLabel=data.flights[0].flight,secondLabel=data.flights[1].flight;
+  data.flights[0].flight='ABC000';data.flights[1].flight='ABC001';
+  const ordered=listFlights();
+  check('priority hex stays first and ordinary hex moves last without changing map order',
+        ordered[0].hex_id==='ABC000'&&ordered.at(-1).hex_id==='ABC001'&&data.flights[1].hex_id==='ABC001');
+  data.flights[0].flight=firstLabel;data.flights[1].flight=secondLabel;
   const initialRows=rows().length;
   check('initial panel hidden',!selected()&&detail().hidden);
   row('ABC000').click();

@@ -2,7 +2,7 @@
 import re
 
 from ..core.airports import airport_label
-from ..core.presentation import airline_ident, normalize_flight, normalize_ident, passenger_ident
+from ..core.presentation import airline_ident, list_flight_ident, normalize_flight, normalize_ident, passenger_ident
 
 
 def led_route(origin, destination, overrides=None, *, list_mode=False):
@@ -23,6 +23,15 @@ def led_route(origin, destination, overrides=None, *, list_mode=False):
     if destination:
         return '→' + destination
     return ''
+
+
+def flight_list_identifier(aircraft, metadata):
+    """Choose a whole identifier within the LED list's ten compact glyphs."""
+    identifier = list_flight_ident(aircraft, metadata)
+    if len(identifier) <= 10:
+        return identifier
+    registration = metadata.registration
+    return registration if registration and len(registration) <= 10 else aircraft.hex_id
 
 
 def single_flight_ident(aircraft, metadata, logo_carrier=None):

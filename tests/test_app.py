@@ -13,9 +13,50 @@ from feederboard.led.display import AIRLINES
 from feederboard.core.marketing import MarketingCarrierResolver
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.tracker import AircraftTracker
+from feederboard.core.config import AppConfig
+from feederboard.core.selection import FilteredTracker
 
 
 class FlightRotationTests(unittest.TestCase):
+    def test_local_details_only_outweigh_small_distances_and_prefetch_is_stable(self):
+        tracker = AircraftTracker()
+        for i, (call, lat) in enumerate([(None, .01), ('N1DS', .1), ('AAL123', .11), ('DAL123', .25)]):
+            tracker.update(Aircraft(f'ABC00{i}', utcnow(), callsign=call, latitude=lat, longitude=0))
+        selected = FilteredTracker(tracker, AppConfig())
+        def cached(aircraft):
+            if aircraft.callsign in ('AAL123', 'DAL123'):
+                return FlightMetadata(aircraft.callsign[:3], 'DCA', 'JFK', 'B738')
+            return FlightMetadata('')
+        metadata = Mock(side_effect=cached)
+        rotation = FlightRotation(metadata_for=metadata)
+        chosen, distance = rotation.choose(selected, 0, 0, 2, 10, now=0)
+        self.assertEqual(chosen.callsign, 'AAL123')
+        self.assertAlmostEqual(distance, 6.6, delta=.05)
+        self.assertEqual(rotation.next_aircraft(selected).callsign, 'N1DS')
+        self.assertEqual(rotation.choose(selected, 0, 0, 2, 10, now=1)[0], chosen)
+        self.assertEqual(metadata.call_count, 3)
+        self.assertEqual(rotation.choose(selected, 0, 0, 2, 10, now=10)[0].callsign, 'N1DS')
+
+    def test_single_rotation_uses_cached_registration_or_falls_back_to_hex(self):
+        tracker = AircraftTracker()
+        for i in range(2):
+            tracker.update(Aircraft(f'ABC00{i}', utcnow(), latitude=.01 + i, longitude=0))
+        selected = FilteredTracker(tracker, AppConfig())
+        rotation = FlightRotation(metadata_for=lambda a: FlightMetadata(''))
+        self.assertEqual(rotation.choose(selected, 0, 0, 1, 10, 0)[0].hex_id, 'ABC000')
+        rotation.metadata_for = lambda a: FlightMetadata('', registration='N1DS' if a.hex_id == 'ABC001' else None)
+        self.assertEqual(rotation.choose(selected, 0, 0, 2, 10, 10)[0].hex_id, 'ABC001')
+        self.assertEqual(rotation.choose(selected, 0, 0, 2, 10, 20)[0].hex_id, 'ABC001')
+
+    def test_priority_hex_flights_can_exceed_the_single_rotation_limit(self):
+        tracker = AircraftTracker()
+        for i, call in enumerate(['AAL123', None, None]):
+            tracker.update(Aircraft(f'ABC00{i}', utcnow(), callsign=call, latitude=.01+i, longitude=0))
+        selected = FilteredTracker(tracker, AppConfig(priority_flights=('ABC001', 'ABC002')))
+        rotation = FlightRotation(metadata_for=lambda a: FlightMetadata(''))
+        self.assertEqual(rotation.choose(selected, 0, 0, 1, 10, 0)[0].hex_id, 'ABC001')
+        self.assertEqual(rotation.choose(selected, 0, 0, 1, 10, 10)[0].hex_id, 'ABC002')
+
     def test_keeps_current_flight_for_full_dwell_and_refreshes_its_data(self):
         tracker = AircraftTracker()
         tracker.update(Aircraft("FIRST", utcnow(), latitude=0.1, longitude=0.1, altitude_ft=1000))
@@ -47,7 +88,7 @@ class FlightRotationTests(unittest.TestCase):
         rotation = FlightRotation()
 
         current, _ = rotation.choose(tracker, 0, 0, 2, 10, now=0)
-        next_aircraft = rotation.next_aircraft(tracker, 0, 0, 2)
+        next_aircraft = rotation.next_aircraft(tracker)
         after_dwell, _ = rotation.choose(tracker, 0, 0, 2, 10, now=10)
 
         self.assertEqual(current.hex_id, "FIRST")

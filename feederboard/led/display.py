@@ -34,8 +34,8 @@ from ..core.identity import (
     military_logo, flight_number,
     airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
 )
-from ..core.presentation import display_carrier, list_flight_ident
-from .presentation import led_route, single_flight_ident
+from ..core.presentation import display_carrier
+from .presentation import flight_list_identifier, led_route, single_flight_ident
 
 
 log = logging.getLogger(__name__)
@@ -414,10 +414,6 @@ def draw_major_airport_markers(
         matrix.rect(x, y, 1, 1, AIRPORT_MARKER)
 
 
-def flight_list_identifier(aircraft: Aircraft, metadata: FlightMetadata) -> str:
-    return list_flight_ident(aircraft, metadata)
-
-
 def flight_list_values(
     aircraft: Aircraft, distance: float, metadata: FlightMetadata, airport_overrides=None,
 ) -> tuple[str, str, str, str]:
@@ -434,10 +430,6 @@ def flight_list_values(
         if len(altitude) > 4:
             altitude = ""
     identifier = flight_list_identifier(aircraft, metadata)
-    if len(identifier) > 10:
-        identifier = metadata.registration or aircraft.hex_id
-        if len(identifier) > 10:
-            identifier = aircraft.hex_id
     return identifier, route, distance_text, altitude
 
 
@@ -453,7 +445,7 @@ def draw_flight_list(
     color_overrides=None,
     airport_overrides=None, *, highlights=None,
 ) -> Matrix:
-    """Draw the five closest flights as a compact, cache-backed table."""
+    """Draw up to five nearby flights as a compact, cache-backed table."""
     matrix = Matrix()
     # Maximum text widths are 41, 41, 17, and 23 pixels; leave two pixels
     # between every column, including three-digit distances and four-character altitudes.

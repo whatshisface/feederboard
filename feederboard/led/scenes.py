@@ -1,8 +1,70 @@
 """Scene timing and stable list paging, independent of I/O and rendering."""
 from __future__ import annotations
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+
+from ..core.airports import airport_label
+from ..core.identity import manufacturer_for_aircraft_type, military_service_for_flight, operator_logo
 from ..core.models import Aircraft, FlightMetadata
+from ..core.presentation import display_carrier, passenger_ident
+from ..core.selection import FilteredTracker
 from ..core.tracker import AircraftTracker, distance_nm
+
+from .presentation import flight_list_identifier
+
+MetadataReader = Callable[[Aircraft], FlightMetadata]
+
+
+def _callsign_metadata(aircraft):
+    return FlightMetadata((aircraft.callsign or '').strip().upper()[:3])
+
+
+def ranked_list_rows(nearby, metadata_for: MetadataReader, limit, highlights):
+    """Keep priority and distance order, deferring hex-only rows until needed."""
+    identified, fillers = [], []
+    for aircraft, distance in nearby:
+        metadata = metadata_for(aircraft)
+        row = aircraft, distance, metadata
+        if aircraft.hex_id in highlights or flight_list_identifier(aircraft, metadata) != aircraft.hex_id:
+            identified.append(row)
+            if len(identified) == limit:
+                break
+        elif len(fillers) < limit:
+            fillers.append(row)
+    return (identified + fillers)[:limit]
+
+
+def single_candidates(tracker: FilteredTracker, latitude, longitude, count, metadata_for: MetadataReader):
+    """Rank only at dwell boundaries, using local metadata and true distances."""
+    priorities, identified, fillers = [], [], []
+    cutoff = float('inf')
+    for aircraft, distance in tracker.closest(latitude, longitude, None):
+        if tracker.priority(aircraft):
+            priorities.append((aircraft, distance))
+            continue
+        if len(priorities) >= count or distance > cutoff:
+            break
+        metadata = metadata_for(aircraft)
+        if passenger_ident(aircraft, metadata) == aircraft.hex_id:
+            if len(fillers) < count:
+                fillers.append((aircraft, distance))
+            continue
+
+        carrier = display_carrier(aircraft, metadata)
+        mark = (military_service_for_flight(aircraft.callsign, carrier)
+                or operator_logo(carrier) or manufacturer_for_aircraft_type(metadata.aircraft_type))
+        details = (bool(mark) + bool(metadata.aircraft_type)
+                   + bool(airport_label(metadata.origin)) + bool(airport_label(metadata.destination)))
+        score = distance * (1 - .05 * details)
+        identified.append((score, aircraft, distance))
+        if len(identified) + len(priorities) == count:
+            # Even a fully described flight can reduce its ranking distance by only 20%.
+            cutoff = max(row[0] for row in identified) / .8
+    identified.sort(key=lambda row: row[0])
+    if priorities or identified:
+        return priorities + [(a, d) for _, a, d in identified[:max(0, count - len(priorities))]]
+    return fillers
+
 
 @dataclass
 class FlightRotation:
@@ -11,6 +73,8 @@ class FlightRotation:
     index: int = 0
     current: Aircraft | None = None
     deadline: float = 0.0
+    metadata_for: MetadataReader | None = None
+    following_id: str | None = None
 
     def choose(
         self, tracker: AircraftTracker, latitude: float, longitude: float,
@@ -25,14 +89,17 @@ class FlightRotation:
                 )
             self.current = None
 
-        nearby = tracker.closest(latitude, longitude, count)
+        nearby = (single_candidates(tracker, latitude, longitude, count, self.metadata_for)
+                  if self.metadata_for else tracker.closest(latitude, longitude, count))
         if not nearby:
+            self.following_id = None
             self.current = None
             self.deadline = now + dwell_seconds
             return None
 
         chosen = nearby[self.index % len(nearby)]
         self.index += 1
+        self.following_id = nearby[self.index % len(nearby)][0].hex_id
         self.current = chosen[0]
         self.deadline = now + dwell_seconds
         return chosen
@@ -40,13 +107,9 @@ class FlightRotation:
     def is_dwelling(self, now: float) -> bool:
         return self.current is not None and now < self.deadline
 
-    def next_aircraft(
-        self, tracker: AircraftTracker, latitude: float, longitude: float,
-        count: int,
-    ) -> Aircraft | None:
-        """Peek at the next rotation candidate without advancing the index."""
-        nearby = tracker.closest(latitude, longitude, count)
-        return nearby[self.index % len(nearby)][0] if nearby else None
+    def next_aircraft(self, tracker: AircraftTracker) -> Aircraft | None:
+        """Prefetch the next ranked flight only while it remains eligible."""
+        return tracker.aircraft(self.following_id) if self.following_id else None
 
 
 @dataclass
@@ -111,6 +174,7 @@ class FlightListSnapshot:
 
     def refresh(
         self, tracker: AircraftTracker, latitude: float, longitude: float, limit: int,
+        *, metadata_for: MetadataReader | None = None, highlights=(),
     ) -> FlightListSnapshot:
         """Remove ineligible flights and backfill without reordering survivors.
 
@@ -121,13 +185,13 @@ class FlightListSnapshot:
         available = {aircraft.hex_id for aircraft, _ in nearby}
         retained = [row for row in self.flights if row[0].hex_id in available][:limit]
         included = {row[0].hex_id for row in retained}
-        for aircraft, distance in nearby:
-            if len(retained) >= limit:
-                break
-            if aircraft.hex_id not in included:
-                callsign = (aircraft.callsign or '').strip().upper()
-                retained.append((aircraft, distance, FlightMetadata(callsign[:3])))
-                included.add(aircraft.hex_id)
+        if len(retained) < limit and len(available) > len(retained):
+            additions = ((a, d) for a, d in nearby if a.hex_id not in included)
+            retained.extend(ranked_list_rows(additions, metadata_for or _callsign_metadata,
+                                             limit - len(retained), highlights))
+            # Keep survivors stable within each group while filling a vacancy.
+            retained.sort(key=lambda row: row[0].hex_id not in highlights
+                          and flight_list_identifier(row[0], row[2]) == row[0].hex_id)
         if [row[0].hex_id for row in retained] == [row[0].hex_id for row in self.flights]:
             return self
         duration = self.page_seconds * self.page_count()

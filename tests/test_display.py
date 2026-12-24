@@ -464,15 +464,21 @@ class FriendsArtworkTests(unittest.TestCase):
         rows = [(aircraft, 1, FlightMetadata('DAL'))]
         self.assertEqual(draw_flight_list(rows, highlights={'ABC123': 'priority'}).pixels[20][0], PRIORITY_COLOR)
 
+    def test_overlong_identifier_uses_whole_registration_or_hex(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='LONGCALLSIGN')
+        metadata = FlightMetadata('', registration='N123AB')
+        self.assertEqual(flight_list_values(aircraft, 1, metadata)[0], 'N123AB')
+        self.assertEqual(flight_list_values(aircraft, 1, FlightMetadata(''))[0], 'ABC123')
+
     def test_friends_underline_matches_regular_and_compact_ident_glyphs(self):
         from feederboard.core.identity import FRIEND_COLOR
         from feederboard.core.models import FlightMetadata
 
-        for ident in ('AF1', 'AB123456789'):
+        for ident in ('AF1', 'AB12345678'):
             with self.subTest(ident=ident):
                 aircraft = Aircraft('ABC123', utcnow(), callsign=ident)
                 rows = [(aircraft, 1, FlightMetadata(''))]
-                with patch('feederboard.led.display.flight_list_identifier', return_value=ident):
+                with patch('feederboard.led.presentation.list_flight_ident', return_value=ident):
                     matrix = draw_flight_list(rows, highlights={'ABC123': 'friend'})
                 glyphs = [x for x in range(41) if any(row[x] == FRIEND_COLOR for row in matrix.pixels[12:20])]
                 underline = [x for x in range(41) if matrix.pixels[20][x] == FRIEND_COLOR]

@@ -24,7 +24,7 @@ from ..core.runtime import (
 )
 from .preferences import brightness_at
 from ..core.presentation import flight_summary
-from .scenes import FlightRotation, FlightListSnapshot, OverviewZoomRotation, SceneRotation
+from .scenes import FlightRotation, FlightListSnapshot, OverviewZoomRotation, SceneRotation, ranked_list_rows
 from ..core.tracker import bearing_deg, distance_nm
 
 log = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ def _render_session(session, control, revision, shutdown, display):
     display.position_stale_seconds = args.position_stale_seconds
     display.airline_color_overrides = args.airline_color_overrides
     display.airport_overrides = args.airport_overrides
-    rotation = FlightRotation()
+    rotation = FlightRotation(metadata_for=session.metadata)
     scenes = SceneRotation()
     zooms = OverviewZoomRotation(args.map_zoom_levels)
     active_radius = args.map_radius_miles
@@ -245,14 +245,16 @@ def _render_session(session, control, revision, shutdown, display):
             if current_priorities != priority_ids:
                 snapshot = None
                 priority_ids = current_priorities
+            limit = args.list_page_count * 5
             if snapshot is None:
-                flights = tuple(build_nearby_flights(selected, marketing, args.latitude, args.longitude,
-                                                   count=args.list_page_count * 5))[:args.list_page_count * 5]
+                nearby = selected.closest(args.latitude, args.longitude, None)
+                flights = tuple(ranked_list_rows(nearby, session.metadata, limit, highlights))
                 pages = max(1, (len(flights) + 4) // 5)
                 # Fit a pass through every page inside the remaining list phase.
                 page_seconds = max(1e-9, scenes.deadline - now) / pages
                 snapshot = FlightListSnapshot(flights, now, page_seconds)
-            snapshot = snapshot.refresh(selected, args.latitude, args.longitude, args.list_page_count * 5)
+            snapshot = snapshot.refresh(selected, args.latitude, args.longitude, limit,
+                                        metadata_for=session.metadata, highlights=highlights)
             if gathering and args.list_api_lookups:
                 for index in snapshot.prefetch_indices(now):
                     saved = snapshot.flights[index][0]
@@ -261,8 +263,7 @@ def _render_session(session, control, revision, shutdown, display):
                         session.enrich([aircraft])
             rows = []
             for aircraft, distance, _ in snapshot.live_page(now, selected, args.latitude, args.longitude, {}):
-                metadata = cached_flight_metadata(aircraft, marketing)
-                rows.append((aircraft, distance, cache_aircraft_metadata(aircraft, metadata, marketing)))
+                rows.append((aircraft, distance, session.metadata(aircraft)))
             key = (scene, snapshot.page_index(now), decoration, current_priorities,
                    tuple((a.hex_id, a.callsign, a.altitude_ft, d, m) for a, d, m in rows))
             if key != last_key:
@@ -277,11 +278,10 @@ def _render_session(session, control, revision, shutdown, display):
                 if gathering:
                     session.enrich([aircraft])
                 if gathering and pinned is None:
-                    following = rotation.next_aircraft(selected, args.latitude, args.longitude, args.closest_count)
+                    following = rotation.next_aircraft(selected)
                     if following:
                         session.enrich([following])
-                metadata = cache_aircraft_metadata(aircraft,
-                    cached_flight_metadata(aircraft, marketing), marketing)
+                metadata = session.metadata(aircraft)
                 bearing = bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude)
                 friend_logo = friends_logo_path(args) if selected.priority_kind(aircraft) == 'friend' else None
                 frame = build_frame(aircraft, distance, bearing, metadata.marketing_icao,

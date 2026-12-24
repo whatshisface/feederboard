@@ -335,8 +335,8 @@ Keep diagnostic placeholders in tools and logs, separate from the public display
 By default, the display rotates through single flights for 60 seconds, then shows
 a 20-second north-up map of all currently tracked aircraft. Dots are colored by advertised carrier, and
 simplified Natural Earth coastline and US state outlines are drawn beneath
-them. The map is followed by a 20-second table of the five closest current
-flights. Its `IDENT` column uses the marketed flight number when available, with
+them. The map is followed by a 20-second list of nearby flights,
+five per page. Its `IDENT` column uses the marketed flight number when available, with
 a two-character IATA prefix from the bundled reference or a local display alias.
 When an airline flight lacks both, the list shows its registration or Mode S hex.
 Military callsigns and registration-based identities retain their usual format.
@@ -431,10 +431,23 @@ value becomes the single-phase duration. Both supplied configuration files use
 the new names. Legacy `list_page_seconds` converts to a page count by dividing
 the list duration by that interval and rounding up (at least one page).
 
-At the start of list mode, all positioned aircraft are sorted by
-distance, with priority flights first. Surviving flights retain that order for
-the display interval. Stale or filtered flights are removed before paging, and
-the nearest eligible replacements fill vacancies up to the configured cap.
+At each single-flight dwell boundary the LED board ranks locally cached
+candidates after applying the usual filters. Friends and priorities keep
+their order, and an explicit pin bypasses rotation. Among ordinary flights
+a callsign, passenger number or registration takes precedence over a bare
+hex ID. Bare hex IDs rotate only if there are no better candidates.
+For ranking only, each of a logo or service mark, a type, an origin and a
+destination reduces distance by 5%, at most 20% in total. The panel always
+shows real distance. Stop reading the cache when more distant flights cannot
+make the top `closest_count`. Prefetch uses the next candidate from that
+ranking while it remains eligible. Ranking itself makes no provider calls.
+
+At the start of list mode, friends and priorities lead, followed by flights
+with a displayable list identifier in distance order. Hex-only rows fill spare
+slots. Apply the page cap after preferring identified flights. Surviving
+flights retain their order within each group for the display interval.
+Stale or filtered flights are removed before paging, and vacancies use the
+same preference for identified flights.
 Callsign, altitude, distance, and metadata continue to refresh as ADS-B and
 background enrichment updates arrive. The last page overlaps preceding rows
 when needed so every page has five distinct flights whenever at least five are
@@ -1031,8 +1044,9 @@ background results arrive, without blocking the browser. Cached routes,
 passenger-facing marketed identities, and permanent aircraft details remain available. The touchscreen list and selected-flight panel use the same custom airline
 abbreviations as the LED list via `core.presentation.list_flight_ident()`. The
 formatter and mapping table live entirely in core; no browser translation table
-is maintained. Priority flights
-come first, then remaining flights by distance, directly following core's order.
+is maintained. In the browser list and swipe previews, ordinary hex-only
+rows move to the end. All other rows retain core's priority and distance order.
+The map snapshot and enrichment queue keep their original order.
 City labels come from the bundled OurAirports municipality field; airport names
 come from the existing reference. Missing city names fall back to airport names;
 unmapped endpoints show their known code. Missing endpoints and readings

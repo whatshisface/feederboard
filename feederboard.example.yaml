@@ -51,7 +51,7 @@ longitude: -77.0402
 host: 127.0.0.1
 # SBS TCP receiver port (1-65535), commonly 30003.
 port: 30003
-# Number of nearest flights in single-flight rotation; priorities may exceed it.
+# Number of nearby flights in rotation. Identified flights are preferred and priorities may exceed it.
 closest_count: 5
 # Seconds per aircraft within the single-flight phase (positive).
 single_dwell_seconds: 10

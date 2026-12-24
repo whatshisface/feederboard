@@ -113,7 +113,7 @@ function modePreview(scene,height){
  if(scene.mode==='list'){
    const find=id=>root.getElementById(id),size=innerWidth>1000?82:innerWidth>650?72:64;
    clone.style.setProperty('--row',size+'px');
-   const count=Math.max(1,Math.floor(find('rows').clientHeight/size)),flights=data.flights.slice(0,count);
+   const count=Math.max(1,Math.floor(find('rows').clientHeight/size)),flights=listFlights().slice(0,count);
    find('clock').textContent=new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
    find('date').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
    find('count').textContent=`${data.flights.length} nearby flights · ${data.tracked} tracked`;
@@ -216,6 +216,14 @@ function cell(primary,secondary,cls=''){
 }
 function empty(title,subtitle){const el=document.createElement('div');el.className='empty';el.append(text('strong',title),text('span',subtitle));$('rows').replaceChildren(el);$('pagination').textContent='';}
 function layout(){const size=innerWidth>1000?82:innerWidth>650?72:64;document.documentElement.style.setProperty('--row',size+'px');return Math.max(1,Math.floor($('rows').clientHeight/size));}
+function listFlights(){
+ // Preserve the map snapshot and the server's order within both groups.
+ const identified=[],fillers=[];
+ for(const flight of data.flights){
+   (flight.priority||flight.flight!==flight.hex_id?identified:fillers).push(flight);
+ }
+ return identified.concat(fillers);
+}
 function flightRow(flight){
  const row=document.createElement('div'),chosen=flight.hex_id===FlightDetail.selected();
  row.className='flight-row'+(flight.priority?' priority':'')+(flight.priority_kind==='friend'?' friend':'')+(chosen?' selected':'');row.setAttribute('role','row');
@@ -244,7 +252,7 @@ function dragListPage(dx){
  if(direction!==swipeMotion.direction){
    swipeMotion.direction=direction;
    const pages=Math.ceil(data.flights.length/capacity),target=((page+direction)%pages+pages)%pages;
-   const previewRows=data.flights.slice(target*capacity,(target+1)*capacity).map(flight=>{
+   const previewRows=listFlights().slice(target*capacity,(target+1)*capacity).map(flight=>{
      const row=flightRow(flight);delete row.dataset.flightId;row.removeAttribute('tabindex');return row;
    });
    swipeMotion.preview.replaceChildren(...previewRows);
@@ -294,7 +302,7 @@ function render(){
  const live=feed.connected&&!quiet;
  $('feed').className=live?'live':'live warning';
  $('feed').textContent=!data.gathering?'Collection paused':feed.mode==='replay'?'Offline replay':!feed.connected?'Receiver disconnected':quiet?'Waiting for receiver messages':'● Receiver live';
- const flights=data.flights;
+ const flights=listFlights();
  $('count').textContent=`${flights.length} nearby ${flights.length===1?'flight':'flights'} · ${data.tracked} tracked`;
  if(!flights.length){cancelListSwipe();page=0;pageIds=[];deadline=0;empty(!data.gathering?'Collection paused':!feed.connected&&feed.mode!=='replay'?'Waiting for receiver':data.tracked?'No flights match the display filters':'No nearby flights','Fresh, positioned aircraft will appear automatically.');return;}
  const nextCapacity=layout(),pages=Math.ceil(flights.length/nextCapacity);
@@ -342,7 +350,7 @@ function changeListPage(direction){
  const pages=Math.ceil(data.flights.length/capacity);
  if(pages<2)return;
  page=((page+direction)%pages+pages)%pages;
- pageIds=data.flights.slice(page*capacity,(page+1)*capacity).map(f=>f.hex_id);
+ pageIds=listFlights().slice(page*capacity,(page+1)*capacity).map(f=>f.hex_id);
  deadline=Date.now()+data.page_seconds*1000;
  render();
 }

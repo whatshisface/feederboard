@@ -63,7 +63,12 @@ class SceneCycleTests(unittest.TestCase):
                 def make_snapshot(flights, started_at, page_seconds):
                     snapshots.append((len(flights), page_seconds))
                     return FlightListSnapshot((), started_at, page_seconds)
-                with patch('feederboard.led.app.build_nearby_flights', return_value=[None] * aircraft_count), \
+                from feederboard.core.models import Aircraft, utcnow
+                from feederboard.core.tracker import AircraftTracker
+                tracker = AircraftTracker()
+                for index in range(aircraft_count):
+                    tracker.update(Aircraft(f'ABC{index:03}', utcnow(), latitude=0.1, longitude=0))
+                with patch('feederboard.core.runtime.AircraftTracker', return_value=tracker), \
                      patch('feederboard.led.app.FlightListSnapshot', side_effect=make_snapshot):
                     _run_session(config, ControlState(config), 0, threading.Event(), CaptureDisplay())
                 self.assertEqual(snapshots, [(rows, seconds)])
