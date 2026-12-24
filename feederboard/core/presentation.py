@@ -180,13 +180,16 @@ def flight_summary(aircraft, metadata, airport_overrides=None, *, distance=None,
     carrier = display_carrier(aircraft, metadata)
     brand = AIRLINES.get(carrier)
     labels = dict(provider_ident='Verified flight number', commercial_number='Verified flight number',
-                  fr24_backfill='Verified flight number (FR24 backfill)',
                   codeshare='Codeshare', parent_rule='Parent carrier',
                   ambiguous_number='Multiple flight numbers', ambiguous_codeshares='Multiple carriers',
                   operating_ident='Operating flight', provider_carrier='Carrier only')
-    identity = labels.get(metadata.identity_basis, 'Carrier translation (operating number)')
-    if not airline_ident(metadata.marketed_ident) and carrier != normalize_ident(aircraft.callsign)[:3]:
-        identity = 'Carrier translation (operating number)'
+    translation = 'Carrier translation (operating number)'
+    if airline_ident(metadata.marketed_ident):
+        identity = labels.get(metadata.identity_basis, 'Marketed flight number')
+    elif carrier != normalize_ident(aircraft.callsign)[:3]:
+        identity = translation
+    else:
+        identity = labels.get(metadata.identity_basis, translation)
     return dict(flight=passenger_ident(aircraft, metadata), callsign=aircraft.callsign,
                 hex_id=aircraft.hex_id, airline=brand.name if brand else carrier or 'Unknown',
                 route=route_label(metadata.origin, metadata.destination, airport_overrides),

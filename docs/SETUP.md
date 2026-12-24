@@ -58,7 +58,7 @@ scripts/screen-kiosk.sh
 The first script sets up future desktop logins. The second starts the kiosk now.
 Enable desktop autologin for unattended boots. To disable browser autostart,
 remove `~/.config/autostart/feederboard-screen.desktop`. The backend is independent.
-See [screen controls](SCREEN.md) and [launcher options](DEVELOPMENT.md#full-screen-flight-board).
+See [screen controls](SCREEN.md) and [launcher options](DEVELOPMENT.md#kiosk-launcher).
 
 ## Browser controls
 

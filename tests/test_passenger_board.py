@@ -67,6 +67,24 @@ class PassengerBoardTests(unittest.TestCase):
         self.assertEqual(metadata.marketed_ident, 'AAL5678')
         self.assertEqual(passenger_ident(self.aircraft, metadata), 'AA5678')
 
+    def test_jazz_selects_air_canada_codeshare_without_using_operating_digits(self):
+        metadata = metadata_from_response({'flights': [{
+            'ident_icao': 'JZA539', 'codeshares': ['UAL8503', 'ACA8539'],
+        }]}, 'ACA', 'JZA')
+        self.assertEqual((metadata.marketing_icao, metadata.marketed_ident), ('ACA', 'ACA8539'))
+        aircraft = Aircraft('ABC123', utcnow(), callsign='JZA539')
+        self.assertEqual(passenger_ident(aircraft, metadata), 'AC8539')
+        self.assertEqual(flight_list_values(aircraft, 4, metadata)[0], 'AC8539')
+        actual = draw_matrix(build_frame(aircraft, 4, marketing_carrier='ACA', marketed_ident=metadata.marketed_ident))
+        expected = draw_matrix(build_frame(Aircraft('ABC123', utcnow(), callsign='ACA8539'), 4, marketing_carrier='ACA'))
+        self.assertEqual(actual.pixels, expected.pixels)
+        self.assertEqual(passenger_ident(aircraft, FlightMetadata('JZA')), 'AC539')
+
+    def test_jazz_charter_number_remains_jazz_when_provider_identifies_it(self):
+        metadata = metadata_from_flightradar_response({'data': [{'flight': 'QK539', 'painted_as': 'JZA'}]}, 'ACA')
+        self.assertEqual((metadata.marketing_icao, metadata.marketed_ident), ('JZA', 'JZA539'))
+        self.assertEqual(passenger_ident(Aircraft('ABC123', utcnow(), callsign='JZA539'), metadata), 'QK539')
+
     def test_multiple_numbers_select_only_the_carrier_and_deduplicate_iata_aliases(self):
         metadata = metadata_from_response({'flights': [{
             'ident_icao': 'RPA1234', 'codeshares': ['DAL4567', 'DAL6789'],
@@ -87,6 +105,13 @@ class PassengerBoardTests(unittest.TestCase):
         metadata = metadata_from_response({'flights': [{'ident_icao': 'ENY1234'}]}, 'AAL', 'ENY')
         self.assertEqual(metadata.identity_basis, 'parent_rule')
         self.assertIsNone(metadata.marketed_ident)
+
+    def test_cached_number_with_unknown_source_is_distinct_from_carrier_translation(self):
+        metadata = FlightMetadata('DAL', marketed_ident='DAL4567', identity_basis='unknown')
+        summary = flight_summary(self.aircraft, metadata)
+        self.assertEqual((summary['flight'], summary['identity']), ('DL4567', 'Marketed flight number'))
+        self.assertEqual(flight_summary(self.aircraft, FlightMetadata('DAL'))['identity'],
+                         'Carrier translation (operating number)')
 
     def test_carrier_only_regional_cache_is_consistent_across_every_scene_and_selection(self):
         cases = [('RPA', 'AAL', 'AA'), ('RPA', 'DAL', 'DL'), ('RPA', 'UAL', 'UA'),
