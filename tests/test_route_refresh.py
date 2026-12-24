@@ -1,5 +1,5 @@
 """Flight lifetimes are set on insert and respected by both resolvers."""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from io import StringIO
 import json
@@ -164,17 +164,21 @@ class RouteRefreshTests(unittest.TestCase):
                 resolver.resolve(callsign, metadata.marketing_icao)
                 self.assertEqual(self.saved(resolver, callsign)['expires_at'], now + 600)
 
-    def test_legacy_expiry_controls_lookup_independently_of_updated_at(self):
-        resolver = self.resolver()
-        cached = FlightMetadata('UAL', 'IAH')
-        now = time.time()
-        resolver._database.put_flight('UAL8183', cached, now + 86400)
-        with resolver._database._connection as db:
-            db.execute('UPDATE flight_metadata SET expires_at = ?, updated_at = ?', (now + 86400, now - 86400))
-        with patch.object(resolver._providers, 'flightradar') as lookup:
-            self.assertEqual(resolver.resolve('UAL8183', 'UAL'), cached)
-            lookup.assert_not_called()
-        self.assertEqual(self.saved(resolver)['expires_at'], now + 86400)
+    def test_saved_expiry_survives_a_change_in_configured_lifetime(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'cache.db')
+            now = time.time()
+            expiry = now + 86400
+            cached = FlightMetadata('UAL', 'IAH', 'IAD')
+            with closing(CacheDatabase(path)) as database:
+                database.put_flight('UAL8183', cached, expiry)
+            with patch('time.time', return_value=now + 3600), \
+                    closing(MarketingCarrierResolver('test', cache_database_path=path,
+                                                     flight_cache_seconds=600)) as resolver, \
+                    patch.object(resolver._providers, 'flightradar') as lookup:
+                self.assertEqual(resolver.resolve('UAL8183', 'UAL'), cached)
+                lookup.assert_not_called()
+                self.assertEqual(self.saved(resolver)['expires_at'], expiry)
 
     def test_route_refresh_uses_flightaware_only_when_fr24_has_no_match(self):
         partial = FlightMetadata('UAL', 'IAH')
@@ -189,7 +193,7 @@ class RouteRefreshTests(unittest.TestCase):
                     self.assertEqual(resolver.resolve('UAL8183', 'UAL'), expected)
                 self.assertEqual(resolver.fallbacks, fallbacks)
 
-    def test_real_provider_path_repairs_ual8183_with_one_summary_request(self):
+    def test_expired_route_refresh_uses_one_summary_request(self):
         resolver = self.resolver()
         self.save_aged_route(resolver, FlightMetadata('UAL', 'IAH'))
         payload = {'data': [{'flight': 'UA8183', 'orig_icao': 'KIAH', 'dest_icao': 'KIAD',

@@ -41,7 +41,7 @@ class MarketingTests(unittest.TestCase):
             ("marketed over operating", {"ident_icao": "UAL1234", "actual_ident_icao": "SKW1234"}, "UAL1234"),
             ("regional codeshare", {"ident_icao": "RPA1234", "codeshares": [{"ident_icao": "DAL4567"}]}, "DAL4567"),
             ("nonregional primary with codeshare", {"ident_icao": "VIR21K", "codeshares": [{"ident_icao": "DAL5975"}]}, "VIR21K"),
-            ("primary outside old allowlist", {"ident_icao": "BAW293"}, "BAW293"),
+            ("primary without codeshares", {"ident_icao": "BAW293"}, "BAW293"),
         )
         for case, flight, expected_ident in cases:
             with self.subTest(case=case):

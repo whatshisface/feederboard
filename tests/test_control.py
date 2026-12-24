@@ -87,7 +87,7 @@ class ControlTests(unittest.TestCase):
 
     def test_atomic_save_secrets_and_revision(self):
         with TemporaryDirectory() as folder:
-            path = Path(folder) / 'settings.json'
+            path = Path(folder) / 'settings.yaml'
             control = ControlState(AppConfig(config=str(path)))
             control.update_config(dict(brightness=42, priority_flights=['aa123'], flightradar_api_key='secret'), 0)
             self.assertEqual(load_config(str(path))['brightness'], 42)
@@ -216,7 +216,7 @@ class WebTests(unittest.TestCase):
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         config = AppConfig(web_enabled=True, web_port=port, web_token='test-token',
-                           config=str(Path(self.folder.name) / 'settings.json'))
+                           config=str(Path(self.folder.name) / 'settings.yaml'))
         self.control = ControlState(config)
         self.server = ControlServer(self.control)
         self.addCleanup(self.server.close)

@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,36 +6,10 @@ from feederboard.core.config import AppConfig, build_parser, load_config
 
 
 class ConfigTests(unittest.TestCase):
-    def test_loads_validated_known_values(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "config.yaml"
-            path.write_text(json.dumps({
-                "host": "receiver", "single_dwell_seconds": 12,
-                "list_duration_seconds": 15,
-                "list_page_count": 4,
-                "list_api_lookups": True,
-                "map_zoom_levels": [1, 2, 4],
-                "flightradar_api_key": "token",
-                "flightradar_enabled": False,
-                "flightaware_enabled": True,
-                "cache_database_file": "custom.sqlite3",
-            }))
-            self.assertEqual(load_config(str(path)), {
-                "host": "receiver", "single_dwell_seconds": 12,
-                "list_duration_seconds": 15,
-                "list_page_count": 4,
-                "list_api_lookups": True,
-                "map_zoom_levels": (1.0, 2.0, 4.0),
-                "flightradar_api_key": "token",
-                "flightradar_enabled": False,
-                "flightaware_enabled": True,
-                "cache_database_file": "custom.sqlite3",
-            })
-
-    def test_map_background_brightness_from_json(self):
+    def test_map_background_brightness_from_yaml(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'config.yaml'
-            path.write_text(json.dumps({'map_background_brightness': 250}))
+            path.write_text('map_background_brightness: 250\n')
             args = build_parser(load_config(str(path))).parse_args([])
             self.assertEqual(args.map_background_brightness, 250)
         self.assertNotIn('--map-background-brightness', build_parser().format_help())
@@ -48,7 +21,13 @@ class ConfigTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'config.yaml'
             path.write_text('''# Receiver location
+host: receiver.local
 latitude: 40.5  # Decimal degrees
+single_dwell_seconds: 12
+list_page_count: 4
+list_api_lookups: true
+flightradar_enabled: false
+cache_database_file: custom.sqlite3
 schedule_start: "07:00"
 night_enabled: true
 min_altitude_ft: null
@@ -59,7 +38,13 @@ airline_color_overrides:
   DAL: [230, 55, 80]
 ''')
             values = load_config(str(path), required=True)
+            self.assertEqual(values['host'], 'receiver.local')
             self.assertEqual(values['latitude'], 40.5)
+            self.assertEqual(values['single_dwell_seconds'], 12)
+            self.assertEqual(values['list_page_count'], 4)
+            self.assertIs(values['list_api_lookups'], True)
+            self.assertIs(values['flightradar_enabled'], False)
+            self.assertEqual(values['cache_database_file'], 'custom.sqlite3')
             self.assertEqual(values['schedule_start'], '07:00')
             self.assertIs(values['night_enabled'], True)
             self.assertIsNone(values['min_altitude_ft'])
@@ -69,6 +54,8 @@ airline_color_overrides:
 
     def test_yaml_rejects_invalid_documents_and_types_without_echoing_secrets(self):
         cases = [
+            'unknown_setting: 1\n',
+            'scene: unrecognized\n',
             'brightness: 50\nbrightness: 70\n',
             '- brightness\n- 50\n',
             'brightness: "50"\n',

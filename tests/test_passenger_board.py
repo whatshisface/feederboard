@@ -98,7 +98,7 @@ class PassengerBoardTests(unittest.TestCase):
         self.assertEqual(metadata.marketed_ident, 'DAL4567')
         self.assertEqual(metadata.codeshares, ('DAL4567',))
 
-    def test_legacy_carrier_translation_is_displayed_without_becoming_verified_metadata(self):
+    def test_carrier_translation_does_not_invent_a_verified_number(self):
         metadata = FlightMetadata('DAL')
         self.assertEqual(passenger_ident(self.aircraft, metadata), 'DL1234')
         self.assertIsNone(metadata.marketed_ident)
@@ -148,7 +148,7 @@ class PassengerBoardTests(unittest.TestCase):
                 self.assertEqual(resolver._database.get_flight(aircraft.callsign), saved)
                 self.assertEqual(resolver._database._connection.execute('SELECT expires_at FROM flight_metadata').fetchone()[0], expires)
 
-    def test_local_parent_mapping_overrides_legacy_operator_only_branding(self):
+    def test_parent_mapping_applies_to_operator_only_branding(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='ENY1234')
         metadata = FlightMetadata('ENY')
         self.assertEqual(display_carrier(aircraft, metadata), 'AAL')

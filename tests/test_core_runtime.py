@@ -1,6 +1,5 @@
 """The shared package can run without any rendering frontend."""
 from dataclasses import replace
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -58,13 +57,24 @@ assert 'rgbmatrix' not in sys.modules
                 network.assert_not_called()
                 usage.assert_not_called()
 
+    def test_nearest_flights_use_cached_aircraft_without_provider_calls(self):
+        with TemporaryDirectory() as folder, patch('feederboard.core.providers.urlopen') as network:
+            with FlightTrackingSession(self.config(folder)) as session:
+                session.resolver._database.put_aircraft('ABC002', 'B738', 'N123AA')
+                for ident, lat in [('ABC001', .2), ('ABC002', .01)]:
+                    session.tracker.update(Aircraft(ident, utcnow(), latitude=lat, longitude=0))
+                flights = session.flights()
+                self.assertEqual([f.aircraft.hex_id for f in flights], ['ABC002', 'ABC001'])
+                self.assertEqual(flights[0].metadata.registration, 'N123AA')
+                network.assert_not_called()
+
     def test_independent_sessions_read_same_config_and_cache(self):
         with TemporaryDirectory() as folder:
-            config = self.config(folder, map_background_brightness=250)
             path = Path(folder) / 'config.yaml'
-            path.write_text(json.dumps({'map_background_brightness': 250,
-                                        'cache_database_file': config.cache_database_file}))
-            self.assertEqual(load_config(str(path))['map_background_brightness'], 250)
+            path.write_text('gathering_enabled: false\nmap_background_brightness: 250\n'
+                            f'cache_database_file: {Path(folder) / "cache.db"}\n')
+            config = AppConfig(**load_config(str(path)), config=str(path))
+            self.assertEqual(config.map_background_brightness, 250)
             with FlightTrackingSession(config) as first, FlightTrackingSession(config) as second:
                 database = CacheDatabase(config.cache_database_file)
                 try:
