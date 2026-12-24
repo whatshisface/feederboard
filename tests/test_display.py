@@ -87,13 +87,15 @@ class DisplayTests(unittest.TestCase):
                 self.assertEqual([row[x:99] for row in draw_matrix(frame).pixels[3:30]],
                                  [row[x:99] for row in expected.pixels[3:30]])
 
-    def test_long_flight_number_keeps_its_font_even_with_cached_registration(self):
-        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL1234A')
-        matrix = draw_matrix(build_frame(aircraft, 4, registration='N414DH'))
-        expected = Matrix()
-        expected.compact_text(46, 6, '1234A', WHITE, scale=2)
-        self.assertEqual([row[46:99] for row in matrix.pixels[3:20]],
-                         [row[46:99] for row in expected.pixels[3:20]])
+    def test_long_callsigns_and_flight_numbers_use_regular_single_pixel_strokes(self):
+        for callsign, model, label in [('SKQ53', 'PC12', 'SKQ53'), ('AAL1234A', 'B738', '1234A')]:
+            with self.subTest(callsign=callsign):
+                aircraft = Aircraft('ABC123', utcnow(), callsign=callsign)
+                matrix = draw_matrix(build_frame(aircraft, 4, registration='N414DH', aircraft_type=model))
+                expected = Matrix()
+                expected.text(46, 8, label, WHITE)
+                self.assertEqual([row[46:99] for row in matrix.pixels[3:20]],
+                                 [row[46:99] for row in expected.pixels[3:20]])
 
     def test_single_flight_frame_keeps_cached_registration_as_identifier(self):
         aircraft = Aircraft("ABC123", utcnow())

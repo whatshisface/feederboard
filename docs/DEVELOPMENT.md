@@ -347,10 +347,9 @@ single-flight display. All views share one carrier selection rule, including
 map colors and single-flight logos. Single-flight and list views select the same
 number, but format it differently: single-flight view omits the airline prefix
 when its displayed logo identifies that carrier and uses large 2× text for up
-to four characters, including suffixes. Registrations use the same 5×7 font
+to four characters, including suffixes. All identifiers use the 5×7 font
 at 2× whenever the entire identifier fits. Otherwise the board uses single-pixel
-strokes, switching to 3×5 only if regular 5×7 text is still too wide. Longer
-flight numbers and other callsigns can still use enlarged compact text. Without a logo
+strokes, switching to 3×5 only if regular 5×7 text is still too wide. Without a logo
 or service mark the identifier can use the full space left of the arrow,
 centered vertically when neither type nor route is available. Telemetry
 has four fixed positions with right-aligned values. Each label disappears

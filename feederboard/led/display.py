@@ -35,7 +35,7 @@ from ..core.identity import (
     airline_for_callsign, marketing_icao, military_service_for_flight,
     manufacturer_for_aircraft_type, operator_logo, manufacturer_logo,
     military_logo, flight_number,
-    airline_display_color, friends_logo, is_registration_callsign, FRIEND_COLOR, PRIORITY_COLOR,
+    airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
 )
 from ..core.presentation import aircraft_type_label, display_carrier
 from .presentation import flight_list_identifier, led_route, single_flight_ident
@@ -202,14 +202,11 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
         if len(flight) * 4 - 1 > width:
             flight = frame.aircraft.hex_id
     aircraft_type = aircraft_type_label(frame.aircraft_type)
-    registration = is_registration_callsign(flight, frame.registration)
-    # Doubled compact letters obscure the distinguishing strokes of a registration.
+    # Enlarging the compact font obscures letterforms in callsigns such as SKQ53.
     for draw, advance, height, scale in (
-        (matrix.text, 6, 7, 2), (matrix.compact_text, 4, 5, 2),
+        (matrix.text, 6, 7, 2),
         (matrix.text, 6, 7, 1), (matrix.compact_text, 4, 5, 1),
     ):
-        if registration and draw == matrix.compact_text and scale == 2:
-            continue
         size = (advance * len(flight) - 1) * scale
         if size <= width:
             x = left if has_mark else left + (width - size) // 2
