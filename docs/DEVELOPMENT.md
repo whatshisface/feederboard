@@ -382,8 +382,11 @@ wider than seven characters the list shows only the three-character endpoint
 with its direction, or a blank if neither fits. Single view has room for both
 four-character codes. List identifiers use the normal font through seven
 characters, compact text through ten, then fall back to registration or hex.
-Right-aligned NM and KFT readings sit beneath muted headers. Dim row colors
-are brightened proportionally, preserving friend and priority highlights.
+Right-aligned NM and KFT readings sit beneath cool white headers. Before
+scheduled dimming, primary text peaks at 255, telemetry at 204 and list
+headers at 230. Single-flight accents and ordinary list rows with a nonzero
+peak below 217 scale proportionally to that level. Friend and priority
+highlights, logo artwork and the map retain their own colors.
 The table only reads cached metadata; it never starts a paid API
 lookup by default. Set `list_api_lookups` to `true` to resolve uncached or incomplete-route flight
 metadata for the current and following list pages. Set `map_api_lookups` to

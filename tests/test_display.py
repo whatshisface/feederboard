@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from feederboard.led.display import (
-    AIRLINES, AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_OUTLINE,
+    AIRLINES, AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_CENTER, MAP_OUTLINE,
     MILITARY_SERVICES, Matrix, WHITE,
     airline_for_callsign,
     build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
@@ -102,7 +102,7 @@ class DisplayTests(unittest.TestCase):
         )
         matrix = draw_matrix(build_frame(aircraft, 12.5, 90, origin="IAD", destination="ORD", aircraft_type="B38M"))
         self.assertEqual((matrix.width, matrix.height), (128, 64))
-        self.assertEqual(matrix.pixels[0][0], AIRLINES["AAL"].accent)
+        self.assertEqual(matrix.pixels[0][0], (217, 40, 52))
         # The flight number is rendered to the right of the left-side logo.
         self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[5][46:]))
         self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[22][46:100]))
@@ -246,6 +246,20 @@ class DisplayTests(unittest.TestCase):
             pixel != BLACK for row in matrix.pixels[60:] for pixel in row
         ))
 
+    def test_palette_brightens_dim_accents_in_both_views_and_keeps_text_contrast(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="AAL100", altitude_ft=12000)
+        for source, expected in [((100, 50, 25), (217, 108, 54)),
+                                 ((20, 240, 50), (20, 240, 50)), (BLACK, BLACK)]:
+            with self.subTest(source=source):
+                overrides = {"AAL": source}
+                single = draw_matrix(build_frame(aircraft, 4), overrides)
+                table = draw_flight_list([(aircraft, 4, FlightMetadata("AAL"))], overrides)
+                self.assertEqual(single.pixels[0][0], expected)
+                self.assertEqual(set(table.pixels[12]), {BLACK, expected})
+                self.assertIn((255, 255, 255), single.pixels[4])
+                self.assertIn((150, 180, 204), single.pixels[46])
+                self.assertIn((201, 216, 230), table.pixels[1])
+
     def test_colors_list_rows_by_cached_marketed_airline(self):
         aircraft = Aircraft("ABC123", utcnow(), callsign="RPA100")
         aal_color = flight_list_color(aircraft, FlightMetadata("AAL"))
@@ -337,9 +351,9 @@ class DisplayTests(unittest.TestCase):
 
     def test_overview_center_marker_is_four_pixels(self):
         matrix = draw_overview([], 38.8512, -77.0402, 200)
-        self.assertEqual(sum(pixel == WHITE for row in matrix.pixels for pixel in row), 4)
-        self.assertEqual(matrix.pixels[31][63:65], [WHITE, WHITE])
-        self.assertEqual(matrix.pixels[32][63:65], [WHITE, WHITE])
+        self.assertEqual(sum(pixel == MAP_CENTER for row in matrix.pixels for pixel in row), 4)
+        self.assertEqual(matrix.pixels[31][63:65], [MAP_CENTER, MAP_CENTER])
+        self.assertEqual(matrix.pixels[32][63:65], [MAP_CENTER, MAP_CENTER])
 
     def test_overview_switches_major_airports_between_runways_and_pixels(self):
         close_map = draw_overview([], 38.8512, -77.0402, 60)
@@ -348,7 +362,7 @@ class DisplayTests(unittest.TestCase):
         def runway_pixels(matrix):
             return [
                 pixel for row in matrix.pixels for pixel in row
-                if pixel not in {BLACK, WHITE, AIRPORT_MARKER}
+                if pixel not in {BLACK, MAP_CENTER, AIRPORT_MARKER}
                 and max(pixel) > max(MAP_OUTLINE)
             ]
 
@@ -392,7 +406,7 @@ class DisplayTests(unittest.TestCase):
         changed = 0
         for original_row, bright_row, hidden_row in zip(normal.pixels, brighter.pixels, hidden.pixels):
             for original, bright, dark in zip(original_row, bright_row, hidden_row):
-                if original not in {WHITE, AIRPORT_MARKER}:
+                if original not in {MAP_CENTER, AIRPORT_MARKER}:
                     changed += 1
                     for before, after in zip(original, bright):
                         self.assertLessEqual(abs(after - before * 2), 1)
@@ -406,19 +420,19 @@ class DisplayTests(unittest.TestCase):
         matrix = draw_overview([], 38.8512, -77.0402, 200)
         coast_pixels = [
             pixel for row in matrix.pixels for pixel in row
-            if pixel not in {BLACK, WHITE, AIRPORT_MARKER}
+            if pixel not in {BLACK, MAP_CENTER, AIRPORT_MARKER}
         ]
         self.assertTrue(coast_pixels)
         self.assertTrue(any(pixel != MAP_OUTLINE for pixel in coast_pixels))
         self.assertTrue(all(pixel[0] <= MAP_OUTLINE[0] for pixel in coast_pixels))
-        self.assertEqual(matrix.pixels[31][63:65], [WHITE, WHITE])
+        self.assertEqual(matrix.pixels[31][63:65], [MAP_CENTER, MAP_CENTER])
 
     def test_overview_draws_us_state_boundaries_away_from_coast(self):
         self.assertTrue(state_boundary_polylines())
         matrix = draw_overview([], 38.5, -98.0, 200)
         outline_pixels = [
             pixel for row in matrix.pixels for pixel in row
-            if pixel not in {BLACK, WHITE, AIRPORT_MARKER}
+            if pixel not in {BLACK, MAP_CENTER, AIRPORT_MARKER}
         ]
         self.assertTrue(outline_pixels)
         self.assertTrue(all(pixel[0] <= MAP_OUTLINE[0] for pixel in outline_pixels))

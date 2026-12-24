@@ -16,8 +16,11 @@ from .models import DisplayFrame
 
 RGB = tuple[int, int, int]
 BLACK: RGB = (0, 0, 0)
-WHITE: RGB = (245, 248, 250)
-DIM: RGB = (110, 132, 150)
+WHITE: RGB = (255, 255, 255)
+DIM: RGB = (150, 180, 204)
+LIST_HEADER: RGB = (201, 216, 230)
+MIN_ACCENT = 217
+MAP_CENTER: RGB = (245, 248, 250)
 MAP_OUTLINE: RGB = (1, 3, 4)
 AIRPORT_RUNWAY: RGB = (55, 72, 80)
 AIRPORT_MARKER: RGB = (255, 255, 255)
@@ -228,6 +231,14 @@ def _draw_metric(matrix, x, y, label, reading, spec):
         matrix.text(x, y, f'{label} {value:>{digits}}', DIM)
 
 
+def _brighten_accent(color: RGB) -> RGB:
+    """Raise dim accents proportionally before the scheduled brightness is applied."""
+    peak = max(color)
+    if 0 < peak < MIN_ACCENT:
+        return tuple(round(channel * MIN_ACCENT / peak) for channel in color)
+    return color
+
+
 def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=None) -> Matrix:
     matrix = Matrix()
     aircraft = frame.aircraft
@@ -250,7 +261,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     has_mark = bool(friend_image or service or logo or manufacturer)
     fallback = frame.registration if frame.registration and len(frame.registration) <= 13 else aircraft.hex_id
     route = led_route(frame.origin, frame.destination, airport_overrides)
-    color = service.accent if service else airline_display_color(display_icao, color_overrides)
+    color = _brighten_accent(service.accent if service else airline_display_color(display_icao, color_overrides))
     arrow_radius = 14
     arrow_x = 127 - arrow_radius
     distance = f"{frame.distance_nm:.0f}NM"
@@ -309,7 +320,7 @@ def draw_overview(
             matrix, latitude, longitude, horizontal_radius_miles,
             vertical_radius_miles, miles_per_degree, longitude_scale,
         )
-    matrix.rect(center_x - 1, center_y - 1, 2, 2, WHITE)  # configured display location
+    matrix.rect(center_x - 1, center_y - 1, 2, 2, MAP_CENTER)
     current_positions = []
     for aircraft, color in aircraft_with_colors:
         if aircraft.latitude is None or aircraft.longitude is None:
@@ -451,11 +462,10 @@ def draw_flight_list(
     # between every column, including three-digit distances and four-character altitudes.
     route_x, route_width = 43, 41
     distance_x, altitude_x = 86, 105
-    header = (175, 188, 200)
-    matrix.text(0, 1, "IDENT", header)
-    matrix.text(route_x + 6, 1, "ROUTE", header)
-    matrix.text(distance_x + 6, 1, "NM", header)
-    matrix.text(altitude_x + 6, 1, "KFT", header)
+    matrix.text(0, 1, "IDENT", LIST_HEADER)
+    matrix.text(route_x + 6, 1, "ROUTE", LIST_HEADER)
+    matrix.text(distance_x + 6, 1, "NM", LIST_HEADER)
+    matrix.text(altitude_x + 6, 1, "KFT", LIST_HEADER)
     matrix.rect(0, 9, matrix.width, 1, (35, 100, 150))
 
     for index, (aircraft, distance, metadata) in enumerate(flights[:5]):
@@ -467,8 +477,8 @@ def draw_flight_list(
         kind = highlights.get(aircraft.hex_id) if highlights else None
         if kind:
             color = FRIEND_COLOR if kind == 'friend' else PRIORITY_COLOR
-        elif 0 < max(color) < 150:
-            color = tuple(round(channel * 150 / max(color)) for channel in color)
+        else:
+            color = _brighten_accent(color)
         if len(identifier) <= 7:
             matrix.text(0, y, identifier, color)
         else:
