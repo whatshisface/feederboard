@@ -214,7 +214,7 @@ class DisplayTests(unittest.TestCase):
             x for y in range(12, 19) for x in range(43, 84)
             if matrix.pixels[y][x] != BLACK
         )
-        self.assertEqual(header_route_left, first_route_left)
+        self.assertEqual(header_route_left, first_route_left + 6)
         self.assertTrue(all(
             matrix.pixels[y][x] == BLACK
             for y in range(12, 59) for x in (41, 42, 84, 85, 103, 104)
@@ -233,10 +233,23 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(dal_color, AIRLINES["DAL"].display_color)
         self.assertNotEqual(aal_color, dal_color)
 
+    def test_missing_fields_are_blank_and_zeroes_align_right(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='N1DS')
+        metadata = FlightMetadata('')
+        self.assertEqual(flight_list_values(aircraft, 0, metadata), ('N1DS', '', '0', ''))
+        aircraft.altitude_ft = 0
+        matrix = draw_flight_list([(aircraft, 0, metadata)])
+        expected = Matrix()
+        color = flight_list_color(aircraft, metadata)
+        expected.text(98, 12, '0', color)
+        expected.text(111, 12, '0.0', color)
+        self.assertEqual([row[43:] for row in matrix.pixels[12:19]],
+                         [row[43:] for row in expected.pixels[12:19]])
+
     def test_centers_short_routes_between_ident_and_distance(self):
         aircraft = Aircraft("ABC123", utcnow(), callsign="AAL100", altitude_ft=1000)
         matrix = draw_flight_list([(
-            aircraft, 9, FlightMetadata("AAL"),
+            aircraft, 9, FlightMetadata("AAL", "DCA"),
         )])
         route_pixels = [
             x for y in range(12, 19) for x in range(43, 84)

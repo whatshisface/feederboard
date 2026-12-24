@@ -34,8 +34,8 @@ from ..core.identity import (
     military_logo, flight_number,
     airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
 )
-from ..core.presentation import display_carrier, list_flight_ident, route_label
-from .presentation import single_flight_ident
+from ..core.presentation import display_carrier, list_flight_ident
+from .presentation import led_route, single_flight_ident
 
 
 log = logging.getLogger(__name__)
@@ -209,7 +209,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     friend_image = friends_logo(frame.friend_logo)
     flight = single_flight_ident(aircraft, metadata, display_icao if logo and friend_image is None else None)[:9]
     flight_scale = 2 if len(flight) <= 4 else 1
-    route = route_label(frame.origin, frame.destination, airport_overrides)
+    route = led_route(frame.origin, frame.destination, airport_overrides)
     color = service.accent if service else airline_display_color(display_icao, color_overrides)
     aircraft_type = frame.aircraft_type or "----"
     arrow_radius = 14
@@ -231,9 +231,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
         matrix, arrow_x, 16, frame.bearing_deg, color, radius=arrow_radius,
     )
     matrix.text(46, 4, flight, WHITE, flight_scale)
-    route_x = 46
-    route_width = arrow_x - arrow_radius - route_x
-    matrix.text(route_x, 22, route[:(route_width + 1) // 6], WHITE)
+    matrix.text(46, 22, route, WHITE)
     matrix.text(46, 31, aircraft_type[:6], WHITE)
     matrix.text(distance_x, 31, distance, color)
     matrix.rect(0, 42, matrix.width, 1, brand.primary)
@@ -390,18 +388,23 @@ def flight_list_values(
     aircraft: Aircraft, distance: float, metadata: FlightMetadata, airport_overrides=None,
 ) -> tuple[str, str, str, str]:
     """Format one nearby-flight row for the fixed-width LED columns."""
-    route = route_label(metadata.origin, metadata.destination, airport_overrides)
-    distance_text = str(min(999, max(0, round(distance))))
+    route = led_route(metadata.origin, metadata.destination, airport_overrides, list_mode=True)
+    distance_text = str(round(distance)) if 0 <= round(distance) <= 999 else ''
     if aircraft.altitude_ft is None:
-        altitude = "---"
+        altitude = ""
     else:
         altitude_kft = aircraft.altitude_ft / 1000
         altitude = f"{altitude_kft:.1f}"
         if len(altitude) > 4:
             altitude = f"{altitude_kft:.0f}"
         if len(altitude) > 4:
-            altitude = "999+" if altitude_kft > 0 else "-999"
-    return flight_list_identifier(aircraft, metadata), route, distance_text, altitude
+            altitude = ""
+    identifier = flight_list_identifier(aircraft, metadata)
+    if len(identifier) > 10:
+        identifier = metadata.registration or aircraft.hex_id
+        if len(identifier) > 10:
+            identifier = aircraft.hex_id
+    return identifier, route, distance_text, altitude
 
 
 def flight_list_color(aircraft: Aircraft, metadata: FlightMetadata, overrides=None) -> RGB:
@@ -422,10 +425,11 @@ def draw_flight_list(
     # between every column, including three-digit distances and four-character altitudes.
     route_x, route_width = 43, 41
     distance_x, altitude_x = 86, 105
-    matrix.text(0, 1, "IDENT", WHITE)
-    matrix.text(route_x, 1, "ROUTE", WHITE)
-    matrix.text(distance_x, 1, "NM", WHITE)
-    matrix.text(altitude_x, 1, "KFT", WHITE)
+    header = (175, 188, 200)
+    matrix.text(0, 1, "IDENT", header)
+    matrix.text(route_x + 6, 1, "ROUTE", header)
+    matrix.text(distance_x + 6, 1, "NM", header)
+    matrix.text(altitude_x + 6, 1, "KFT", header)
     matrix.rect(0, 9, matrix.width, 1, (35, 100, 150))
 
     for index, (aircraft, distance, metadata) in enumerate(flights[:5]):
@@ -433,15 +437,16 @@ def draw_flight_list(
         identifier, route, distance_text, altitude = flight_list_values(
             aircraft, distance, metadata, airport_overrides,
         )
-        route = route[:(route_width + 1) // 4]
         color = flight_list_color(aircraft, metadata, color_overrides)
         kind = highlights.get(aircraft.hex_id) if highlights else None
         if kind:
             color = FRIEND_COLOR if kind == 'friend' else PRIORITY_COLOR
+        elif 0 < max(color) < 150:
+            color = tuple(round(channel * 150 / max(color)) for channel in color)
         if len(identifier) <= 7:
             matrix.text(0, y, identifier, color)
         else:
-            matrix.compact_text(0, y + 1, identifier[:10], color)
+            matrix.compact_text(0, y + 1, identifier, color)
         if kind == 'friend':
             # Match the actual glyph edges, including narrow glyphs and compact text.
             glyph_rows = matrix.pixels[y:y + 8]
@@ -450,12 +455,10 @@ def draw_flight_list(
                 matrix.rect(columns[0], y + 8, columns[-1] - columns[0] + 1, 1, color)
         elif kind == 'priority':
             matrix.rect(0, y + 8, 41, 1, color)
-        if len(route) <= 7:
+        if route:
             matrix.text(route_x + (route_width - (len(route) * 6 - 1)) // 2, y, route, color)
-        else:
-            matrix.compact_text(route_x + (route_width - (len(route) * 4 - 1)) // 2, y + 1, route, color)
-        matrix.text(distance_x, y, distance_text, color)
-        matrix.text(altitude_x, y, altitude, color)
+        matrix.text(distance_x, y, distance_text.rjust(3), color)
+        matrix.text(altitude_x, y, altitude.rjust(4), color)
     return matrix
 
 

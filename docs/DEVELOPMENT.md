@@ -328,6 +328,10 @@ Express partnership.
 
 ## Rotating display scenes
 
+Design for a glance across the room. Keep identities intact, give each number
+a stable position and leave missing information blank. Zero is a valid reading.
+Keep diagnostic placeholders in tools and logs, separate from the public display.
+
 By default, the display rotates through single flights for 60 seconds, then shows
 a 20-second north-up map of all currently tracked aircraft. Dots are colored by advertised carrier, and
 simplified Natural Earth coastline and US state outlines are drawn beneath
@@ -368,10 +372,14 @@ control-panel diagnostics, and cached/provider identities retain their normal
 behavior. Pins and priorities
 accept both list labels and official IATA/ICAO identities. Flight-number digits
 and suffixes are never changed by this table.
-Partial routes retain their known endpoint (`DCA-???`). Unmapped routes retain
-four-letter ICAO codes. The LED list uses compact text for longer routes and
-clips text to the route column before centering it. Single-flight routes fit
-in the space before the bearing arrow.
+LED routes use whole airport labels. A single known endpoint reads `DCA→`
+or `→JFK`, a return reads `DCA↩`, and no endpoints leave a blank. For pairs
+wider than seven characters the list shows only the three-character endpoint
+with its direction, or a blank if neither fits. Single view has room for both
+four-character codes. List identifiers use the normal font through seven
+characters, compact text through ten, then fall back to registration or hex.
+Right-aligned NM and KFT readings sit beneath muted headers. Dim row colors
+are brightened proportionally, preserving friend and priority highlights.
 The table only reads cached metadata; it never starts a paid API
 lookup by default. Set `list_api_lookups` to `true` to resolve uncached or incomplete-route flight
 metadata for the current and following list pages. Set `map_api_lookups` to

@@ -1,7 +1,28 @@
 """Label formatting for the limited space on the LED matrix."""
 import re
 
+from ..core.airports import airport_label
 from ..core.presentation import airline_ident, normalize_flight, normalize_ident, passenger_ident
+
+
+def led_route(origin, destination, overrides=None, *, list_mode=False):
+    """Fit whole airport labels into the seven- or nine-character route slot."""
+    origin = airport_label(origin, overrides)
+    destination = airport_label(destination, overrides)
+    if origin and origin == destination:
+        return origin + '↩'
+    if origin and destination:
+        route = f'{origin}-{destination}'
+        if not list_mode or len(route) <= 7:
+            return route
+        # A complete pair of four-letter airports cannot fit at normal size.
+        origin = origin if len(origin) == 3 else None
+        destination = destination if len(destination) == 3 else None
+    if origin:
+        return origin + '→'
+    if destination:
+        return '→' + destination
+    return ''
 
 
 def single_flight_ident(aircraft, metadata, logo_carrier=None):
