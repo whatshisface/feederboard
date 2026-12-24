@@ -131,13 +131,13 @@ class Matrix:
                         self.rect(x + gx * scale, y + gy * scale, scale, scale, color)
             x += 6 * scale
 
-    def compact_text(self, x: int, y: int, value: str, color: RGB) -> None:
+    def compact_text(self, x: int, y: int, value: str, color: RGB, scale: int = 1) -> None:
         for character in value.upper():
             for gy, row in enumerate(COMPACT_FONT.get(character, COMPACT_FONT['?'])):
                 for gx, bit in enumerate(row):
                     if bit == '1':
-                        self.rect(x + gx, y + gy, 1, 1, color)
-            x += 4
+                        self.rect(x + gx * scale, y + gy * scale, scale, scale, color)
+            x += 4 * scale
 
     def logo(self, image: tuple[int, int, tuple[RGB, ...]], x: int, y: int, width: int, height: int) -> None:
         """Nearest-neighbour fit for an ICAO-named FlightAware logo asset."""

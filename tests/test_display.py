@@ -49,9 +49,31 @@ class DisplayTests(unittest.TestCase):
         with patch('feederboard.led.display.operator_logo', return_value=None):
             matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='ACA', marketed_ident='ACA8539'))
         number = Matrix()
-        number.text(46, 4, 'AC8539', WHITE)
-        self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
-                         [row[46:100] for row in number.pixels[4:18]])
+        number.text(15, 15, 'AC8539', WHITE, scale=2)
+        self.assertEqual([row[:99] for row in matrix.pixels[3:41]],
+                         [row[:99] for row in number.pixels[3:41]])
+
+    def test_sparse_registration_is_centered_without_placeholders(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='N1DS')
+        matrix = draw_matrix(build_frame(aircraft, 8, 75))
+        expected = Matrix()
+        expected.text(27, 15, 'N1DS', WHITE, scale=2)
+        self.assertEqual([row[:99] for row in matrix.pixels[3:41]],
+                         [row[:99] for row in expected.pixels[3:41]])
+        self.assertFalse(any(pixel != BLACK for row in matrix.pixels[43:] for pixel in row))
+
+    def test_manufacturer_registration_and_zero_telemetry(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='N414DH', altitude_ft=0,
+                            groundspeed_kts=0, track_deg=0, vertical_rate_fpm=0)
+        matrix = draw_matrix(build_frame(aircraft, 0, aircraft_type='C25A'))
+        expected = Matrix()
+        expected.compact_text(46, 6, 'N414DH', WHITE, scale=2)
+        self.assertEqual([row[46:99] for row in matrix.pixels[3:31]],
+                         [row[46:99] for row in expected.pixels[3:31]])
+        for y in (46, 55):
+            for x in (4, 68):
+                self.assertTrue(any(pixel != BLACK for row in matrix.pixels[y:y+7]
+                                    for pixel in row[x+54:x+59]))
 
     def test_single_flight_frame_keeps_cached_registration_as_identifier(self):
         aircraft = Aircraft("ABC123", utcnow())

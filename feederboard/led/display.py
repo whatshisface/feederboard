@@ -101,10 +101,10 @@ def build_frame(
     registration: str | None = None,
     marketed_ident: str | None = None, *, friend_logo: Path | None = None,
 ) -> DisplayFrame:
-    altitude = f"{aircraft.altitude_ft:,} FT" if aircraft.altitude_ft is not None else "ALT UNKNOWN"
-    speed = f"{aircraft.groundspeed_kts:.0f} KT" if aircraft.groundspeed_kts is not None else "SPD UNKNOWN"
-    heading = f"HDG {aircraft.track_deg:03.0f}" if aircraft.track_deg is not None else "HDG ---"
-    state = "GROUND" if aircraft.on_ground else "AIRBORNE" if aircraft.on_ground is False else "UNKNOWN"
+    altitude = f"{aircraft.altitude_ft:,} FT" if aircraft.altitude_ft is not None else ""
+    speed = f"{aircraft.groundspeed_kts:.0f} KT" if aircraft.groundspeed_kts is not None else ""
+    heading = f"HDG {aircraft.track_deg:03.0f}" if aircraft.track_deg is not None else ""
+    state = "GROUND" if aircraft.on_ground else "AIRBORNE" if aircraft.on_ground is False else ""
     return DisplayFrame(
         aircraft, distance, (altitude, speed, heading, state), bearing,
         marketing_carrier, origin, destination, aircraft_type, registration, marketed_ident, friend_logo,
@@ -189,6 +189,45 @@ def draw_bearing_arrow(
                 matrix.blend(x, y, color, covered / sample_count)
 
 
+def _draw_identity(matrix, flight, fallback, route, aircraft_type, *, has_mark, distance_x):
+    """Reserve the right edge for the bearing arrow and its distance."""
+    left = 46 if has_mark else 2
+    width = 99 - left
+    # A compact glyph takes four pixels including spacing.
+    if len(flight) * 4 - 1 > width:
+        flight = fallback
+    # Pick the largest complete typeface that fits the identifier.
+    for draw, advance, height, scale in (
+        (matrix.text, 6, 7, 2), (matrix.compact_text, 4, 5, 2),
+        (matrix.text, 6, 7, 1), (matrix.compact_text, 4, 5, 1),
+    ):
+        size = (advance * len(flight) - 1) * scale
+        if size <= width:
+            x = left if has_mark else left + (width - size) // 2
+            center = 11 if has_mark or route or aircraft_type else 22
+            draw(x, center - height * scale // 2, flight, WHITE, scale)
+            break
+
+    for value, y, end in ((route, 22, 99), (aircraft_type, 31, distance_x - 2)):
+        if not value:
+            continue
+        size = 6 * len(value) - 1
+        x = left if has_mark else left + (width - size) // 2
+        if x + size <= end:
+            matrix.text(x, y, value, WHITE)
+
+
+def _draw_metric(matrix, x, y, label, reading, spec):
+    if reading is None:
+        return
+    value = format(reading, spec)
+    digits = 10 - len(label) - 1
+    if len(value) > digits:
+        value = value.replace(',', '')
+    if len(value) <= digits:
+        matrix.text(x, y, f'{label} {value:>{digits}}', DIM)
+
+
 def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=None) -> Matrix:
     matrix = Matrix()
     aircraft = frame.aircraft
@@ -207,16 +246,16 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
         if not service and not logo else None
     )
     friend_image = friends_logo(frame.friend_logo)
-    flight = single_flight_ident(aircraft, metadata, display_icao if logo and friend_image is None else None)[:9]
-    flight_scale = 2 if len(flight) <= 4 else 1
+    flight = single_flight_ident(aircraft, metadata, display_icao if logo and friend_image is None else None)
+    has_mark = bool(friend_image or service or logo or manufacturer)
+    fallback = frame.registration if frame.registration and len(frame.registration) <= 13 else aircraft.hex_id
     route = led_route(frame.origin, frame.destination, airport_overrides)
     color = service.accent if service else airline_display_color(display_icao, color_overrides)
-    aircraft_type = frame.aircraft_type or "----"
     arrow_radius = 14
     arrow_x = 127 - arrow_radius
     distance = f"{frame.distance_nm:.0f}NM"
     distance_width = len(distance) * 6 - 1
-    distance_x = round(arrow_x - distance_width / 2)
+    distance_x = min(round(arrow_x - distance_width / 2), matrix.width - distance_width)
 
     matrix.rect(0, 0, matrix.width, 2, color)
     if friend_image:
@@ -230,19 +269,14 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     draw_bearing_arrow(
         matrix, arrow_x, 16, frame.bearing_deg, color, radius=arrow_radius,
     )
-    matrix.text(46, 4, flight, WHITE, flight_scale)
-    matrix.text(46, 22, route, WHITE)
-    matrix.text(46, 31, aircraft_type[:6], WHITE)
+    _draw_identity(matrix, flight, fallback, route, frame.aircraft_type,
+                   has_mark=has_mark, distance_x=distance_x)
     matrix.text(distance_x, 31, distance, color)
     matrix.rect(0, 42, matrix.width, 1, brand.primary)
-    altitude = f"ALT {aircraft.altitude_ft:,}" if aircraft.altitude_ft is not None else "ALT ---"
-    speed = f"SPD {aircraft.groundspeed_kts:.0f}" if aircraft.groundspeed_kts is not None else "SPD ---"
-    heading = f"HDG {aircraft.track_deg:03.0f}" if aircraft.track_deg is not None else "HDG ---"
-    vertical_rate = f"VR {aircraft.vertical_rate_fpm:+,}" if aircraft.vertical_rate_fpm is not None else "VR ---"
-    matrix.text(4, 46, altitude, DIM)
-    matrix.text(68, 46, speed, DIM)
-    matrix.text(4, 55, heading, DIM)
-    matrix.text(68, 55, vertical_rate, DIM)
+    _draw_metric(matrix, 4, 46, 'ALT', aircraft.altitude_ft, ',')
+    _draw_metric(matrix, 68, 46, 'SPD', aircraft.groundspeed_kts, '.0f')
+    _draw_metric(matrix, 4, 55, 'HDG', aircraft.track_deg, '03.0f')
+    _draw_metric(matrix, 68, 55, 'VR', aircraft.vertical_rate_fpm, '+,')
     return matrix
 
 
