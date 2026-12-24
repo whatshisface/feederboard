@@ -3,8 +3,9 @@
 Display nearby ADS-B aircraft on a full-screen flight board, a 128×64 RGB LED matrix,
 or in a terminal.
 Feederboard reads a BaseStation/SBS-1 feed. The LED and terminal views rotate
-through flight details, a map, and a nearby-flight list. Python 3.11 or newer
-is required.
+through flight details, a map, and a nearby-flight list. Single-flight mode
+uses a [local aircraft type table](feederboard/core/assets/aircraft_type_labels.json)
+to show familiar labels such as `737-800` and `CRJ-900`. Python 3.11 or newer is required.
 
 ## Install and run
 

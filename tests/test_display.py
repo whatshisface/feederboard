@@ -14,6 +14,7 @@ from feederboard.led.display import (
     state_boundary_polylines,
 )
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
+from feederboard.core.presentation import aircraft_type_label, aircraft_type_labels
 
 
 class DisplayTests(unittest.TestCase):
@@ -142,6 +143,8 @@ class DisplayTests(unittest.TestCase):
             "B38M": "Boeing", "A321": "Airbus", "E75L": "Embraer",
             "CL35": "Bombardier", "C25C": "Cessna", "PC12": "Pilatus",
             "GLF6": "Gulfstream", "F900": "Dassault", "H25B": "Hawker",
+            "C17": "Boeing", "C172": "Cessna", "C177": "Cessna", "C30J": "Lockheed Martin",
+            "GA7C": "Gulfstream", "GL7T": "Bombardier",
             "LJ35": "Learjet", "TBM9": "Daher",
         }
         for aircraft_type, name in expected.items():
@@ -199,10 +202,46 @@ class DisplayTests(unittest.TestCase):
         matrix = draw_matrix(build_frame(aircraft, 12.5, None, aircraft_type="B38M"))
         distance_pixels = [
             x for y in range(31, 38) for x in range(90, 128)
-            if matrix.pixels[y][x] != BLACK
+            if matrix.pixels[y][x] == matrix.pixels[0][0]
         ]
         self.assertTrue(distance_pixels)
         self.assertAlmostEqual((min(distance_pixels) + max(distance_pixels)) / 2, 113, delta=2)
+
+    def test_type_labels_keep_recognizable_codes_and_distinguish_models(self):
+        for code, label in [
+            ('B738', '737-800'), (' b38m ', '737 MAX8'), ('BCS3', 'A220-300'),
+            ('C172', 'C172'), ('A321', 'A321'), ('G700', 'G700'), ('G7', 'G7'),
+            ('CRJ2', 'CRJ-200'), ('CRJ7', 'CRJ-700'), ('CRJ9', 'CRJ-900'),
+            ('GA7C', 'G700'), ('GL7T', 'GL7T'), ('GLF5', 'G-V'),
+            ('C25B', 'CJ3'), ('C68A', 'LATITUDE'), ('C700', 'LONGITUDE'),
+            ('C56X', '560XL'), ('C650', 'C650'), ('ZZZZ', 'ZZZZ'), (None, ''),
+        ]:
+            with self.subTest(code=code):
+                self.assertEqual(aircraft_type_label(code), label)
+
+    def test_every_local_type_label_fits_beside_three_digit_distance(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL123')
+        for code, label in aircraft_type_labels().items():
+            with self.subTest(code=code, label=label):
+                self.assertRegex(code, r'^[A-Z0-9]{2,4}$')
+                self.assertRegex(label, r'^[A-Z0-9][A-Z0-9 -]{0,8}$')
+                frame = build_frame(aircraft, 999, aircraft_type=code)
+                matrix = draw_matrix(frame)
+                self.assertEqual(frame.aircraft_type, code)
+                expected = Matrix()
+                expected.text(43 if len(label) == 9 else 46, 31, label, WHITE)
+                expected.text(98, 31, '999NM', matrix.pixels[0][0])
+                self.assertEqual([row[40:] for row in matrix.pixels[31:38]],
+                                 [row[40:] for row in expected.pixels[31:38]])
+
+    def test_long_type_label_falls_back_to_whole_code_for_wide_distance(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL123')
+        matrix = draw_matrix(build_frame(aircraft, 1000, aircraft_type='A35K'))
+        expected = Matrix()
+        expected.text(46, 31, 'A35K', WHITE)
+        expected.text(93, 31, '1000NM', matrix.pixels[0][0])
+        self.assertEqual([row[40:] for row in matrix.pixels[31:38]],
+                         [row[40:] for row in expected.pixels[31:38]])
 
     def test_formats_flight_list_columns_and_identifier_preference(self):
         aircraft = Aircraft(

@@ -37,7 +37,7 @@ from ..core.identity import (
     military_logo, flight_number,
     airline_display_color, friends_logo, is_registration_callsign, FRIEND_COLOR, PRIORITY_COLOR,
 )
-from ..core.presentation import display_carrier
+from ..core.presentation import aircraft_type_label, display_carrier
 from .presentation import flight_list_identifier, led_route, single_flight_ident
 
 
@@ -201,7 +201,7 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
         flight = frame.registration or frame.aircraft.hex_id
         if len(flight) * 4 - 1 > width:
             flight = frame.aircraft.hex_id
-    aircraft_type = frame.aircraft_type
+    aircraft_type = aircraft_type_label(frame.aircraft_type)
     registration = is_registration_callsign(flight, frame.registration)
     # Doubled compact letters obscure the distinguishing strokes of a registration.
     for draw, advance, height, scale in (
@@ -217,13 +217,27 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
             draw(x, center - height * scale // 2, flight, WHITE, scale)
             break
 
-    for value, y, end in ((route, 22, 99), (aircraft_type, 31, distance_x - 2)):
-        if not value:
-            continue
-        size = 6 * len(value) - 1
+    if route:
+        size = 6 * len(route) - 1
         x = left if has_mark else left + (width - size) // 2
-        if x + size <= end:
-            matrix.text(x, y, value, WHITE)
+        if x + size <= 99:
+            matrix.text(x, 22, route, WHITE)
+
+    # Nine glyphs fit beside 999NM by using three pixels of the logo gutter.
+    # Keep that anchor stable as the distance changes. Fall back to the code
+    # for unusually wide distances rather than losing any part of the label.
+    for label in (aircraft_type, frame.aircraft_type):
+        if not label:
+            continue
+        size = 6 * len(label) - 1
+        if size > width:
+            continue
+        x = left if has_mark else left + (width - size) // 2
+        if has_mark and len(label) == 9:
+            x -= 3
+        if x + size <= distance_x - 2:
+            matrix.text(x, 31, label, WHITE)
+            break
 
 
 def _draw_metric(matrix, x, y, label, reading, spec):

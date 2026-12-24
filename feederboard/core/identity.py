@@ -171,18 +171,29 @@ def is_military_flight(callsign: str, carrier: str) -> bool:
             and callsign[:3] in INTERNATIONAL_MILITARY_OPERATORS)
 
 
+# Exact matches precede family prefixes. In particular, C17 is not a Cessna C17x.
+_MODEL_MANUFACTURERS = {
+    "C17": "BOEING", "C30J": "LOCKHEED",
+    "GA4C": "GULFSTREAM", "GA5C": "GULFSTREAM", "GA6C": "GULFSTREAM",
+    "GA7C": "GULFSTREAM", "GA8C": "GULFSTREAM",
+    "GL5T": "BOMBARDIER", "GL7T": "BOMBARDIER", "GLEX": "BOMBARDIER",
+}
+
+
 def manufacturer_for_aircraft_type(aircraft_type: str | None) -> ManufacturerBrand | None:
     """Map common ICAO aircraft type designators to their manufacturer."""
     aircraft_type = (aircraft_type or "").strip().upper()
     if not aircraft_type:
         return None
+    if aircraft_type in _MODEL_MANUFACTURERS:
+        return MANUFACTURERS[_MODEL_MANUFACTURERS[aircraft_type]]
     rules = (
         (("B190", "B350", "BE"), "BEECH"),
         (("B06", "B212", "B407", "B429"), "BELL"),
         (("C130", "C5M", "L101", "P3"), "LOCKHEED"),
         (("H60", "S61", "S76", "S92"), "SIKORSKY"),
         (("A1", "A2", "A3", "A4", "A5", "AS", "BCS", "EC"), "AIRBUS"),
-        (("B3", "B7", "BLCF", "C17", "KC13", "KC46"), "BOEING"),
+        (("B3", "B7", "BLCF", "KC13", "KC46"), "BOEING"),
         (("E1", "E2", "E3", "E5", "E7", "EMB", "ERJ"), "EMBRAER"),
         (("CRJ", "CL", "BD"), "BOMBARDIER"),
         (("C1", "C25", "C3", "C4", "C5", "C6", "C7"), "CESSNA"),

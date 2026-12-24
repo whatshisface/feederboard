@@ -19,6 +19,18 @@ def normalize_ident(value):
     return str(value or '').strip().upper().replace(' ', '')
 
 
+@lru_cache(maxsize=1)
+def aircraft_type_labels():
+    """Curated display names keyed by exact aircraft type designator."""
+    path = Path(__file__).with_name('assets') / 'aircraft_type_labels.json'
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def aircraft_type_label(aircraft_type: str | None) -> str:
+    code = (aircraft_type or '').strip().upper()
+    return aircraft_type_labels().get(code, code)
+
+
 def airline_ident(value):
     """Accept full ICAO/IATA flight identifiers, never a carrier alone."""
     value = normalize_ident(value)

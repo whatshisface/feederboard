@@ -359,6 +359,21 @@ visible; manufacturer/service logos do not conceal the flight's identity. A
 known marketed-carrier logo also hides the translated prefix for carrier-only
 cache entries. The list keeps its marketed airline prefixes because it has no
 per-row logos. These display translations do not refetch or rewrite the cache.
+
+The single-flight aircraft type line uses
+[`aircraft_type_labels.json`](../feederboard/core/assets/aircraft_type_labels.json).
+`core.presentation.aircraft_type_label()` looks up the complete designator
+in a table loaded once per process. Missing types stay blank. Familiar codes
+such as `C172` and `A321` pass through, and `B738`, `CRJ9` and `GA7C` display as
+`737-800`, `CRJ-900` and `G700`. These are model or family labels. A designator
+can include several variants. Keep the raw code in frames, metadata, diagnostics
+and manufacturer selection. Only the LED and terminal single-flight renderer
+substitutes the label. Nine-character names start at x=43 to leave two dark
+columns before a three-digit NM reading. If a wider reading leaves too little
+space, try the original designator without clipping. Exact manufacturer
+matches precede family prefixes so the Boeing `C17` and Cessna `C172`
+remain distinct, as do Gulfstream `GA7C` and Bombardier `GL7T`.
+
 The local [airline list-code table](../feederboard/core/assets/airline_list_codes.json)
 maps less intuitive IATA prefixes to custom two-letter labels: Southwest
 `WN` → `SW`, JetBlue `B6` → `JB`, Frontier `F9` → `FR`, Spirit `NK` → `SP`,

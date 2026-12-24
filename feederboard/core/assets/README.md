@@ -1,5 +1,18 @@
 # Bundled data assets
 
+[`aircraft_type_labels.json`](aircraft_type_labels.json) maps ICAO aircraft
+designators to short model or family labels for the single-flight LED and
+terminal views. Use exact keys and up to nine uppercase letters, digits,
+spaces or hyphens. Leave familiar codes such as `C172` and `A321` unlisted.
+Restart the board to reload edits. No provider calls or cache changes are needed.
+
+Check assignments against the [FAA aircraft designators](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf)
+and [EUROCONTROL aircraft reference](https://www.eurocontrol.int/archive_download/all/node/11352).
+Labels describe families where a designator covers several models. For example,
+`CRJ9` displays as `CRJ-900` and also covers the CRJ-705.
+`C56X` displays as `560XL` because the code alone cannot distinguish an Excel,
+XLS or Ascend. Avoid collapsing unrelated Citation models into a single name.
+
 `airline_list_codes.json` is a local IATA-to-display abbreviation table for the
 LED flight list and touchscreen flight labels. It replaces less intuitive codes with recognizable two-letter
 labels, for example Southwest `WN` → `SW` and JetBlue `B6` → `JB`. Unlisted
