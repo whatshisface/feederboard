@@ -1,6 +1,5 @@
 from io import StringIO
 import json
-import sqlite3
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +16,7 @@ from feederboard.core.providers import ApiTransport
 
 class ResultBudgetTests(unittest.TestCase):
     def setUp(self):
-        self.database = CacheDatabase(':memory:', None, None)
+        self.database = CacheDatabase(':memory:')
         self.addCleanup(self.database.close)
 
     def test_count_every_record_and_cap_query_to_remaining_budget(self):
@@ -64,37 +63,19 @@ class ResultBudgetTests(unittest.TestCase):
     def test_result_counts_survive_restart_and_reservations_release_unused_capacity(self):
         with TemporaryDirectory() as folder:
             path = str(Path(folder) / 'cache.db')
-            database = CacheDatabase(path, None, None)
+            database = CacheDatabase(path)
             now = time.time()
             allowed = database.reserve_request('fr24', 'flights', 10, 10, now, result_limit=10)
             self.assertEqual(allowed, 10)
             self.assertEqual(database.reserve_request('fr24', 'flights', 10, 10, now), 0)
             database.record_response('fr24', 'flights', True, int(now // 3600), results=4, reserved=allowed)
             database.close()
-            database = CacheDatabase(path, None, None)
+            database = CacheDatabase(path)
             try:
                 self.assertEqual(database.reserve_request('fr24', 'flights', 10, 10, now, result_limit=10), 6)
                 self.assertEqual(database.usage()[0]['results'], 4)
                 report = diagnose(AppConfig(cache_database_file=path, status_file=''))
                 self.assertEqual(report['api_usage_today_utc'][0]['results'], 4)
                 self.assertIn('results_per_utc_day', report['budgets'])
-            finally:
-                database.close()
-
-    def test_migration_preserves_requests_without_inventing_result_counts(self):
-        with TemporaryDirectory() as folder:
-            path = str(Path(folder) / 'cache.db')
-            connection = sqlite3.connect(path)
-            connection.execute('''CREATE TABLE api_usage (hour INTEGER, provider TEXT, endpoint TEXT,
-                requests INTEGER DEFAULT 0, successes INTEGER DEFAULT 0, errors INTEGER DEFAULT 0,
-                denied INTEGER DEFAULT 0, PRIMARY KEY(hour, provider, endpoint))''')
-            connection.execute('INSERT INTO api_usage VALUES (?, ?, ?, 20, 18, 2, 1)',
-                               (int(time.time() // 3600), 'fr24', 'flights'))
-            connection.commit()
-            connection.close()
-            database = CacheDatabase(path, None, None)
-            try:
-                row = database.usage()[0]
-                self.assertEqual((row['requests'], row['results'], row['reserved']), (20, 0, 0))
             finally:
                 database.close()

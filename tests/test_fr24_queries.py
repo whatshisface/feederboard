@@ -57,8 +57,7 @@ class FlightQueryTests(unittest.TestCase):
                  ('AAL123', ' c-fabc ', 'C-FABC')]
         for callsign, supplied, expected in cases:
             with self.subTest(callsign=callsign, supplied=supplied):
-                with closing(MarketingCarrierResolver('test', cache_database_path=':memory:',
-                             legacy_metadata_path=None, legacy_airport_path=None)) as resolver:
+                with closing(MarketingCarrierResolver('test', cache_database_path=':memory:')) as resolver:
                     resolver.with_aircraft_cache('ABC123', FlightMetadata('AAL'), 'N123AA')
                     response = StringIO('{"data": [{"hex": "ABC123", "type": "A319"}]}')
                     with patch('feederboard.core.providers.urlopen', return_value=response) as network:

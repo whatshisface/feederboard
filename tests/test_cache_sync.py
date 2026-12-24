@@ -56,7 +56,7 @@ class SyncTests(unittest.TestCase):
         self.expiry = time.time() + 1000
 
     def database(self, path):
-        db = CacheDatabase(str(path), None, None)
+        db = CacheDatabase(str(path))
         self.stack.callback(db.close)
         return db
 
@@ -252,7 +252,7 @@ class SyncTests(unittest.TestCase):
 class ClientDiscoveryTests(unittest.TestCase):
     def test_client_discovery_does_not_advertise_or_bind(self):
         with TemporaryDirectory() as folder:
-            db = CacheDatabase(str(Path(folder) / 'cache.db'), None, None)
+            db = CacheDatabase(str(Path(folder) / 'cache.db'))
             self.addCleanup(db.close)
             client = PeerCache(replace(config(Path(folder) / 'cache.db'), peer_discovery=True))
             self.addCleanup(client.close)

@@ -165,8 +165,7 @@ class OverviewAircraftTests(unittest.TestCase):
     def test_overview_color_uses_cached_marketing_or_operating_carrier(self):
         tracker = AircraftTracker()
         tracker.update(Aircraft("ABC123", utcnow(), callsign="ENY1234"))
-        resolver = MarketingCarrierResolver(cache_database_path=":memory:",
-                                            legacy_metadata_path=None, legacy_airport_path=None)
+        resolver = MarketingCarrierResolver(cache_database_path=":memory:")
         self.addCleanup(resolver.close)
         for case, metadata, expected_carrier in (
             ("cache miss", None, "ENY"),

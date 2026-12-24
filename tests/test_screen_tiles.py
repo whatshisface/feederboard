@@ -1,5 +1,4 @@
 import io
-import json
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -156,28 +155,6 @@ class TileCacheTests(unittest.TestCase):
         with patch('feederboard.screen.tiles.time.time', return_value=102 + 31536000), patch(
                 'feederboard.screen.tiles.urlopen') as fetch:
             self.assertEqual(provider_cache.get(1, 0, 0), (PNG, 604799))
-            fetch.assert_not_called()
-
-    def test_existing_legacy_tiles_gain_year_lifetime_without_redownload(self):
-        with closing(sqlite3.connect(self.path)) as db:
-            db.execute('CREATE TABLE tiles (namespace TEXT,z INTEGER,x INTEGER,y INTEGER,png BLOB,headers TEXT,'
-                       'expires REAL,stale_allowed INTEGER,used REAL,PRIMARY KEY(namespace,z,x,y))')
-            db.execute('INSERT INTO tiles VALUES (?,?,?,?,?,?,?,?,?)',
-                       (self.cache._namespace, 1, 0, 0, PNG, json.dumps({'cache-control': 'max-age=604800', 'age': '20'}),
-                        100 + 604800 - 20, 1, 50000))
-            db.commit()
-        cache = TileCache(self.path)
-        self.addCleanup(cache.close)
-        with patch('feederboard.screen.tiles.time.time', return_value=100 + 8*86400), patch(
-                'feederboard.screen.tiles.urlopen') as fetch:
-            self.assertEqual(cache.get(1, 0, 0), (PNG, 357*86400))
-            fetch.assert_not_called()
-        cache.close()
-        reopened = TileCache(self.path)
-        self.addCleanup(reopened.close)
-        with patch('feederboard.screen.tiles.time.time', return_value=100 + 30*86400), patch(
-                'feederboard.screen.tiles.urlopen') as fetch:
-            self.assertEqual(reopened.get(1, 0, 0), (PNG, 335*86400))
             fetch.assert_not_called()
 
     def test_configurable_capacity_evicts_least_recently_used_tiles(self):

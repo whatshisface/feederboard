@@ -128,7 +128,7 @@ class FlightTrackingSession:
                 cleanup.callback(self._close_peer_cache)
             self.selected = FilteredTracker(self.tracker, args, self.metadata)
             self.loader = MetadataLoader(
-                lambda: MarketingCarrierResolver(**options, legacy_metadata_path=None, legacy_airport_path=None),
+                lambda: MarketingCarrierResolver(**options),
                 retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
                 maintenance=True,
                 airframes_aircraft=self.tracker.all_aircraft if self._airframes else None,
@@ -239,7 +239,7 @@ class FlightTrackingSession:
         if self._selected_loader is None:
             options = dict(self._resolver_options, request_allowed=self._selected_requests_allowed)
             self._selected_loader = MetadataLoader(
-                lambda: SelectedFlightResolver(**options, legacy_metadata_path=None, legacy_airport_path=None),
+                lambda: SelectedFlightResolver(**options),
                 retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
             )
         fallback = marketing_icao(aircraft.callsign.strip().upper()[:3])

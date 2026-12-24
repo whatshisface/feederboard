@@ -235,7 +235,7 @@ class WorkerTests(unittest.TestCase):
 
 class CacheIdentityTests(unittest.TestCase):
     def test_callsign_reuse_cannot_poison_another_aircraft(self):
-        resolver = MarketingCarrierResolver(cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
+        resolver = MarketingCarrierResolver(cache_database_path=':memory:')
         try:
             old = FlightMetadata('AAL', 'DCA', 'ORD', 'A319', 'N111AA', 'leg1', 'ABC123', 'flightradar24')
             resolver._database.put_flight('AAL123', old, time.time() + 60)
@@ -252,23 +252,17 @@ class CacheIdentityTests(unittest.TestCase):
         finally:
             resolver.close()
 
-    def test_migration_quarantines_unverified_aircraft_attributes(self):
-        with TemporaryDirectory() as directory:
-            path = str(Path(directory) / 'old.db')
-            with closing(sqlite3.connect(path)) as db:
-                db.execute('CREATE TABLE aircraft_metadata (icao TEXT PRIMARY KEY, aircraft_type TEXT, registration TEXT, updated_at REAL)')
-                db.execute("INSERT INTO aircraft_metadata VALUES ('ABC123', 'WRONG', 'N111AA', 1)")
-                db.commit()
-            db = CacheDatabase(path, None, None)
-            try:
-                self.assertIsNone(db.get_aircraft('ABC123'))
-                db.put_aircraft('ABC123', None, 'N222AA')
-                self.assertEqual(db.get_aircraft('ABC123'), (None, 'N222AA'))
-            finally:
-                db.close()
+    def test_unverified_aircraft_attributes_are_excluded_from_updates(self):
+        with closing(CacheDatabase(':memory:')) as db:
+            db._connection.execute('''INSERT INTO aircraft_metadata
+                (icao, aircraft_type, registration, updated_at, verified)
+                VALUES ('ABC123', 'WRONG', 'N111AA', 1, 0)''')
+            self.assertIsNone(db.get_aircraft('ABC123'))
+            db.put_aircraft('ABC123', None, 'N222AA')
+            self.assertEqual(db.get_aircraft('ABC123'), (None, 'N222AA'))
 
     def test_normalizing_airports_does_not_extend_expiry(self):
-        db = CacheDatabase(':memory:', None, None)
+        db = CacheDatabase(':memory:')
         try:
             with patch('feederboard.core.cache.time.time', return_value=100):
                 db.put_flight('AAL123', FlightMetadata('AAL', 'KDCA', 'KORD'), 110)
@@ -284,7 +278,7 @@ class CacheIdentityTests(unittest.TestCase):
         self.assertEqual((result.origin, result.destination, result.flight_id, result.hex_id), ('KDCA', 'KORD', 'leg1', 'ABC123'))
 
     def test_lookup_selects_matching_hex_and_caches_flight_type(self):
-        resolver = MarketingCarrierResolver('example', cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
+        resolver = MarketingCarrierResolver('example', cache_database_path=':memory:')
         try:
             response = {'data': [{'hex': 'ABC123', 'type': 'A319', 'fr24_id': 'wrong'},
                                  {'hex': 'DEF456', 'type': 'B738', 'fr24_id': 'right'}]}
@@ -301,11 +295,11 @@ class BudgetTests(unittest.TestCase):
         now = time.time()
         with TemporaryDirectory() as directory:
             path = str(Path(directory) / 'cache.db')
-            db = CacheDatabase(path, None, None)
+            db = CacheDatabase(path)
             self.assertTrue(db.reserve_request('fr24', 'flights', 2, 5, now))
             self.assertTrue(db.reserve_request('fr24', 'airports', 2, 5, now))
             db.close()
-            db = CacheDatabase(path, None, None)
+            db = CacheDatabase(path)
             try:
                 self.assertFalse(db.reserve_request('fa', 'flights', 2, 5, now))
                 self.assertTrue(db.reserve_request('fa', 'flights', 2, 5, now + 3600))
@@ -313,7 +307,7 @@ class BudgetTests(unittest.TestCase):
                 db.close()
 
     def test_daily_limit_resets_at_next_utc_day(self):
-        db = CacheDatabase(':memory:', None, None)
+        db = CacheDatabase(':memory:')
         try:
             self.assertTrue(db.reserve_request('fr24', 'flights', 0, 1, 100))
             self.assertFalse(db.reserve_request('fr24', 'flights', 0, 1, 3700))
@@ -322,7 +316,7 @@ class BudgetTests(unittest.TestCase):
             db.close()
 
     def test_malformed_response_releases_result_budget(self):
-        db = CacheDatabase(':memory:', None, None)
+        db = CacheDatabase(':memory:')
         transport = ApiTransport(db, hourly_limit=1)
         try:
             with patch('feederboard.core.providers.urlopen', return_value=StringIO('[]')) as network, self.assertLogs('feederboard.core.providers', 'WARNING'):
@@ -340,10 +334,10 @@ class BudgetTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
         with TemporaryDirectory() as directory:
             path = str(Path(directory) / 'shared.db')
-            CacheDatabase(path, None, None).close()
+            CacheDatabase(path).close()
             barrier = threading.Barrier(2)
             def reserve(_):
-                database = CacheDatabase(path, None, None)
+                database = CacheDatabase(path)
                 try:
                     barrier.wait(timeout=2)
                     return database.reserve_request('fr24', 'flights', 1, 1)

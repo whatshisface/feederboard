@@ -1,7 +1,6 @@
 """Passenger identities must stay accurate without extra paid lookups."""
 from contextlib import closing
 from pathlib import Path
-import sqlite3
 import threading
 from tempfile import TemporaryDirectory
 import time
@@ -119,8 +118,7 @@ class PassengerBoardTests(unittest.TestCase):
                  ('ASH', 'UAL', 'UA'), ('JZA', 'ACA', 'AC')]
         for index, (operator, carrier, prefix) in enumerate(cases):
             with self.subTest(operator=operator, carrier=carrier):
-                resolver = MarketingCarrierResolver(cache_database_path=':memory:',
-                                                    legacy_metadata_path=None, legacy_airport_path=None)
+                resolver = MarketingCarrierResolver(cache_database_path=':memory:')
                 self.addCleanup(resolver.close)
                 number = str(3450 + index)
                 aircraft = Aircraft('ABC123', utcnow(), callsign=operator + number, latitude=39, longitude=-77)
@@ -169,7 +167,7 @@ class PassengerBoardTests(unittest.TestCase):
 
     def test_offline_airport_labels_and_partial_routes(self):
         with patch('feederboard.core.providers.urlopen') as network:
-            database = CacheDatabase(':memory:', None, None)
+            database = CacheDatabase(':memory:')
             self.addCleanup(database.close)
             resolver = AirportCodeResolver('token', database)
             self.assertEqual(resolver.resolve('EGLL'), 'LHR')
@@ -184,7 +182,7 @@ class PassengerBoardTests(unittest.TestCase):
         self.assertEqual(route_label('L 40.00000 -120.00000', None), '---')
 
     def test_airport_overrides_win_over_cache_and_reference(self):
-        database = CacheDatabase(':memory:', None, None)
+        database = CacheDatabase(':memory:')
         self.addCleanup(database.close)
         database.put_airport('KDCA', 'OLD')
         resolver = AirportCodeResolver('token', database, overrides={'KDCA': 'DCA'})
@@ -195,7 +193,6 @@ class PassengerBoardTests(unittest.TestCase):
 
     def test_airport_override_is_reversible_and_literal(self):
         resolver = MarketingCarrierResolver(cache_database_path=':memory:',
-                                            legacy_metadata_path=None, legacy_airport_path=None,
                                             airport_overrides={'KDCA': 'EGLL'})
         self.addCleanup(resolver.close)
         resolver._database.put_flight('RPA1234', FlightMetadata('DAL', 'DCA', 'LGA'), time.time() + 86400)
@@ -209,7 +206,6 @@ class PassengerBoardTests(unittest.TestCase):
 
     def test_unknown_airport_with_local_label_needs_no_paid_conversion(self):
         resolver = MarketingCarrierResolver('token', cache_database_path=':memory:',
-                                            legacy_metadata_path=None, legacy_airport_path=None,
                                             airport_overrides={'ZZZZ': 'ABC'})
         self.addCleanup(resolver.close)
         result = FlightMetadata('DAL', 'ZZZZ', 'EGLL')
@@ -234,7 +230,7 @@ class PassengerBoardTests(unittest.TestCase):
     def test_map_runtime_uses_opt_in_only_and_reuses_cache_for_status(self):
         with TemporaryDirectory() as folder:
             path = str(Path(folder) / 'cache.db')
-            database = CacheDatabase(path, None, None)
+            database = CacheDatabase(path)
             database.put_flight('RPA1234', FlightMetadata('DAL', 'DCA', 'LGA',
                                 marketed_ident='DAL4567', identity_basis='codeshare'), time.time() + 86400)
             database.close()
@@ -313,15 +309,13 @@ class PassengerBoardTests(unittest.TestCase):
             path = str(Path(folder) / 'cache.db')
             metadata = FlightMetadata('DAL', 'DCA', 'LGA', 'E75L', marketed_ident='DAL4567',
                                       identity_basis='codeshare', codeshares=('DAL4567',))
-            resolver = MarketingCarrierResolver('token', cache_database_path=path,
-                                                legacy_metadata_path=None, legacy_airport_path=None)
+            resolver = MarketingCarrierResolver('token', cache_database_path=path)
             with patch.object(resolver._providers, 'flightradar', return_value=metadata) as query:
                 resolver.resolve('RPA1234', 'RPA', 'ABC123')
                 self.assertEqual(resolver.resolve('RPA1234', 'RPA', 'DEF456'), metadata)
                 query.assert_called_once()
             resolver.close()
-            resolver = MarketingCarrierResolver('token', cache_database_path=path,
-                                                legacy_metadata_path=None, legacy_airport_path=None)
+            resolver = MarketingCarrierResolver('token', cache_database_path=path)
             try:
                 with patch('feederboard.core.providers.urlopen') as network:
                     self.assertEqual(resolver.resolve('RPA1234', 'RPA'), metadata)
@@ -329,18 +323,13 @@ class PassengerBoardTests(unittest.TestCase):
             finally:
                 resolver.close()
 
-    def test_existing_cache_migration_keeps_expiry_and_does_not_refetch(self):
+    def test_cached_carrier_keeps_expiry_and_does_not_refetch(self):
         with TemporaryDirectory() as folder:
             path = str(Path(folder) / 'cache.db')
             expires = time.time() + 86400
-            with closing(sqlite3.connect(path)) as db, db:
-                db.execute('''CREATE TABLE flight_metadata (callsign TEXT PRIMARY KEY, flight_id TEXT,
-                    source TEXT, carrier TEXT NOT NULL, origin TEXT, destination TEXT, aircraft_type TEXT,
-                    expires_at REAL NOT NULL, version INTEGER NOT NULL)''')
-                db.execute('INSERT INTO flight_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                           ('RPA1234', 'old-leg', 'flightaware', 'DAL', 'KDCA', 'KLGA', 'E75L', expires, 5))
-            resolver = MarketingCarrierResolver('token', cache_database_path=path,
-                                                legacy_metadata_path=None, legacy_airport_path=None)
+            with closing(CacheDatabase(path)) as cache:
+                cache.put_flight('RPA1234', FlightMetadata('DAL', 'KDCA', 'KLGA', 'E75L'), expires)
+            resolver = MarketingCarrierResolver('token', cache_database_path=path)
             try:
                 with patch('feederboard.core.providers.urlopen') as network:
                     metadata = resolver.resolve('RPA1234', 'RPA')

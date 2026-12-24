@@ -4,7 +4,6 @@ from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -21,7 +20,7 @@ from feederboard.core.providers import ApiTransport
 
 class FlightAwareUsageTests(unittest.TestCase):
     def setUp(self):
-        self.db = CacheDatabase(':memory:', None, None)
+        self.db = CacheDatabase(':memory:')
         self.addCleanup(self.db.close)
         self.now = datetime(2026, 10, 17, 12, tzinfo=timezone.utc).timestamp()
         clock = patch('feederboard.core.flightaware_usage.time.time', return_value=self.now)
@@ -121,8 +120,8 @@ class FlightAwareUsageTests(unittest.TestCase):
 
     def test_restart_concurrent_connections_and_key_changes_cannot_oversubscribe(self):
         with TemporaryDirectory() as folder, ExitStack() as cleanup:
-            first = CacheDatabase(str(Path(folder) / 'cache.db'), None, None)
-            second = CacheDatabase(str(Path(folder) / 'cache.db'), None, None)
+            first = CacheDatabase(str(Path(folder) / 'cache.db'))
+            second = CacheDatabase(str(Path(folder) / 'cache.db'))
             cleanup.callback(first.close)
             cleanup.callback(second.close)
             a = FlightAwareUsage(first, 'token', daily_limit=.005)
@@ -177,7 +176,7 @@ class FlightAwareUsageTests(unittest.TestCase):
         with patch('feederboard.core.flightaware_usage.urlopen') as usage_network, \
              patch('feederboard.core.providers.urlopen') as flights:
             resolver = MarketingCarrierResolver(flightaware_api_key='token', flightaware_enabled=False,
-                                                cache_database_path=':memory:', legacy_metadata_path=None, legacy_airport_path=None)
+                                                cache_database_path=':memory:')
             self.addCleanup(resolver.close)
             resolver.refresh_usage()
             resolver.resolve('UAL123', 'UAL')
@@ -210,8 +209,7 @@ class FlightAwareUsageTests(unittest.TestCase):
 
     def test_resolver_checks_usage_when_idle_and_never_bypasses_guard_on_fallback(self):
         resolver = MarketingCarrierResolver(
-            flightaware_api_key='token', cache_database_path=':memory:',
-            legacy_metadata_path=None, legacy_airport_path=None)
+            flightaware_api_key='token', cache_database_path=':memory:')
         self.addCleanup(resolver.close)
         with self.reports(0, 9.5) as usage_network, patch('feederboard.core.providers.urlopen') as flights:
             resolver.refresh_usage()
@@ -226,8 +224,7 @@ class FlightAwareUsageTests(unittest.TestCase):
         for day, month in [(1, 2), (0, 9.5)]:
             with self.subTest(day=day, month=month):
                 resolver = MarketingCarrierResolver(
-                    flightaware_api_key='token', cache_database_path=':memory:',
-                    legacy_metadata_path=None, legacy_airport_path=None)
+                    flightaware_api_key='token', cache_database_path=':memory:')
                 self.addCleanup(resolver.close)
                 with self.reports(day, month), patch('feederboard.core.providers.urlopen') as flights:
                     resolver.refresh_usage()
@@ -243,8 +240,7 @@ class FlightAwareUsageTests(unittest.TestCase):
 
     def test_real_provider_errors_remain_visible_even_with_a_spending_pause(self):
         resolver = MarketingCarrierResolver(
-            flightaware_api_key='token', cache_database_path=':memory:',
-            legacy_metadata_path=None, legacy_airport_path=None)
+            flightaware_api_key='token', cache_database_path=':memory:')
         self.addCleanup(resolver.close)
         with self.reports(0, 9.5):
             resolver.refresh_usage()
@@ -260,8 +256,7 @@ class FlightAwareUsageTests(unittest.TestCase):
 
     def test_one_paid_page_is_reserved_and_normalized_by_resolver(self):
         resolver = MarketingCarrierResolver(
-            flightaware_api_key='token', cache_database_path=':memory:',
-            legacy_metadata_path=None, legacy_airport_path=None)
+            flightaware_api_key='token', cache_database_path=':memory:')
         self.addCleanup(resolver.close)
         with self.reports(), patch('feederboard.core.providers.urlopen', return_value=StringIO(json.dumps({
                 'flights': [{'ident_icao': 'UAL123', 'origin_iata': 'DCA', 'destination_iata': 'IAD'}]}))) as flights:

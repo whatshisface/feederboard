@@ -20,8 +20,7 @@ from feederboard.core.models import FlightMetadata
 class SelectedRefreshTests(unittest.TestCase):
     def resolver(self, **options):
         settings = dict(flightradar_api_key='fr24-test', flightaware_api_key='fa-test',
-                        cache_database_path=':memory:', legacy_metadata_path=None,
-                        legacy_airport_path=None, api_hourly_limit=1, api_daily_limit=1,
+                        cache_database_path=':memory:', api_hourly_limit=1, api_daily_limit=1,
                         check_credit_usage=True)
         settings.update(options)
         resolver = SelectedFlightResolver(**settings)

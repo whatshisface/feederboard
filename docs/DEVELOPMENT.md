@@ -259,9 +259,7 @@ upgrade an incomplete cached route when it supplies a better one. A complete
 unexpired route stays in the cache. Airframes endpoints must match the bundled
 airport reference or the permanent airport cache. The same rule applies to
 Airframes routes imported from peers. Unknown endpoints are treated as missing
-and can trigger paid fallback when eligible. On startup, the cache clears
-unverified endpoints from existing Airframes routes while preserving verified
-endpoints, flight identity, and timestamps.
+and can trigger paid fallback when eligible.
 
 ### Flightradar24
 
@@ -276,7 +274,9 @@ is unknown.
 
 ### Cache lifetimes
 
-`core/cache.py` stores three kinds of metadata in `cache_database_file`.
+`core/cache.py` creates the complete schema in `cache_database_file`.
+Opening a cache prunes expired and incompatible flight records and retains
+90 days of API counters. Keep the cache version stable for compatible data.
 
 | Table | Key | Lifetime and contents |
 | --- | --- | --- |
@@ -311,8 +311,8 @@ registration directly. Keep registrations and hex IDs out of flight records.
 Flight providers must supply three- or four-character airport identifiers.
 AeroAPI can return a coordinate string for a location without a known airport.
 The decoder treats that endpoint as missing and uses another airport-code
-field if one is available. Startup clears malformed cached endpoints while
-preserving the other airport, flight identity, and existing cache timestamps.
+field if one is available. Validate endpoints when writing flight records
+and importing peer data.
 
 Use permanent mappings and the bundled [OurAirports reference](../feederboard/core/assets/README.md)
 before requesting [Airports Light](https://fr24api.flightradar24.com/docs/endpoints/airports).

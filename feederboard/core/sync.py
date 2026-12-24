@@ -92,7 +92,7 @@ def run_sync(config, *, discovery_seconds=3, timeout=DEFAULT_TIMEOUT):
     # Explicit maintenance is allowed while automatic sharing/gathering is off.
     # Validating a replaced config still requires a distinct, strong peer secret.
     config = replace(config, peer_enabled=True)
-    with closing(CacheDatabase(config.cache_database_file, None, None)) as database, closing(PeerCache(config)) as client:
+    with closing(CacheDatabase(config.cache_database_file)) as database, closing(PeerCache(config)) as client:
         client.start_client(database)
         if config.peer_discovery and discovery_seconds:
             time.sleep(discovery_seconds)

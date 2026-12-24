@@ -40,11 +40,8 @@ def diagnose(config):
                     report['cache'][table] = database.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
             if 'api_usage' in tables:
                 day = int(time.time() // 86400) * 24
-                columns = {row[1] for row in database.execute('PRAGMA table_info(api_usage)')}
-                results = 'SUM(results)' if 'results' in columns else '0'
-                reserved = 'SUM(reserved)' if 'reserved' in columns else '0'
                 report['api_usage_today_utc'] = [dict(zip(('provider', 'endpoint', 'requests', 'results', 'reserved', 'successes', 'errors', 'denied'), row))
-                    for row in database.execute(f"""SELECT provider, endpoint, SUM(requests), {results}, {reserved},
+                    for row in database.execute("""SELECT provider, endpoint, SUM(requests), SUM(results), SUM(reserved),
                          SUM(successes), SUM(errors), SUM(denied)
                          FROM api_usage WHERE hour >= ? AND hour < ? GROUP BY provider, endpoint""", (day, day + 24))]
     except sqlite3.Error as error:

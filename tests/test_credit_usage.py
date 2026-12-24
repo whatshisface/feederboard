@@ -16,7 +16,7 @@ from feederboard.core.providers import ApiTransport
 
 class CreditUsageTests(unittest.TestCase):
     def setUp(self):
-        self.db = CacheDatabase(':memory:', None, None)
+        self.db = CacheDatabase(':memory:')
         self.addCleanup(self.db.close)
 
     def test_usage_totals_string_and_numeric_credit_fields(self):
@@ -57,11 +57,11 @@ class CreditUsageTests(unittest.TestCase):
     def test_restart_and_concurrent_connections_share_check_schedule(self):
         with TemporaryDirectory() as folder:
             path = str(Path(folder) / 'cache.db')
-            db = CacheDatabase(path, None, None)
+            db = CacheDatabase(path)
             with patch('feederboard.core.credit_usage.urlopen', return_value=StringIO('{"data":[]}')) as network:
                 CreditUsage(db, 'token', 2000).refresh()
                 db.close()
-                db = CacheDatabase(path, None, None)
+                db = CacheDatabase(path)
                 try:
                     self.assertTrue(CreditUsage(db, 'token', 2000).allowed())
                     self.assertEqual(network.call_count, 1)

@@ -84,8 +84,8 @@ class RecordTests(unittest.TestCase):
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.source = CacheDatabase(str(Path(self.directory.name) / 'source.db'), None, None)
-        self.target = CacheDatabase(str(Path(self.directory.name) / 'target.db'), None, None)
+        self.source = CacheDatabase(str(Path(self.directory.name) / 'source.db'))
+        self.target = CacheDatabase(str(Path(self.directory.name) / 'target.db'))
         self.addCleanup(self.source.close)
         self.addCleanup(self.target.close)
         self.origin = records.initialize(self.source)
@@ -200,8 +200,8 @@ class NetworkTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.origin = CacheDatabase(str(Path(self.directory.name) / 'origin.db'), None, None)
-        self.target = CacheDatabase(str(Path(self.directory.name) / 'target.db'), None, None)
+        self.origin = CacheDatabase(str(Path(self.directory.name) / 'origin.db'))
+        self.target = CacheDatabase(str(Path(self.directory.name) / 'target.db'))
         self.stack.callback(self.origin.close)
         self.stack.callback(self.target.close)
         self.origin.put_flight('RPA4570', FlightMetadata('AAL', 'DCA', 'BOS', marketed_ident='AAL4570'), time.time() + 500)
@@ -222,8 +222,7 @@ class NetworkTests(unittest.TestCase):
             with self.subTest(resolver=resolver_type.__name__):
                 with patch('feederboard.core.providers.urlopen') as api:
                     resolver = resolver_type(cache_database_path=self.client_config.cache_database_file,
-                                              flightradar_api_key='unused', peer_cache=self.client,
-                                              legacy_metadata_path=None, legacy_airport_path=None)
+                                              flightradar_api_key='unused', peer_cache=self.client)
                     try:
                         result = resolver.resolve('RPA4570', 'RPA', 'A4E8EF')
                         self.assertEqual(result.marketing_icao, 'AAL')
@@ -254,8 +253,7 @@ class NetworkTests(unittest.TestCase):
 
     def test_selected_resolver_queries_peers_before_its_explicit_provider_refresh(self):
         resolver = SelectedFlightResolver(cache_database_path=self.client_config.cache_database_file,
-                                          flightradar_api_key='unused', peer_cache=self.client,
-                                          legacy_metadata_path=None, legacy_airport_path=None)
+                                          flightradar_api_key='unused', peer_cache=self.client)
         try:
             with patch('feederboard.core.providers.urlopen') as api:
                 self.assertEqual(resolver.resolve('RPA4570', 'RPA', 'A4E8EF').marketed_ident, 'AAL4570')
@@ -311,7 +309,7 @@ class NetworkTests(unittest.TestCase):
 
     def test_peer_import_works_without_provider_keys(self):
         resolver = MarketingCarrierResolver(cache_database_path=self.client_config.cache_database_file,
-                                              peer_cache=self.client, legacy_metadata_path=None, legacy_airport_path=None)
+                                              peer_cache=self.client)
         try:
             with patch('feederboard.core.providers.urlopen') as api:
                 self.assertEqual(resolver.resolve('RPA4570', 'RPA', 'A4E8EF').destination, 'BOS')
@@ -329,8 +327,7 @@ class NetworkTests(unittest.TestCase):
     def test_unavailable_peer_falls_back_to_paid_provider_and_paused_client_does_nothing(self):
         self.client.config = replace(self.client_config, peer_addresses=[f'127.0.0.1:{unused_port()}'])
         resolver = MarketingCarrierResolver(cache_database_path=self.client_config.cache_database_file,
-                                          flightradar_api_key='unused', peer_cache=self.client,
-                                          legacy_metadata_path=None, legacy_airport_path=None)
+                                          flightradar_api_key='unused', peer_cache=self.client)
         try:
             with patch.object(resolver._providers, 'flightradar', return_value=FlightMetadata('AAL', 'DCA', 'BOS')) as api:
                 self.assertEqual(resolver.resolve('RPA4570', 'RPA', 'A4E8EF').origin, 'DCA')
@@ -429,7 +426,7 @@ class DiscoveryAndLifecycleTests(unittest.TestCase):
         from feederboard.core.runtime import FlightTrackingSession
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'cache.db'
-            db = CacheDatabase(str(path), None, None)
+            db = CacheDatabase(str(path))
             self.addCleanup(db.close)
             peer = PeerCache(config(path, peer_host='127.0.0.1', peer_port=unused_port(),
                                     web_enabled=True, web_host='192.168.1.25', web_port=9123, web_token='test-web-token'))

@@ -66,7 +66,7 @@ assert 'rgbmatrix' not in sys.modules
                                         'cache_database_file': config.cache_database_file}))
             self.assertEqual(load_config(str(path))['map_background_brightness'], 250)
             with FlightTrackingSession(config) as first, FlightTrackingSession(config) as second:
-                database = CacheDatabase(config.cache_database_file, None, None)
+                database = CacheDatabase(config.cache_database_file)
                 try:
                     database.put_aircraft('ABC001', 'A320', 'N123AB')
                 finally:

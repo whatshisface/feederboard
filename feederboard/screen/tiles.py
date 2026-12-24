@@ -94,19 +94,6 @@ class TileCache:
                     stale_allowed INTEGER NOT NULL, used REAL NOT NULL, fetched REAL NOT NULL,
                     PRIMARY KEY(namespace,z,x,y))''')
                 connection.execute('CREATE INDEX IF NOT EXISTS tile_recency ON tiles(used)')
-                columns = {row[1] for row in connection.execute('PRAGMA table_info(tiles)')}
-                if 'fetched' not in columns:
-                    # Preserve already downloaded tiles and their original age.
-                    # Old rows stored provider expiry, but not the fetch time.
-                    connection.execute('ALTER TABLE tiles ADD COLUMN fetched REAL')
-                for row_id, stored_headers, expires, used in connection.execute(
-                        'SELECT rowid,headers,expires,used FROM tiles WHERE fetched IS NULL').fetchall():
-                    headers = json.loads(stored_headers)
-                    if 'max-age' in headers.get('cache-control', '').lower() or not headers.get('expires'):
-                        fetched = expires - _cache_policy(headers, 0)[0]
-                    else:
-                        fetched = min(used, expires)
-                    connection.execute('UPDATE tiles SET fetched=? WHERE rowid=?', (fetched, row_id))
                 connection.execute('DELETE FROM tiles WHERE rowid IN '
                                    '(SELECT rowid FROM tiles ORDER BY used DESC LIMIT -1 OFFSET ?)',
                                    (self.max_tiles,))

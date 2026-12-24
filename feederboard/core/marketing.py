@@ -34,8 +34,6 @@ class MarketingCarrierResolver:
                  flightaware_api_key: str | None = None,
                  cache_database_path: str = DEFAULT_CACHE_DATABASE,
                  cache_seconds: float = 30,
-                 legacy_metadata_path: str | None = 'marketed_carriers.json',
-                 legacy_airport_path: str | None = 'airport_codes.json',
                  flightradar_enabled: bool = True, flightaware_enabled: bool = True,
                  flight_cache_seconds: float = DISK_CACHE_SECONDS,
                  api_hourly_limit: int = 0, api_daily_limit: int = 0, request_allowed=None,
@@ -43,7 +41,7 @@ class MarketingCarrierResolver:
                  airport_overrides=None, flightaware_daily_limit_usd=1.0,
                  flightaware_monthly_limit_usd=9.5, flightaware_usage_check_seconds=600,
                  flightaware_request_cost_usd=.005, peer_cache=None, airframes=None) -> None:
-        self._database = CacheDatabase(cache_database_path, legacy_metadata_path, legacy_airport_path)
+        self._database = CacheDatabase(cache_database_path)
         fr24 = flightradar_api_key if flightradar_enabled else None
         fa = flightaware_api_key if flightaware_enabled else None
         self._credit_usage = CreditUsage(self._database, fr24, api_daily_limit, request_allowed, credit_check_session) if fr24 and check_credit_usage else None

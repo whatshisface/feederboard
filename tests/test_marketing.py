@@ -1,8 +1,6 @@
 import json
-from contextlib import closing
 from io import StringIO
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -10,7 +8,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from feederboard.core.marketing import (
-    CACHE_VERSION, AirportCodeResolver, CacheDatabase, MarketingCarrierResolver,
+    AirportCodeResolver, CacheDatabase, MarketingCarrierResolver,
     metadata_from_flightradar_response, metadata_from_response,
 )
 from feederboard.core.models import FlightMetadata
@@ -64,7 +62,6 @@ class MarketingTests(unittest.TestCase):
     def test_falls_back_without_an_api_key(self):
         resolver = MarketingCarrierResolver(
             None, cache_database_path=":memory:",
-            legacy_metadata_path=None, legacy_airport_path=None,
         )
         self.assertEqual(resolver.resolve("SKW123", "SKW").marketing_icao, "SKW")
         resolver.close()
@@ -72,7 +69,6 @@ class MarketingTests(unittest.TestCase):
     def test_disabled_providers_never_make_api_requests(self):
         resolver = MarketingCarrierResolver(
             "fr24-token", "flightaware-key", cache_database_path=":memory:",
-            legacy_metadata_path=None, legacy_airport_path=None,
             flightradar_enabled=False, flightaware_enabled=False,
         )
         with patch("feederboard.core.providers.urlopen") as open_url:
@@ -89,7 +85,6 @@ class MarketingTests(unittest.TestCase):
         }]}
         resolver = MarketingCarrierResolver(
             "fr24-token", "flightaware-key", cache_database_path=":memory:",
-            legacy_metadata_path=None, legacy_airport_path=None,
             flightradar_enabled=False,
         )
         with patch(
@@ -128,7 +123,6 @@ class MarketingTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             resolver = MarketingCarrierResolver(
                 "fr24-token", "flightaware-key", str(Path(directory) / "cache.sqlite3"),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
             with patch("feederboard.core.providers.urlopen", side_effect=responses) as open_url:
                 metadata = resolver.resolve("RPA4583", "RPA")
@@ -148,9 +142,7 @@ class MarketingTests(unittest.TestCase):
     def test_airport_light_result_is_cached_permanently(self):
         payload = {"icao": "KDCA", "iata": "DCA", "name": "Reagan National"}
         with TemporaryDirectory() as directory:
-            database = CacheDatabase(
-                str(Path(directory) / "cache.sqlite3"), None, None,
-            )
+            database = CacheDatabase(str(Path(directory) / "cache.sqlite3"))
             resolver = AirportCodeResolver("fr24-token", database)
             with patch(
                 "feederboard.core.providers.urlopen",
@@ -165,7 +157,7 @@ class MarketingTests(unittest.TestCase):
             )
             database.close()
 
-            reloaded_database = CacheDatabase(str(Path(directory) / "cache.sqlite3"), None, None)
+            reloaded_database = CacheDatabase(str(Path(directory) / "cache.sqlite3"))
             reloaded = AirportCodeResolver(None, reloaded_database)
             self.assertEqual(reloaded.resolve("KDCA"), "DCA")
             reloaded_database.close()
@@ -173,7 +165,7 @@ class MarketingTests(unittest.TestCase):
     def test_cache_only_flight_lookup_reuses_permanent_airport_mapping(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "cache.sqlite3"
-            database = CacheDatabase(str(path), None, None)
+            database = CacheDatabase(str(path))
             database.put_airport("KLNP", "LNP")
             database.put_flight(
                 "N152TA", FlightMetadata("", "KLNP", "KIAD"),
@@ -182,7 +174,6 @@ class MarketingTests(unittest.TestCase):
             database.close()
             resolver = MarketingCarrierResolver(
                 cache_database_path=str(path),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
 
             metadata = resolver.cached_or_fallback("N152TA", "")
@@ -197,7 +188,7 @@ class MarketingTests(unittest.TestCase):
         }
         with TemporaryDirectory() as directory:
             path = Path(directory) / "cache.sqlite3"
-            database = CacheDatabase(str(path), None, None)
+            database = CacheDatabase(str(path))
             database.put_flight(
                 "N152TA", FlightMetadata("", "KLNP", "IAD"),
                 time.time() + 60,
@@ -205,7 +196,6 @@ class MarketingTests(unittest.TestCase):
             database.close()
             resolver = MarketingCarrierResolver(
                 "fr24-token", cache_database_path=str(path),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
             with patch(
                 "feederboard.core.providers.urlopen",
@@ -214,7 +204,7 @@ class MarketingTests(unittest.TestCase):
                 metadata = resolver.resolve("N152TA", "")
             resolver.close()
 
-            database = CacheDatabase(str(path), None, None)
+            database = CacheDatabase(str(path))
             saved = database.get_flight("N152TA")
             database.close()
 
@@ -231,7 +221,6 @@ class MarketingTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             resolver = MarketingCarrierResolver(
                 "fr24-token", "flightaware-key", str(Path(directory) / "cache.sqlite3"),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
             with patch("feederboard.core.providers.urlopen", side_effect=responses) as open_url:
                 metadata = resolver.resolve("RPA4583", "RPA")
@@ -257,7 +246,6 @@ class MarketingTests(unittest.TestCase):
             resolver = MarketingCarrierResolver(
                 "fr24-token", "flightaware-key",
                 str(Path(directory) / "cache.sqlite3"),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
             with patch("feederboard.core.providers.urlopen", side_effect=responses):
                 metadata = resolver.resolve("N152TA", "")
@@ -266,76 +254,15 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual(metadata.origin, "LNP")
         self.assertEqual(metadata.destination, "IAD")
 
-    def test_imports_a_valid_legacy_cache_without_an_api_key(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "marketed.json"
-            database_path = Path(directory) / "cache.sqlite3"
-            path.write_text(json.dumps({"RPA123": {
-                "carrier": "DAL", "expires_at": time.time() + 86400,
-                "version": CACHE_VERSION,
-            }}))
-            resolver = MarketingCarrierResolver(
-                cache_database_path=str(database_path), legacy_metadata_path=str(path),
-                legacy_airport_path=None,
-            )
-            self.assertEqual(resolver.resolve("RPA123", "RPA").marketing_icao, "DAL")
-            resolver.close()
-            with closing(sqlite3.connect(database_path)) as connection:
-                self.assertEqual(
-                    connection.execute(
-                        "SELECT carrier FROM flight_metadata WHERE callsign = 'RPA123'"
-                    ).fetchone(),
-                    ("DAL",),
-                )
-
-    def test_ignores_carriers_saved_by_the_old_resolution_rules(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "marketed.json"
-            path.write_text(json.dumps({
-                "VIR21K": {"carrier": "DAL", "expires_at": time.time() + 86400},
-            }))
-            resolver = MarketingCarrierResolver(
-                cache_database_path=str(Path(directory) / "cache.sqlite3"),
-                legacy_metadata_path=str(path), legacy_airport_path=None,
-            )
-            self.assertEqual(resolver.resolve("VIR21K", "VIR").marketing_icao, "VIR")
-            resolver.close()
-
     def test_cache_only_lookup_never_requires_an_api_key(self):
         resolver = MarketingCarrierResolver(
             None, cache_database_path=":memory:",
-            legacy_metadata_path=None, legacy_airport_path=None,
         )
         self.assertEqual(resolver.cached_or_fallback("RPA123", "RPA").marketing_icao, "RPA")
         resolver.close()
 
-    def test_migrates_airport_codes_table_to_airport_metadata(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "cache.sqlite3"
-            with closing(sqlite3.connect(path)) as connection:
-                connection.execute(
-                    "CREATE TABLE airport_codes (icao TEXT PRIMARY KEY, iata TEXT NOT NULL)"
-                )
-                connection.execute(
-                    "INSERT INTO airport_codes (icao, iata) VALUES ('KDCA', 'DCA')"
-                )
-                connection.commit()
-
-            database = CacheDatabase(str(path), None, None)
-            self.assertEqual(database.get_airport_metadata("KDCA"), ("DCA", None))
-            database.close()
-            with closing(sqlite3.connect(path)) as connection:
-                tables = {
-                    row[0] for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    )
-                }
-
-        self.assertIn("airport_metadata", tables)
-        self.assertNotIn("airport_codes", tables)
-
     def test_airport_name_backfill_only_calls_missing_rows(self):
-        database = CacheDatabase(":memory:", None, None)
+        database = CacheDatabase(":memory:")
         database.put_airport("KDCA", "DCA")
         database.put_airport("KLGA", "LGA", "LaGuardia")
         resolver = AirportCodeResolver("fr24-token", database)
@@ -360,7 +287,6 @@ class MarketingTests(unittest.TestCase):
             path = Path(directory) / "cache.sqlite3"
             resolver = MarketingCarrierResolver(
                 cache_database_path=str(path),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
             learned = resolver.with_aircraft_cache(
                 "A1B2C3", FlightMetadata("", aircraft_type="C25A", hex_id="A1B2C3"), "N152TA",
@@ -369,7 +295,6 @@ class MarketingTests(unittest.TestCase):
 
             reloaded = MarketingCarrierResolver(
                 cache_database_path=str(path),
-                legacy_metadata_path=None, legacy_airport_path=None,
             )
             restored = reloaded.with_aircraft_cache(
                 "A1B2C3", FlightMetadata(""),
@@ -383,7 +308,6 @@ class MarketingTests(unittest.TestCase):
     def test_aircraft_cache_updates_fields_without_erasing_known_values(self):
         resolver = MarketingCarrierResolver(
             cache_database_path=":memory:",
-            legacy_metadata_path=None, legacy_airport_path=None,
         )
         resolver.with_aircraft_cache(
             "A1B2C3", FlightMetadata("", registration="N152TA", hex_id="A1B2C3"),
@@ -395,27 +319,6 @@ class MarketingTests(unittest.TestCase):
 
         self.assertEqual(updated.aircraft_type, "C25A")
         self.assertEqual(updated.registration, "N152TA")
-
-    def test_migrates_existing_cache_without_flight_registration(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "cache.sqlite3"
-            with closing(sqlite3.connect(path)) as connection:
-                connection.execute("""
-                    CREATE TABLE flight_metadata (
-                        callsign TEXT PRIMARY KEY, carrier TEXT NOT NULL,
-                        origin TEXT, destination TEXT, aircraft_type TEXT,
-                        expires_at REAL NOT NULL, version INTEGER NOT NULL
-                    )
-                """)
-            database = CacheDatabase(str(path), None, None)
-            database.put_flight(
-                "AAL100", FlightMetadata(
-                    "AAL", "DCA", "LGA", "B38M", "N12345",
-                ), time.time() + 60,
-            )
-            self.assertIsNone(database.get_flight("AAL100").registration)
-            self.assertEqual(database.get_flight("AAL100").aircraft_type, "B38M")
-            database.close()
 
     def test_extracts_route_and_aircraft_from_the_same_response(self):
         payload = {"flights": [{

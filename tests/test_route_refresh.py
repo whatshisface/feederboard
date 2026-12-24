@@ -19,7 +19,7 @@ class RouteRefreshTests(unittest.TestCase):
         resolver_type = SelectedFlightResolver if selected else MarketingCarrierResolver
         resolver = resolver_type(
             flightradar_api_key='fr24-token', cache_database_path=path,
-            legacy_metadata_path=None, legacy_airport_path=None, **options)
+            **options)
         self.addCleanup(resolver.close)
         return resolver
 
@@ -219,9 +219,9 @@ class RouteRefreshTests(unittest.TestCase):
     def test_repair_and_new_lookup_respect_a_concurrent_replacement(self):
         with TemporaryDirectory() as directory, ExitStack() as cleanup:
             path = str(Path(directory) / 'cache.sqlite3')
-            first = CacheDatabase(path, None, None)
+            first = CacheDatabase(path)
             cleanup.callback(first.close)
-            second = CacheDatabase(path, None, None)
+            second = CacheDatabase(path)
             cleanup.callback(second.close)
             expiry = time.time() + 3600
             initial = FlightMetadata('UAL', 'IAH')

@@ -34,8 +34,7 @@ class AirframesTests(unittest.TestCase):
         self.http.return_value = BytesIO(json.dumps(records).encode())
 
     def resolver(self, cls=MarketingCarrierResolver, **kwargs):
-        resolver = cls(cache_database_path=self.cache, legacy_metadata_path=None,
-                       legacy_airport_path=None, airframes=self.airframes, **kwargs)
+        resolver = cls(cache_database_path=self.cache, airframes=self.airframes, **kwargs)
         self.stack.callback(resolver.close)
         return resolver
 
