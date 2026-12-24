@@ -1,7 +1,6 @@
 """Local kiosk server; the main thread exclusively owns the core session."""
 from __future__ import annotations
 
-import argparse
 from contextlib import ExitStack
 import json
 from functools import lru_cache
@@ -12,13 +11,12 @@ from pathlib import Path
 import signal
 import secrets
 import sqlite3
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from ..core import AppConfig, FlightTrackingSession, bearing_deg, distance_nm, load_config
-from ..core.config import build_parser
+from ..core import AppConfig, FlightTrackingSession, bearing_deg, distance_nm
+from ..core.config import parse_config_args
 from ..core.control import ControlState
 from ..core.airports import airport_city
 from ..core.identity import ASSET_DIRECTORY, friends_logo_path, military_service_for_flight
@@ -496,19 +494,9 @@ def run(config):
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    preliminary = argparse.ArgumentParser(add_help=False)
-    preliminary.add_argument('--config', default='feederboard.yaml')
-    known, _ = preliminary.parse_known_args(argv)
+    config = parse_config_args(argv, frontend='screen')
+    logging.basicConfig(level=config.log_level)
     try:
-        required = any(arg == '--config' or arg.startswith('--config=') for arg in argv)
-        values = load_config(known.config, required=required)
-        parser = build_parser(values, known.config)
-        parser.description = 'Serve the responsive flight board locally, using configured providers and API budgets.'
-        config = AppConfig(**vars(parser.parse_args(argv)))
-        logging.basicConfig(level=config.log_level)
-        if config.diagnose:
-            parser.error('--diagnose reads LED status; use the screen HTTP status or kiosk logs for this frontend')
         return run(config)
     except (ValueError, OSError, RuntimeError, sqlite3.Error) as error:
-        preliminary.error(str(error))
+        raise SystemExit(f'Unable to run feederboard-screen: {error}') from error

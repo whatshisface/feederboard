@@ -72,10 +72,9 @@ class ControlState:
                 raise ValueError('Unknown configuration field') from error
             except argparse.ArgumentTypeError as error:
                 raise ValueError(str(error)) from error
-            # Save the complete effective configuration, including CLI settings.
             # Publish it to the runtime only after the atomic write succeeds.
             path = Path(updated.config)
-            contents = serialize_config(updated)
+            contents = serialize_config(updated, edited_keys=values)
             descriptor, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
             try:
                 with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:

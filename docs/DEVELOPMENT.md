@@ -134,19 +134,27 @@ otherwise skip; all installation destinations are redirected to a temporary dire
 
 ## Configuration file
 
-Copy [`feederboard.example.yaml`](../feederboard.example.yaml) to
-`feederboard.yaml` for installed defaults, including empty API-key fields.
-Edit it for persistent changes; use `--config
-path/to/file.yaml` to select a different file. Command-line options take
-precedence over file values.
-
-The receiver defaults to `127.0.0.1:30003`. Override it, or tune the display
-rotation, when needed:
+Copy [the starter](../feederboard.starter.yaml) to `feederboard.yaml` for a
+new installation. [The complete example](../feederboard.example.yaml) lists
+all user settings with their built-in defaults. The SBS receiver defaults to
+`127.0.0.1:30003`. Set `host` for a remote receiver and replace the example
+coordinates with the observer's location. For example, to override YAML for
+a receiver on the LAN, run
 
 ```sh
 python3 -m feederboard --latitude 40.7128 --longitude -74.0060 \
-  --host 127.0.0.1 --port 30003 --closest-count 5 --single-dwell-seconds 10
+  --host receiver.local --port 30003 --closest-count 5 --single-dwell-seconds 10
 ```
+
+`core.config.parse_config_args()` handles the LED, screen and panel test
+launchers. The default file is optional. An explicit `--config PATH` must
+exist. The selected path takes precedence over any embedded `config` field
+from older saves. `--help` shows common flags for the command, and
+`--help-all` describes all shared CLI flags. Both work without reading the
+local YAML and never print environment or saved values. Advanced flags are
+accepted even when absent from short help. Keep the groups and short lists in
+`core/cli_help.py` in sync with `AppConfig`. The YAML and browser setting
+`map_background_brightness` deliberately has no CLI flag.
 
 Use `--once` to render one frame, which is useful for smoke tests. Aircraft
 without a current latitude and longitude are retained but cannot be ranked or
@@ -901,9 +909,10 @@ preserved. Airport-label normalization no longer extends a flight's expiry.
 
 ## Offline replay
 
-Replay never connects to the receiver and automatically disables both API
-providers, even when keys are configured. Use a temporary cache for isolated
-experiments:
+Replay never connects to the receiver and disables aircraft metadata
+providers and peer sharing, even when keys are configured. The browser
+map may still fetch visible tiles. Use `--scene list` for an offline demo.
+To isolate the cache and status files, run
 
 ```sh
 python3 -m feederboard --config feederboard.example.yaml --display terminal \
@@ -934,9 +943,10 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-`feederboard` and `feederboard-panel-test` console commands are installed with the
-package. Wheels include map and logo assets; initialize the logo submodule before
-building. CI runs the suite on Python 3.11, 3.12, and 3.13, checks installed assets,
+The package installs `feederboard`, `feederboard-screen`,
+`feederboard-panel-test` and `feederboard-sync`. Wheels include map and logo
+assets. Initialize the logo submodule before building. CI runs the suite
+on Python 3.11, 3.12, and 3.13, checks installed assets,
 and exercises offline replay. Panel-driver calls are mocked in automated tests.
 
 `requirements-panel.txt` uses `constraints-panel.txt`, which records the versions
@@ -1587,9 +1597,9 @@ The panel includes:
   frame. Turning gathering off disconnects SBS/replay and stops queued enrichment
   work and new API requests; an already-running HTTP request may finish. The web
   panel stays running while either is off.
-- A form for every configuration field. **Save and apply** validates and atomically
-  writes the complete effective settings (including CLI overrides) to `config`,
-  with owner-only file permissions, then restarts the data workers in-process.
+- **Save and apply** validates and atomically writes the
+  [settings](#yaml-configuration-and-comment-preservation) to the selected
+  file with owner-only permissions, then restarts the data workers in-process.
   Current tracked aircraft and scene rotation reset; session observation totals
   survive. Edits from a stale browser tab are rejected until settings are reloaded.
   Unwritable files and invalid values leave the active settings unchanged.
@@ -1725,22 +1735,30 @@ macOS app identity and launchd label remain `local.feederboard.flighty`.
 
 ## YAML configuration and comment preservation
 
-Configuration now defaults to `feederboard.yaml`; `feederboard.example.yaml`
-comments explain every user setting. The local installation was converted from
-JSON without changing its effective values. There is no legacy JSON discovery or
-migration path: select the YAML file with `--config`, including in systemd units.
+Use `--config` to select the YAML file, including in systemd units. Earlier
+installations used JSON. There is no automatic discovery of older JSON files.
 Status reports, HTTP payloads, assets, and CLI/browser override objects stay JSON.
 
 `core.config` uses ruamel.yaml in round-trip mode (YAML 1.2). It normalizes parser
 scalar wrappers before strict `AppConfig` validation, rejects duplicate keys and
 non-mapping documents, and redacts syntax diagnostics that could include API keys.
 `ControlState` retains its atomic, owner-only save and publish-after-success
-behavior. Saves retain existing comments, key order, quoted values, and untouched
-nested structures while persisting effective settings, including CLI overrides.
-Legacy setting aliases still normalize on load and save with their current names.
+behavior. Saves retain comments, key order, quoted values and untouched
+nested structures. New and starter files stay short because omitted defaults
+are left out unless explicitly edited. Nondefault CLI settings persist on
+save. Legacy setting aliases normalize to their current names and the launch
+path is no longer embedded in the file.
+
+Provider credentials are an exception. CLI keys override nonempty YAML keys,
+which override environment values. Both browser front ends use the submitted
+field names to decide which provider keys may be written. A key omitted
+from a save keeps its on-disk value, including
+an empty or absent field. Explicit replacement or clearing is supported in
+the LED controls. Clearing a saved key allows an environment fallback at the
+next start. Disable the provider to stop all calls while retaining its key.
 
 Maintain the short parameter comments in the example when adding or changing
-settings. Do not put credentials in that tracked example. The YAML parser is a
+settings. Keep credentials out of both tracked examples. The YAML parser is a
 runtime dependency; install or update the package before launching after this
 change. See the [parser API reference](https://yaml.dev/doc/ruamel.yaml/api/).
 

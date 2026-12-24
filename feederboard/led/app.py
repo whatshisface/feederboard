@@ -1,7 +1,6 @@
 """Application composition; scene policy and I/O live in dedicated modules."""
 from __future__ import annotations
 
-import argparse
 from contextlib import ExitStack
 import json
 import logging
@@ -14,7 +13,7 @@ import time
 
 from ..core.control import ControlState
 from .web import ControlServer
-from ..core.config import AppConfig, PANEL_CONFIG_KEYS, build_parser, load_config
+from ..core.config import AppConfig, PANEL_CONFIG_KEYS, build_parser, parse_config_args
 from ..core.identity import friends_logo_path
 from ..core.diagnostics import diagnose, write_status
 from .display import PanelDisplay, TerminalDisplay, api_error_size, build_frame, flight_list_color
@@ -357,15 +356,7 @@ def _render_session(session, control, revision, shutdown, display):
 
 
 def main() -> None:
-    config_parser = argparse.ArgumentParser(add_help=False)
-    config_parser.add_argument('--config', default='feederboard.yaml')
-    preliminary, _ = config_parser.parse_known_args()
-    required = any(arg == '--config' or arg.startswith('--config=') for arg in sys.argv[1:])
-    parser = build_parser(load_config(preliminary.config, required=required), preliminary.config)
-    try:
-        config = AppConfig(**vars(parser.parse_args()))
-    except (ValueError, argparse.ArgumentTypeError) as error:
-        parser.error(str(error))
+    config = parse_config_args()
     logging.basicConfig(level=config.log_level, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     log.debug(
         'Configuration loaded from %s (display=%s, scene=%s, screen_enabled=%s, gathering_enabled=%s, schedule_enabled=%s)',

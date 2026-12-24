@@ -1,0 +1,13 @@
+# Copy to feederboard.yaml. Set the receiver and your location before going live.
+# For a receiver on another device, replace 127.0.0.1 with its LAN address.
+host: 127.0.0.1
+port: 30003
+
+# Example location in decimal degrees. South and west are negative.
+latitude: 38.8512
+longitude: -77.0402
+
+# Use panel for LED hardware. The full-screen browser board ignores display.
+display: terminal
+# auto rotates views. To hold one, use map, list, or single (terminal and LED only).
+scene: auto

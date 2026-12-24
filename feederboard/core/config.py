@@ -10,12 +10,20 @@ import math
 import os
 from pathlib import Path
 import re
+import sys
 from string import Formatter
 from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
 from .cache import DEFAULT_FLIGHT_CACHE_SECONDS
+from .cli_help import COMMANDS, GROUPS, QUICK, metavar
+
+PROVIDER_ENV = {
+    'airframes_api_key': 'AIRFRAMES_API_KEY',
+    'flightradar_api_key': 'FR24_API_TOKEN',
+    'flightaware_api_key': 'FLIGHTAWARE_API_KEY',
+}
 
 INTEGER_KEYS = {'peer_port', 'port', 'web_port', 'screen_port', 'screen_map_brightness', 'screen_map_cache_max_tiles', 'closest_count', 'list_page_count',
                 'api_hourly_limit', 'api_daily_limit', 'trail_points',
@@ -420,8 +428,8 @@ def load_config(path: str, *, required: bool = False) -> dict:
         raise SystemExit(f'Unable to read configuration {config_path}: {message}') from error
 
 
-def serialize_config(config) -> str:
-    """Render effective settings while keeping existing YAML comments/order."""
+def serialize_config(config, *, edited_keys=()) -> str:
+    """Keep comments and ordering, and never infer a provider key from runtime state."""
     path = Path(config.config)
     parser = config_yaml()
     try:
@@ -437,6 +445,18 @@ def serialize_config(config) -> str:
         if key not in CONFIG_KEYS:
             del existing[key]  # Remove normalized legacy setting names.
     values = asdict(config)
+    # An effective key may be from the environment or command line. Leave the
+    # file's original key (including an empty or absent field) alone unless edited.
+    for key in PROVIDER_ENV:
+        if key not in edited_keys:
+            del values[key]
+    # The launch path belongs to --config. Older saves embedded it in YAML.
+    del values['config']
+    existing.pop('config', None)
+    # Keep new and starter files small without dropping explicit defaults.
+    defaults = asdict(AppConfig())
+    values = {k: v for k, v in values.items()
+              if k in existing or k in edited_keys or v != defaults[k]}
     # Convert tuples to ordinary YAML sequences, without Python-specific tags.
     values = json.loads(json.dumps(values))
     for key, value in values.items():
@@ -447,40 +467,76 @@ def serialize_config(config) -> str:
     return output.getvalue()
 
 
-def build_parser(config: dict | None = None, config_path: str = 'feederboard.yaml') -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description='Display nearby SBS aircraft. Use --diagnose for health and API usage.')
+def build_parser(config: dict | None = None, config_path: str = 'feederboard.yaml',
+                 *, frontend='led', full_help=False) -> argparse.ArgumentParser:
+    """Accept the shared CLI, showing just the relevant common flags by default."""
+    prog, description = COMMANDS[frontend]
+    if full_help:
+        description += ' Shared options are listed for all displays. CLI values override YAML.'
+    parser = argparse.ArgumentParser(prog=prog, description=description, usage='%(prog)s [options]')
+
+    class FullHelp(argparse.Action):
+        def __call__(self, parser, namespace, values, option_string=None):
+            build_parser(frontend=frontend, full_help=True).print_help()
+            parser.exit()
+
+    parser.add_argument('--help-all', action=FullHelp, nargs=0, default=argparse.SUPPRESS,
+                        help='Show all configuration flags and exit.')
     defaults = asdict(AppConfig())
-    defaults.update(airframes_api_key=os.getenv('AIRFRAMES_API_KEY', ''),
-                    flightradar_api_key=os.getenv('FR24_API_TOKEN', ''),
-                    flightaware_api_key=os.getenv('FLIGHTAWARE_API_KEY', ''), config=config_path)
-    for field in fields(AppConfig):
-        name = field.name
-        if name == 'map_background_brightness':
-            parser.set_defaults(**{name: defaults[name]})
-            continue
-        kwargs = {'default': defaults[name]}
-        if type(field.default) is bool:
-            kwargs['action'] = argparse.BooleanOptionalAction
-        elif name == 'peer_addresses':
-            kwargs['type'] = lambda value: tuple(value.split(','))
-        elif name == 'friends_flights':
-            kwargs['type'] = parse_friends_flights
-        elif name == 'priority_flights':
-            kwargs['type'] = parse_priority_flights
-        elif name == 'map_zoom_levels':
-            kwargs['type'] = parse_map_zoom_levels
-        elif name in INTEGER_KEYS:
-            kwargs['type'] = int
-        elif name.endswith(('_seconds', '_usd')) or name in {'latitude', 'longitude', 'map_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
-            kwargs['type'] = float
-        else:
-            kwargs['type'] = str
-        parser.add_argument('--' + name.replace('_', '-'), **kwargs)
+    defaults.update({name: os.getenv(env, '') for name, env in PROVIDER_ENV.items()})
+    defaults['config'] = config_path
+    parser.set_defaults(map_background_brightness=defaults['map_background_brightness'])
+    for title, options in GROUPS.items():
+        group = parser.add_argument_group(title)
+        for name, description in options.items():
+            if name == 'scene' and frontend == 'screen':
+                description = 'auto (default), map or list.'
+            if not full_help and name not in QUICK[frontend]:
+                description = argparse.SUPPRESS
+            kwargs = {'default': defaults[name], 'help': description}
+            if type(defaults[name]) is bool:
+                kwargs['action'] = argparse.BooleanOptionalAction
+            elif name == 'peer_addresses':
+                kwargs['type'] = lambda value: tuple(value.split(','))
+            elif name == 'friends_flights':
+                kwargs['type'] = parse_friends_flights
+            elif name == 'priority_flights':
+                kwargs['type'] = parse_priority_flights
+            elif name == 'map_zoom_levels':
+                kwargs['type'] = parse_map_zoom_levels
+            elif name in INTEGER_KEYS:
+                kwargs['type'] = int
+            elif name.endswith(('_seconds', '_usd')) or name in {'latitude', 'longitude', 'map_radius_miles', 'brightness', 'night_brightness', 'max_distance_nm', 'replay_interval', 'replay_speed'}:
+                kwargs['type'] = float
+            else:
+                kwargs['type'] = str
+            if 'type' in kwargs:
+                kwargs['metavar'] = metavar(name)
+            group.add_argument('--' + name.replace('_', '-'), **kwargs)
     if config:
         try:
             validated = validate_values(config)
         except (ValueError, argparse.ArgumentTypeError) as error:
             parser.error(str(error))
         parser.set_defaults(**{key: value for key, value in validated.items()
-                               if key not in {'airframes_api_key', 'flightradar_api_key', 'flightaware_api_key'} or value})
+                               if key != 'config' and (key not in PROVIDER_ENV or value)})
     return parser
+
+
+def parse_config_args(argv=None, *, frontend='led') -> AppConfig:
+    """Resolve the shared CLI without requiring a working configuration for help."""
+    argv = sys.argv[1:] if argv is None else argv
+    if any(arg in ('-h', '--help', '--help-all') for arg in argv):
+        build_parser(frontend=frontend).parse_args(argv)
+    preliminary = argparse.ArgumentParser(prog=COMMANDS[frontend][0], add_help=False)
+    preliminary.add_argument('--config')
+    known, _ = preliminary.parse_known_args(argv)
+    path = known.config if known.config is not None else AppConfig.config
+    parser = build_parser(load_config(path, required=known.config is not None), path, frontend=frontend)
+    try:
+        config = AppConfig(**vars(parser.parse_args(argv)))
+    except (ValueError, argparse.ArgumentTypeError) as error:
+        parser.error(str(error))
+    if frontend == 'screen' and config.diagnose:
+        parser.error('--diagnose reads LED status. Use the screen HTTP status or kiosk logs.')
+    return config

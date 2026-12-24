@@ -90,7 +90,9 @@ assert 'rgbmatrix' not in sys.modules
                 self.assertTrue(session.needs_restart())
                 self.assertFalse(session.requests_allowed())
                 self.assertEqual(load_config(config.config)['brightness'], 42)
-                self.assertEqual(load_config(config.config)['map_background_brightness'], 100)
+                saved = load_config(config.config)
+                self.assertNotIn('map_background_brightness', saved)
+                self.assertEqual(AppConfig(**saved).map_background_brightness, 100)
 
     def test_receiver_stops_before_context_exit_on_exception(self):
         with TemporaryDirectory() as folder:

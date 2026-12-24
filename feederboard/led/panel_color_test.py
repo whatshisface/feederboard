@@ -1,12 +1,10 @@
 """Cycle through RGB diagnostics on the physical LED panels."""
 from __future__ import annotations
 
-import argparse
 import logging
-import sys
 import time
 
-from ..core.config import AppConfig, build_parser, load_config
+from ..core.config import parse_config_args
 from .display import BLACK, WHITE, Matrix, PanelDisplay, RGB
 
 
@@ -65,17 +63,7 @@ def run_color_test(display: PanelDisplay) -> None:
 
 
 def main(argv=None) -> None:
-    argv = sys.argv[1:] if argv is None else argv
-    preliminary = argparse.ArgumentParser(add_help=False)
-    preliminary.add_argument('--config', default='feederboard.yaml')
-    selected, _ = preliminary.parse_known_args(argv)
-    required = any(arg == '--config' or arg.startswith('--config=') for arg in argv)
-    parser = build_parser(load_config(selected.config, required=required), selected.config)
-    parser.description = 'Cycle physical LED-panel diagnostics using the configured LED driver settings.'
-    try:
-        config = AppConfig(**vars(parser.parse_args(argv)))
-    except (ValueError, argparse.ArgumentTypeError) as error:
-        parser.error(str(error))
+    config = parse_config_args(argv, frontend='panel-test')
     logging.basicConfig(level=config.log_level)
     try:
         display = PanelDisplay(config)

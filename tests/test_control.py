@@ -88,8 +88,8 @@ class ControlTests(unittest.TestCase):
     def test_atomic_save_secrets_and_revision(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'settings.json'
-            control = ControlState(AppConfig(config=str(path), flightradar_api_key='secret'))
-            control.update_config(dict(brightness=42, priority_flights=['aa123']), 0)
+            control = ControlState(AppConfig(config=str(path)))
+            control.update_config(dict(brightness=42, priority_flights=['aa123'], flightradar_api_key='secret'), 0)
             self.assertEqual(load_config(str(path))['brightness'], 42)
             self.assertEqual(load_config(str(path))['flightradar_api_key'], 'secret')
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
