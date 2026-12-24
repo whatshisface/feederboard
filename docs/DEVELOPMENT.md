@@ -137,7 +137,8 @@ While the feed stays empty, the session retries every 60 seconds.
 `core.config.parse_config_args()` serves the LED, screen and panel-test
 launchers. The default `feederboard.yaml` is optional. An explicit `--config`
 path must exist. CLI flags override YAML. Both `--help` and `--help-all` work
-without reading the file or printing private values.
+without reading the file or printing private values. Use the setting names in
+the full example. Valid scenes are `auto`, `single`, `map` and `list`.
 
 When changing a setting, update `AppConfig`, validation, `core/cli_help.py`
 and the commented [full example](../feederboard.example.yaml). Keep the

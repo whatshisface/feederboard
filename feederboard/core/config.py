@@ -279,7 +279,6 @@ class AppConfig:
                                 ('led_pwm_dither_bits', 0, 2)]:
             if not low <= getattr(self, name) <= high:
                 raise ValueError(f'{name} must be within {low}..{high}')
-        object.__setattr__(self, 'scene', {'flight': 'single', 'overview': 'map'}.get(self.scene, self.scene))
         if self.scene not in {'auto', 'single', 'map', 'list'}:
             raise ValueError('scene must be auto, single, map, or list')
         if self.log_level not in {'DEBUG', 'INFO', 'WARNING', 'ERROR'}:
@@ -350,35 +349,7 @@ class AppConfig:
 CONFIG_KEYS = frozenset(field.name for field in fields(AppConfig))
 
 
-LEGACY_CONFIG_KEYS = {
-    'overview_interval_seconds': 'single_duration_seconds',
-    'overview_duration_seconds': 'map_duration_seconds',
-    'overview_radius_miles': 'map_radius_miles',
-    'overview_zoom_levels': 'map_zoom_levels',
-    'dwell_seconds': 'single_dwell_seconds',
-}
-
-
-def normalize_config_keys(values: dict) -> dict:
-    values = dict(values)
-    if 'list_page_seconds' in values:
-        seconds = values.pop('list_page_seconds')
-        duration = values.get('list_duration_seconds', 20)
-        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
-            raise ValueError('legacy list_page_seconds must be finite and positive')
-        if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
-            raise ValueError('list_duration_seconds must be finite and nonnegative')
-        values.setdefault('list_page_count', max(1, math.ceil(duration / seconds)))
-    for old, new in LEGACY_CONFIG_KEYS.items():
-        if old in values:
-            if new in values:
-                raise ValueError(f'Use only {new}, not both {old} and {new}')
-            values[new] = values.pop(old)
-    return values
-
-
 def validate_values(values: dict) -> dict:
-    values = normalize_config_keys(values)
     unknown = set(values) - CONFIG_KEYS
     if unknown:
         raise ValueError('Unknown configuration keys: ' + ', '.join(sorted(unknown)))
@@ -441,16 +412,13 @@ def serialize_config(config, *, edited_keys=()) -> str:
         validate_values(plain_values(existing))
     except YAMLError as error:
         raise ValueError('invalid YAML syntax or duplicate keys') from error
-    for key in list(existing):
-        if key not in CONFIG_KEYS:
-            del existing[key]  # Remove normalized legacy setting names.
     values = asdict(config)
     # An effective key may be from the environment or command line. Leave the
     # file's original key (including an empty or absent field) alone unless edited.
     for key in PROVIDER_ENV:
         if key not in edited_keys:
             del values[key]
-    # The launch path belongs to --config. Older saves embedded it in YAML.
+    # Only --config selects the file to write.
     del values['config']
     existing.pop('config', None)
     # Keep new and starter files small without dropping explicit defaults.

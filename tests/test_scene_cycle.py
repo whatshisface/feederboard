@@ -5,22 +5,13 @@ import unittest
 from unittest.mock import patch
 
 from feederboard.led.app import _run_session
-from feederboard.core.config import AppConfig, build_parser, validate_values
+from feederboard.core.config import AppConfig, build_parser
 from feederboard.core.control import ControlState
 from test_features import CaptureDisplay
 
 
 class SceneCycleTests(unittest.TestCase):
-    def test_legacy_json_names_migrate_to_new_settings(self):
-        values = validate_values({'overview_interval_seconds': 40, 'overview_duration_seconds': 0,
-                                  'overview_radius_miles': 100, 'overview_zoom_levels': [1, 3],
-                                  'dwell_seconds': 8, 'scene': 'overview'})
-        self.assertEqual(values, dict(single_duration_seconds=40, map_duration_seconds=0,
-            map_radius_miles=100, map_zoom_levels=(1., 3.), single_dwell_seconds=8, scene='map'))
-        with self.assertRaises(ValueError):
-            validate_values({'overview_interval_seconds': 40, 'single_duration_seconds': 20})
-
-    def test_new_cli_and_zero_phase_validation(self):
+    def test_cli_and_zero_phase_validation(self):
         config = AppConfig(**vars(build_parser().parse_args(['--single-duration-seconds', '0',
             '--map-duration-seconds', '0', '--list-duration-seconds', '0', '--scene', 'single'])))
         self.assertEqual(config.single_duration_seconds, 0)
@@ -73,10 +64,7 @@ class SceneCycleTests(unittest.TestCase):
                     _run_session(config, ControlState(config), 0, threading.Event(), CaptureDisplay())
                 self.assertEqual(snapshots, [(rows, seconds)])
 
-    def test_page_count_validation_cli_and_legacy_conversion(self):
-        self.assertEqual(validate_values({'list_page_seconds': 4, 'list_duration_seconds': 20}),
-                         {'list_page_count': 5, 'list_duration_seconds': 20})
-        self.assertEqual(validate_values({'list_page_seconds': 6, 'list_duration_seconds': 20})['list_page_count'], 4)
+    def test_page_count_validation_and_cli(self):
         self.assertEqual(build_parser().parse_args(['--list-page-count', '3']).list_page_count, 3)
         for value in (0, -1, 1.5, True):
             with self.assertRaises(ValueError):
