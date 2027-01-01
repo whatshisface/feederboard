@@ -68,9 +68,10 @@ def enrich_scene(session, config, snapshot):
     session.enrich([flight for flight in aircraft if flight is not None])
 
 
-def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *, include_trail=True, priority_kind=None):
+def flight_snapshot(aircraft, metadata, distance, bearing, priority, config, *,
+                    include_trail=True, priority_kind=None, operator_name=None):
     """Serialize cached identity and telemetry consistently for rows and details."""
-    summary = flight_summary(aircraft, metadata, config.airport_overrides)
+    summary = flight_summary(aircraft, metadata, config.airport_overrides, operator_name=operator_name)
     airline = summary['airline']
     if airline in ('Unknown', summary['airline_icao']):
         airline = ''
@@ -100,7 +101,8 @@ def board_snapshot(session, config, *, gps_position=None):
     position = fix or Position(config.latitude, config.longitude)
     origin = (position.latitude, position.longitude)
     flights = [flight_snapshot(flight.aircraft, flight.metadata, flight.distance_nm,
-                               flight.bearing_deg, flight.priority, config, priority_kind=flight.priority_kind)
+                               flight.bearing_deg, flight.priority, config, priority_kind=flight.priority_kind,
+                               operator_name=session.operator_name(flight.aircraft, flight.metadata))
                for flight in session.flights(origin=origin)]
     tracked = session.tracker.all_aircraft()
     shown = {flight['hex_id'] for flight in flights}
@@ -113,11 +115,12 @@ def board_snapshot(session, config, *, gps_position=None):
             continue
         # Keep an already selected aircraft alive after it crosses a display
         # filter. These cached-only rows never become list/map/API candidates.
+        metadata = session.metadata(aircraft)
         detail_flights.append(flight_snapshot(
-            aircraft, session.metadata(aircraft),
+            aircraft, metadata,
             distance_nm(*origin, aircraft.latitude, aircraft.longitude),
             bearing_deg(*origin, aircraft.latitude, aircraft.longitude),
-            False, config, include_trail=False))
+            False, config, include_trail=False, operator_name=session.operator_name(aircraft, metadata)))
     health = session.health.snapshot()
     effective = session.control.effective()
     return dict(updated_at=time.time(), flights=flights, detail_flights=detail_flights, tracked=len(tracked),

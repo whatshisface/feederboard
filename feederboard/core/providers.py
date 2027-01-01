@@ -1,6 +1,7 @@
 """Provider response adapters; all HTTP requests pass through a budgeted transport."""
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 import json
 import logging
 from typing import Any
@@ -25,10 +26,12 @@ class ApiTransport:
         self.hourly_limit = hourly_limit
         self.daily_limit = daily_limit
         self.last_error = None
+        self.last_http_status = None
         self.requests_made = 0
 
-    def get(self, request, provider, endpoint):
+    def get(self, request, provider, endpoint, *, daily_request_limit=0, request_cost_usd=None):
         import time
+        self.last_http_status = None
         if self.request_allowed is not None and not self.request_allowed():
             return None
         if provider == 'flightradar24' and self.credit_usage is not None and not self.credit_usage.allowed():
@@ -46,11 +49,11 @@ class ApiTransport:
         can_limit = provider == 'flightradar24' and endpoint == 'flights'
         requested = int(parameters.get('limit', 1)) if can_limit else 1
         reserved = self.database.reserve_request(provider, endpoint, self.hourly_limit,
-            self.daily_limit, now, result_limit=requested)
+            self.daily_limit, now, result_limit=requested, daily_request_limit=daily_request_limit)
         if not reserved:
             self.last_error = 'result budget reached'
             return None
-        if spend is not None and not spend.reserve():
+        if spend is not None and not (spend.reserve() if request_cost_usd is None else spend.reserve(request_cost_usd)):
             self.database.cancel_request(provider, endpoint, int(now // 3600), reserved)
             self.last_error = spend.snapshot()['error'] or 'FlightAware request paused'
             return None
@@ -71,13 +74,20 @@ class ApiTransport:
                 result_count = len(records) if isinstance(records, list) else 0
             elif endpoint == 'airports':
                 result_count = int(bool(payload.get('icao') or payload.get('iata')))
+            elif endpoint == 'operators':
+                result_count = int(bool(payload.get('name') or payload.get('shortname')))
             success = True
             self.last_error = None
             return payload
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, HTTPException) as error:
             # Never include headers, API keys, or response bodies in logs/status.
-            self.last_error = f'{provider}: HTTP {getattr(error, "code", "unknown")}' if isinstance(error, HTTPError) else f'{provider}: {type(error).__name__}'
-            log.warning('Metadata request failed: %s', self.last_error)
+            if isinstance(error, HTTPError):
+                self.last_http_status = error.code
+                error.close()
+            detail = f'HTTP {self.last_http_status}' if self.last_http_status is not None else type(error).__name__
+            self.last_error = f'{provider}: {detail}'
+            if not (endpoint == 'operators' and self.last_http_status == 404):
+                log.warning('Metadata request failed: %s', self.last_error)
             return None
         finally:
             self.database.record_response(provider, endpoint, success, int(now // 3600), result_count, reserved)

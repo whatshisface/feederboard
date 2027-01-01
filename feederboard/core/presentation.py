@@ -171,7 +171,7 @@ def route_label(origin, destination, airport_overrides=None):
 
 
 def flight_summary(aircraft, metadata, airport_overrides=None, *, distance=None,
-                   bearing=None, color_overrides=None):
+                   bearing=None, color_overrides=None, operator_name=None):
     """Serialize cached identity and telemetry without fetching provider data.
 
     Optional geometry is supplied by the caller's existing nearest selection;
@@ -191,7 +191,7 @@ def flight_summary(aircraft, metadata, airport_overrides=None, *, distance=None,
     else:
         identity = labels.get(metadata.identity_basis, translation)
     return dict(flight=passenger_ident(aircraft, metadata), callsign=aircraft.callsign,
-                hex_id=aircraft.hex_id, airline=brand.name if brand else carrier or 'Unknown',
+                hex_id=aircraft.hex_id, airline=brand.name if brand else operator_name or carrier or 'Unknown',
                 route=route_label(metadata.origin, metadata.destination, airport_overrides),
                 origin_name=airport_name(metadata.origin), destination_name=airport_name(metadata.destination),
                 identity=identity, **flight_telemetry(

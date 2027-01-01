@@ -16,12 +16,19 @@ DEFAULT_FLIGHT_CACHE_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_CACHE_DATABASE = "feederboard-cache.sqlite3"
 SHORT_FLIGHT_CACHE_SECONDS = 5 * 60 * 60
 ON_DEMAND_FLIGHT_CACHE_SECONDS = 24 * 60 * 60
+FR24_OPERATOR_LIFETIME_SECONDS = 29 * 24 * 60 * 60
 FLIGHT_SOURCE_QUALITY = {'airframes': 1, 'flightradar24': 2, 'flightaware': 3}
 
 
 class RouteGeneration(NamedTuple):
     expires_at: float
     updated_at: float
+
+
+class OperatorRecord(NamedTuple):
+    name: str | None
+    short_name: str | None
+    retry_at: float
 
 
 def flight_carrier_missing(callsign: str, metadata: FlightMetadata | None) -> bool:
@@ -130,6 +137,14 @@ class CacheDatabase:
                     updated_at REAL NOT NULL,
                     verified INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS operator_metadata (
+                    icao TEXT PRIMARY KEY,
+                    name TEXT,
+                    short_name TEXT,
+                    source TEXT,
+                    updated_at REAL,
+                    retry_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS peer_identity (
                     id INTEGER PRIMARY KEY CHECK(id=1), node TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS peer_provenance (
@@ -161,6 +176,7 @@ class CacheDatabase:
                 (CACHE_VERSION, time.time()),
             )
             self._connection.commit()
+            self.prune_operator_names(time.time())
         except Exception:
             self._connection.close()
             raise
@@ -304,6 +320,46 @@ class CacheDatabase:
         )
         self._connection.commit()
 
+    def get_operator(self, icao: str) -> OperatorRecord | None:
+        row = self._connection.execute(
+            'SELECT name, short_name, retry_at, source, updated_at FROM operator_metadata WHERE icao=?', (icao,),
+        ).fetchone()
+        if row is None:
+            return None
+        name, short_name, retry_at, source, updated_at = row
+        if source == 'flightradar24' and updated_at <= time.time() - FR24_OPERATOR_LIFETIME_SECONDS:
+            return OperatorRecord(None, None, retry_at)
+        return OperatorRecord(name, short_name, retry_at)
+
+    def prune_operator_names(self, now: float) -> None:
+        """Remove expired FR24 data without disturbing a lookup's lease or retry time."""
+        with self._connection:
+            self._connection.execute('''UPDATE operator_metadata
+                SET name=NULL, short_name=NULL, source=NULL, updated_at=NULL
+                WHERE source='flightradar24' AND updated_at <= ?''', (now - FR24_OPERATOR_LIFETIME_SECONDS,))
+
+    def claim_operator_lookup(self, icao: str, now: float, lease_until: float) -> bool:
+        """Prevent another process using this cache from requesting the same code."""
+        with self._connection:
+            cursor = self._connection.execute('''INSERT INTO operator_metadata (icao, retry_at) VALUES (?, ?)
+                ON CONFLICT(icao) DO UPDATE SET retry_at=excluded.retry_at
+                WHERE operator_metadata.retry_at <= ?''', (icao, lease_until, now))
+            return bool(cursor.rowcount)
+
+    def finish_operator_lookup(self, icao: str, lease_until: float, retry_at: float, *,
+                               name: str | None = None, short_name: str | None = None,
+                               source: str | None = None, checked_at: float | None = None) -> None:
+        with self._connection:
+            if checked_at is None:
+                # A temporary failure leaves a previously learned name usable.
+                self._connection.execute('UPDATE operator_metadata SET retry_at=? WHERE icao=? AND retry_at=?',
+                                         (retry_at, icao, lease_until))
+            else:
+                self._connection.execute('''UPDATE operator_metadata
+                    SET name=?, short_name=?, source=?, updated_at=?, retry_at=?
+                    WHERE icao=? AND retry_at=?''',
+                    (name, short_name, source, checked_at, retry_at, icao, lease_until))
+
     def claim_credit_check(self, key, now, interval, session=""):
         with self._connection:
             self._connection.execute('BEGIN IMMEDIATE')
@@ -329,11 +385,13 @@ class CacheDatabase:
                                         (key,)).fetchone()
 
     def reserve_request(self, provider: str, endpoint: str, hourly_limit: int,
-                        daily_limit: int, now: float | None = None, *, result_limit: int = 1) -> int:
+                        daily_limit: int, now: float | None = None, *,
+                        result_limit: int = 1, daily_request_limit: int = 0) -> int:
         """Reserve available result capacity; return the allowed response limit.
 
         Reservations include concurrent in-flight work. Completion replaces the
         reservation with the actual result count, releasing unused capacity.
+        An endpoint request limit is shared across providers on that endpoint.
         """
         hour = int((time.time() if now is None else now) // 3600)
         day_start = hour // 24 * 24
@@ -349,6 +407,14 @@ class CacheDatabase:
             ).fetchone()[0]
             allowed = max(0, min(result_limit, hourly_limit - hourly if hourly_limit else result_limit,
                                 daily_limit - daily if daily_limit else result_limit))
+            if allowed and daily_request_limit:
+                requests = self._connection.execute(
+                    '''SELECT COALESCE(SUM(requests), 0) FROM api_usage
+                       WHERE endpoint=? AND hour>=? AND hour<?''',
+                    (endpoint, day_start, day_start + 24),
+                ).fetchone()[0]
+                if requests >= daily_request_limit:
+                    allowed = 0
             self._connection.execute(
                 """INSERT INTO api_usage (hour, provider, endpoint, requests, denied, reserved)
                    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(hour, provider, endpoint) DO UPDATE SET

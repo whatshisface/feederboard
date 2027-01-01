@@ -168,6 +168,8 @@ flightradar_enabled: true
 flightaware_api_key: ''
 # Allow FlightAware fallback lookups and usage checks when a key is available.
 flightaware_enabled: true
+# Learn missing names via Airframes, FR24, then FlightAware. Five paid requests per UTC day.
+operator_name_lookups: false
 # Allow automatic paid list lookups. Manual screen taps can request FR24 separately.
 list_api_lookups: false
 # Allow paid map enrichment up to closest_count (screen uses the effective map radius).

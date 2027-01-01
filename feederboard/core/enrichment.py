@@ -36,15 +36,24 @@ class MetadataLoader:
         callsign, icao = (callsign or '').strip().upper(), (icao or '').strip().upper()
         key = callsign, icao
         with self._lock:
-            if self._stop.is_set() or not callsign or key in self._pending or self._schedule.get(key, (0, 0))[0] > self._clock():
+            if not callsign or self._schedule.get(key, (0, 0))[0] > self._clock():
                 return False
-            self._pending.add(key)
-            try:
-                self._requests.put_nowait((callsign, fallback, icao))
-            except queue.Full:
-                self._pending.discard(key)
-                return False
-            return True
+            return self._enqueue(key, (callsign, fallback, icao))
+
+    def submit_operator(self, code):
+        """Queue one operator code independently of any route request."""
+        with self._lock:
+            return self._enqueue(code, code)
+
+    def _enqueue(self, key, request):
+        if self._stop.is_set() or key in self._pending:
+            return False
+        try:
+            self._requests.put_nowait(request)
+        except queue.Full:
+            return False
+        self._pending.add(key)
+        return True
 
     def drain(self):
         results = []
@@ -119,6 +128,17 @@ class MetadataLoader:
                     continue
                 if request is None or self._stop.is_set():
                     break
+                if isinstance(request, str):
+                    try:
+                        if resolver is None:
+                            resolver = self._resolver_factory()
+                        resolver.refresh_operator(request)
+                    except Exception as exception:
+                        log.warning('Operator name lookup recovered from %s', type(exception).__name__)
+                    finally:
+                        with self._lock:
+                            self._pending.discard(request)
+                    continue
                 callsign, fallback, icao = request
                 key = callsign, icao
                 success = False

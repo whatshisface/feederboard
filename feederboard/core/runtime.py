@@ -20,6 +20,7 @@ from .enrichment import MetadataLoader
 from .identity import REGISTRATION_CALLSIGN, marketing_icao
 from .marketing import MarketingCarrierResolver, SelectedFlightResolver
 from .models import Aircraft, FlightMetadata
+from .operators import unnamed_operator_code
 from .peer_cache import PeerCache
 from .receiver import EmptyFeedReconnect, FeedHealth, receive_forever, replay_forever
 from .selection import FilteredTracker
@@ -112,6 +113,7 @@ class FlightTrackingSession:
                 airport_overrides=args.airport_overrides, peer_cache=self._peer_cache,
                 check_credit_usage=True, credit_check_session=self.control.credit_check_session,
                 request_allowed=self.requests_allowed, airframes=self._airframes,
+                operator_name_lookups=args.operator_name_lookups,
             )
             self._resolver_options = options
             self.resolver = MarketingCarrierResolver(**options)
@@ -206,6 +208,21 @@ class FlightTrackingSession:
         if self.requests_allowed():
             submit_aircraft(self.loader, aircraft)
 
+    def operator_name(self, aircraft, metadata):
+        """Read a learned name even when paid discovery is off."""
+        code = unnamed_operator_code(aircraft, metadata)
+        record = self.resolver.cached_operator(code) if code else None
+        return (record.name or record.short_name) if record else None
+
+    def discover_operator_name(self, aircraft, metadata):
+        if not self.resolver.operator_lookup_available or not self._selected_requests_allowed():
+            return False
+        code = unnamed_operator_code(aircraft, metadata)
+        if not code:
+            return False
+        record = self.resolver.cached_operator(code)
+        return (record is None or record.retry_at <= time.time()) and self.loader.submit_operator(code)
+
     def _selected_requests_allowed(self):
         return self.requests_allowed() and self.control.effective()['screen']
 
@@ -219,7 +236,7 @@ class FlightTrackingSession:
         if not self._ready or self._cleanup is None or args.replay or not self._selected_requests_allowed():
             return False
         fr24_available = args.flightradar_enabled and bool(args.flightradar_api_key)
-        if self._peer_cache is None and self._airframes is None and not fr24_available:
+        if not (self.resolver.operator_lookup_available or self._peer_cache or self._airframes or fr24_available):
             return False
         ident = str(hex_id or '').strip().upper()
         if not re.fullmatch(r'[0-9A-F]{6}', ident):
@@ -229,8 +246,10 @@ class FlightTrackingSession:
                 or aircraft.position_seen is None or not (aircraft.callsign or '').strip()
                 or time.time() - aircraft.position_seen.timestamp() > args.position_stale_seconds):
             return False
-        if self.resolver.metadata_current(aircraft.callsign):
-            return False
+        name_queued = (self.discover_operator_name(aircraft, self.metadata(aircraft))
+                       if self.resolver.operator_lookup_available else False)
+        if not (self._peer_cache or self._airframes or fr24_available) or self.resolver.metadata_current(aircraft.callsign):
+            return name_queued
         if self._selected_loader is None:
             options = dict(self._resolver_options, request_allowed=self._selected_requests_allowed)
             self._selected_loader = MetadataLoader(
@@ -238,7 +257,7 @@ class FlightTrackingSession:
                 retry_seconds=args.metadata_retry_seconds, refresh_seconds=min(60, args.flight_cache_seconds),
             )
         fallback = marketing_icao(aircraft.callsign.strip().upper()[:3])
-        return self._selected_loader.submit(aircraft.callsign, fallback, aircraft.hex_id)
+        return self._selected_loader.submit(aircraft.callsign, fallback, aircraft.hex_id) or name_queued
 
     def flights(self, count=None, *, origin=None):
         """Return fresh eligible flights, priorities first then nearest first."""

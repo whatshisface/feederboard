@@ -98,7 +98,8 @@ class FlightAwareUsage:
                 (now, day, month, *costs, self.key, now))
             connection.execute('DELETE FROM flightaware_spend_reservations WHERE attempted_at < ?', (now - 86400 * 90,))
 
-    def _status(self, now):
+    def _status(self, now, request_cost=None):
+        cost = self.request_cost if request_cost is None else request_cost
         day, month = period_starts(now)
         row = self._row()
         attempted, checked, saved_day, saved_month, day_cost, month_cost, error = row or (None,) * 7
@@ -111,8 +112,8 @@ class FlightAwareUsage:
                 FROM flightaware_spend_reservations WHERE attempted_at >= ?''', (cutoff,)).fetchone()[0])
         estimates = ((day_cost or 0) + pending[0], (month_cost or 0) + pending[1])
         reason = error or ('FlightAware usage not verified for current UTC periods' if not fresh else
-                          MONTHLY_LIMIT_REACHED if estimates[1] + self.request_cost > self.monthly_limit else
-                          DAILY_LIMIT_REACHED if estimates[0] + self.request_cost > self.daily_limit else None)
+                          MONTHLY_LIMIT_REACHED if estimates[1] + cost > self.monthly_limit else
+                          DAILY_LIMIT_REACHED if estimates[0] + cost > self.daily_limit else None)
         money = lambda units: units / MICRODOLLARS if units is not None else None
         return dict(enabled=True, blocked=bool(reason), error=reason, checked_at=checked,
                     next_check_at=attempted + (self.interval if (saved_day, saved_month) == (day, month) else 60) if attempted is not None else None,
@@ -125,17 +126,18 @@ class FlightAwareUsage:
     def snapshot(self):
         return self._status(time.time())
 
-    def reserve(self):
+    def reserve(self, request_cost_usd=None):
         """Persist the next one-page call's full cost before sending it."""
+        cost = self.request_cost if request_cost_usd is None else usd_units(request_cost_usd)
         self.refresh()
         if self.request_allowed is not None and not self.request_allowed():
             return False
         now = time.time()
         with self.db._connection:
             self.db._connection.execute('BEGIN IMMEDIATE')
-            if self._status(now)['blocked']:
+            if self._status(now, cost)['blocked']:
                 return False
             self.db._connection.execute('''INSERT INTO flightaware_spend_reservations(attempted_at, cost)
-                VALUES (?, ?)''', (now, self.request_cost))
+                VALUES (?, ?)''', (now, cost))
         # Errors/timeouts keep their reservation: the provider may still bill them.
         return True

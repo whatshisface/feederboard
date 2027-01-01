@@ -58,6 +58,7 @@ class ScreenTests(unittest.TestCase):
 
     def test_cached_projection_preserves_priority_order_identity_and_missing_values(self):
         session = Mock()
+        session.operator_name.return_value = None
         priority = TrackedFlight(Aircraft('abc123', utcnow(), callsign='RPA1234', altitude_ft=0,
                                          groundspeed_kts=0, vertical_rate_fpm=-500),
                                  FlightMetadata('DAL', 'KDCA', 'LHR', aircraft_type='E75L',
@@ -111,6 +112,7 @@ class ScreenTests(unittest.TestCase):
         session.metadata.return_value = FlightMetadata('UAL', aircraft_type='B738', registration='N123UA')
         session.health.snapshot.return_value = dict(connected=True, message_age_seconds=1, mode='live', finished=False)
         session.control.effective.return_value = dict(screen=True, gathering=True)
+        session.operator_name.return_value = None
         snapshot = board_snapshot(session, config)
         self.assertEqual([row['hex_id'] for row in snapshot['flights']], ['visible'])
         self.assertEqual([row['hex_id'] for row in snapshot['detail_flights']], ['outside'])

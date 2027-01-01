@@ -126,6 +126,10 @@ local FR24 quotas. Disable a provider with its `*_enabled` setting.
 - FlightAware spending limits default to $1 per UTC day and $9.50 per UTC
   month. **Zero blocks paid calls.** Provider reports can lag. Review the
   [budget rules](DEVELOPMENT.md#health-diagnostics-and-result-budgets) before use.
+- Set `operator_name_lookups: true` to learn missing names in single-flight
+  view or when selecting a flight on the touchscreen. It tries Airframes,
+  Flightradar24, then FlightAware and saves names in the local cache. The two
+  paid providers share a five-request cap per UTC day and honor existing limits.
 
 ## Share caches between boards
 

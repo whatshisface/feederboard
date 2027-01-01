@@ -9,6 +9,7 @@ from .cache import (DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS, FLIGHT
                     SHORT_FLIGHT_CACHE_SECONDS, CacheDatabase, flight_carrier_missing)
 from .identity import REGISTRATION_CALLSIGN, marketing_icao
 from .models import FlightMetadata
+from .operators import OperatorDirectory
 from .airports import airport_override, route_quality
 from .presentation import normalize_ident
 from .credit_usage import CreditUsage
@@ -35,7 +36,8 @@ class MarketingCarrierResolver:
                  check_credit_usage: bool = False, credit_check_session: str = "",
                  airport_overrides=None, flightaware_daily_limit_usd=1.0,
                  flightaware_monthly_limit_usd=9.5, flightaware_usage_check_seconds=600,
-                 flightaware_request_cost_usd=.005, peer_cache=None, airframes=None) -> None:
+                 flightaware_request_cost_usd=.005, peer_cache=None, airframes=None,
+                 operator_name_lookups=False) -> None:
         self._database = CacheDatabase(cache_database_path)
         fr24 = flightradar_api_key if flightradar_enabled else None
         fa = flightaware_api_key if flightaware_enabled else None
@@ -45,6 +47,14 @@ class MarketingCarrierResolver:
             flightaware_usage_check_seconds, flightaware_request_cost_usd, request_allowed) if fa else None
         self._transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed,
                                        self._credit_usage, self._flightaware_usage)
+        # Keep directory outages separate from flight lookup health and LEDs.
+        self._operator_directory = None
+        if operator_name_lookups and (airframes or fr24 or fa):
+            operator_transport = ApiTransport(self._database, api_hourly_limit, api_daily_limit, request_allowed,
+                                              self._credit_usage, self._flightaware_usage)
+            self._operator_directory = OperatorDirectory(self._database, operator_transport, airframes=airframes,
+                                                          fr24_token=fr24, flightaware_token=fa)
+        self._next_operator_prune = time.monotonic() + 3600
         self._peer_cache = peer_cache
         self._airframes = airframes
         self._peer_attempts = {}
@@ -60,7 +70,23 @@ class MarketingCarrierResolver:
         self.fallbacks = 0
         self.last_lookup_success = False
 
+    def cached_operator(self, code):
+        return self._database.get_operator(code)
+
+    @property
+    def operator_lookup_available(self):
+        return self._operator_directory is not None
+
+    def refresh_operator(self, code):
+        if self._operator_directory:
+            return self._operator_directory.refresh(code)
+        return None
+
     def refresh_usage(self):
+        now = time.monotonic()
+        if now >= self._next_operator_prune:
+            self._database.prune_operator_names(time.time())
+            self._next_operator_prune = now + 3600
         if self._flightaware_usage:
             self._flightaware_usage.refresh()
             if not self.spend_status()['blocked'] and (self._transport.last_error or '').startswith('FlightAware'):

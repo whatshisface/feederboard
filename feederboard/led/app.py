@@ -283,11 +283,13 @@ def _render_session(session, control, revision, shutdown, display):
                     if following:
                         session.enrich([following])
                 metadata = session.metadata(aircraft)
+                session.discover_operator_name(aircraft, metadata)
                 bearing = bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude)
                 friend_logo = friends_logo_path(args) if selected.priority_kind(aircraft) == 'friend' else None
                 frame = build_frame(aircraft, distance, bearing, metadata.marketing_icao,
                                     metadata.origin, metadata.destination, metadata.aircraft_type, metadata.registration,
-                                    metadata.marketed_ident, friend_logo=friend_logo)
+                                    metadata.marketed_ident, friend_logo=friend_logo,
+                                    operator_name=session.operator_name(aircraft, metadata))
                 current_name = (aircraft.hex_id, aircraft.callsign, frame.airline_name)
                 if name_key != current_name:
                     name_key, name_started = current_name, now
@@ -316,18 +318,21 @@ def _render_session(session, control, revision, shutdown, display):
         previous_scene = scene
         if now >= next_status:
             try:
+                status_flights = []
+                for aircraft, distance in selected.closest(args.latitude, args.longitude, args.list_page_count * 5):
+                    metadata = cached_flight_metadata(aircraft, marketing)
+                    status_flights.append(flight_summary(
+                        aircraft, metadata, args.airport_overrides, distance=distance,
+                        bearing=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
+                        color_overrides=args.airline_color_overrides,
+                        operator_name=session.operator_name(aircraft, metadata),
+                    ))
                 status = {'running': True, 'scene': scene, 'feed': feed, 'metadata': worker,
                     'trail_api_version': 1,
                     'tracked': len(tracker.all_aircraft()), 'visible': len(selected.all_aircraft()),
                     'brightness': display.brightness, 'pin': args.pin, 'api_usage_today_utc': marketing.usage(),
                     'effective': effective, 'applied_revision': revision,
-                    'flights': [flight_summary(
-                        aircraft, cached_flight_metadata(aircraft, marketing), args.airport_overrides,
-                        distance=distance,
-                        bearing=bearing_deg(args.latitude, args.longitude, aircraft.latitude, aircraft.longitude),
-                        color_overrides=args.airline_color_overrides)
-                        for aircraft, distance in selected.closest(
-                            args.latitude, args.longitude, args.list_page_count * 5)],
+                    'flights': status_flights,
                     'display': display_snapshot(display), 'peer_cache': session.peer_status()}
                 control.publish(status, trails={aircraft.hex_id: aircraft.trail
                                                 for aircraft in tracker.all_aircraft()})

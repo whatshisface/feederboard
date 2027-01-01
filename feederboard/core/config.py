@@ -152,6 +152,7 @@ class AppConfig:
     airframes_enabled: bool = True
     flightradar_enabled: bool = True
     flightaware_enabled: bool = True
+    operator_name_lookups: bool = False
     flightaware_daily_limit_usd: float = 1.0
     flightaware_monthly_limit_usd: float = 9.5
     flightaware_usage_check_seconds: float = 600

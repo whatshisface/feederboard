@@ -265,6 +265,40 @@ bundled airport reference or the permanent airport cache. The same rule applies 
 Airframes routes imported from peers. Unknown endpoints are treated as missing
 and can trigger paid fallback when eligible.
 
+### Operator names
+
+With `operator_name_lookups` enabled, the LED single-flight view and explicit
+touchscreen selections can queue a name lookup by resolved ICAO operator code.
+Skip registrations, bare hex IDs, and operators already named by the built-in
+airline or military tables. This lookup is independent of route completeness
+and keeps the original callsign and flight identity. Either front end can use
+cached names with discovery disabled.
+
+Try enabled providers with configured keys in order. Stop at the first valid
+name with a matching ICAO code.
+
+1. [Airframes](https://api.airframes.io/api/docs/) `/v1/airlines/icao/{icao}`.
+   Use the Airframes account quota and honor `Retry-After` on HTTP 429.
+2. [Flightradar24 Airlines Light](https://fr24api.flightradar24.com/docs/endpoints/overview)
+   `/api/static/airlines/{icao}/light`. One credit per request. Use the normal
+   result budgets and rolling credit gate for all operator lookups.
+3. FlightAware `/operators/{id}`. Use the normal result and spending limits,
+   reserving $0.015 per request.
+
+The metadata worker deduplicates pending codes, and a SQLite lease prevents
+duplicate requests from processes sharing the cache. Verify the returned ICAO
+code before storing the full name, short name, source and lookup time. Refresh
+Airframes and FlightAware names on sight after 180 days. FR24 names expire
+after 29 days and are removed at startup and during hourly maintenance to
+stay within the provider's 30-day storage limit. If every available provider
+confirms a name is missing, retry after seven days. Temporary failures keep
+the last usable name and retry after five minutes. Replay and paused gathering
+make no operator requests.
+
+The cache admits at most five paid operator requests per UTC day across FR24
+and FlightAware, including failures. Report paid usage under each provider's
+`operators` endpoint.
+
 ### Flightradar24
 
 [Flight Summary Light](https://fr24api.flightradar24.com/docs/endpoints/flight-summary)
@@ -287,6 +321,7 @@ Opening a cache prunes expired and incompatible flight records and retains
 | `flight_metadata` | Callsign | Carrier, marketed number, codeshares, source, route, type and provider flight ID for up to `flight_cache_seconds` (default 30 days) |
 | `aircraft_metadata` | Mode S hex | Permanent verified type and registration |
 | `airport_metadata` | ICAO | Permanent airport labels and names |
+| `operator_metadata` | ICAO operator code | Local operator names and the next eligible lookup time |
 
 New entries save the shortest applicable lifetime directly in `expires_at`.
 The five-hour cap applies when an endpoint is missing or blank, both endpoints

@@ -30,6 +30,35 @@ class Airframes:
         self._snapshot_expires_at = 0
         self._last_error = None
         self._timed_out = False
+        self._operator_retry_at = 0
+
+    def _request(self, path):
+        request = Request(f'https://api.airframes.io/v1/{path}',
+                          headers={'Accept': 'application/json', 'User-Agent': 'Feederboard/1.0'})
+        request.add_unredirected_header('X-Api-Key', self._api_key)
+        return request
+
+    def operator(self, code):
+        """Return the directory record or miss without affecting flight health."""
+        if not self._request_allowed() or time.monotonic() < self._operator_retry_at:
+            return None, None
+        try:
+            with urlopen(self._request(f'airlines/icao/{code}'), timeout=4) as response:
+                payload = response.read()
+            # The directory returns an empty success response for unknown codes.
+            if not payload.strip():
+                return None, 404
+            data = json.loads(payload)
+            return (data, 200) if isinstance(data, dict) else (None, None)
+        except HTTPError as error:
+            with error:
+                if error.code == 429:
+                    wait = error.headers.get('Retry-After', '') if error.headers else ''
+                    seconds = int(wait) if re.fullmatch(r'[0-9]{1,10}', wait) else 60
+                    self._operator_retry_at = time.monotonic() + seconds
+                return None, error.code
+        except (OSError, ValueError, HTTPException):
+            return None, None
 
     def _usable_snapshot(self):
         return self._flights if time.monotonic() < self._snapshot_expires_at else {}
@@ -49,11 +78,8 @@ class Airframes:
             if time.monotonic() < self._refresh_at:
                 return self._usable_snapshot()
             self._refresh_at = time.monotonic() + SNAPSHOT_SECONDS
-            request = Request('https://api.airframes.io/v1/flights/live?limit=15000',
-                              headers={'Accept': 'application/json', 'User-Agent': 'Feederboard/1.0'})
-            request.add_unredirected_header('X-Api-Key', self._api_key)
             try:
-                with urlopen(request, timeout=4) as response:
+                with urlopen(self._request('flights/live?limit=15000'), timeout=4) as response:
                     payload = response.read(MAX_RESPONSE_BYTES + 1)
                 if len(payload) > MAX_RESPONSE_BYTES:
                     raise ValueError('Airframes snapshot exceeds size limit')

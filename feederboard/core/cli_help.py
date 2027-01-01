@@ -108,6 +108,7 @@ GROUPS = {
         'airframes_enabled': 'Use Airframes when a key is available.',
         'flightradar_enabled': 'Allow FR24 when a key is available.',
         'flightaware_enabled': 'Allow FlightAware when a key is available.',
+        'operator_name_lookups': 'Learn operator names via Airframes, FR24, then FlightAware (five paid requests per UTC day).',
         'airframes_api_key': 'Airframes key. Prefer AIRFRAMES_API_KEY.',
         'flightradar_api_key': 'FR24 token. Prefer FR24_API_TOKEN.',
         'flightaware_api_key': 'AeroAPI key. Prefer FLIGHTAWARE_API_KEY.',
