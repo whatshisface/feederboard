@@ -251,7 +251,7 @@ class DisplayTests(unittest.TestCase):
         metadata = FlightMetadata("AAL", "DCA", "LGA", "B38M", "N12345")
         self.assertEqual(
             flight_list_values(aircraft, 8.6, metadata),
-            ("AA100", "DCA-LGA", "9", "12.5"),
+            ("AA100", "DCA→LGA", "9", "12.5"),
         )
         aircraft.callsign = None
         self.assertEqual(flight_list_values(aircraft, 8.6, metadata)[0], "N12345")

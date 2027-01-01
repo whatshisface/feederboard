@@ -278,11 +278,12 @@ class PassengerBoardTests(unittest.TestCase):
             (None, None, ''), ('DCA', None, 'DCA→'), (None, 'JFK', '→JFK'),
             ('KDCA', 'DCA', 'DCA↩'), ('KFIT', 'JFK', '→JFK'),
             ('DCA', 'KFIT', 'DCA→'), ('KFIT', None, 'KFIT→'),
-            ('KFIT', 'KBAZ', ''), ('DCA', 'JFK', 'DCA-JFK'),
+            ('KFIT', 'KBAZ', ''), ('KDCA', 'KJFK', 'DCA→JFK'),
         ]:
             with self.subTest(origin=origin, destination=destination):
                 self.assertEqual(led_route(origin, destination, list_mode=True), expected)
         self.assertEqual(led_route('KFIT', 'KBAZ'), 'KFIT-KBAZ')
+        self.assertEqual(led_route('KDCA', 'KJFK'), 'DCA→JFK')
 
     def test_readable_colors_and_override_consistency(self):
         for carrier in ('DAL', 'NKS', 'BAW', 'AFR', 'DLH'):

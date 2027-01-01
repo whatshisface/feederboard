@@ -93,8 +93,8 @@ and `single_dwell_seconds` for the rotation size and time per aircraft.
 
 Lists use two-character airline codes and [local aliases](../feederboard/core/assets/airline_list_codes.json).
 Single view uses [familiar aircraft names](../feederboard/core/assets/aircraft_type_labels.json).
-Missing readings stay blank. LED routes use `DCA→` for a known origin,
-`→JFK` for a known destination and `DCA↩` for a return.
+Missing readings stay blank. LED routes use `DCA→JFK` for two three-character
+airport labels, `DCA→` or `→JFK` for one known endpoint, and `DCA↩` for a return.
 
 The optional [Flighty Mac companion](https://github.com/whatshisface/feederboard-remotes)
 syncs expiring friends through the LED control panel. Give it the panel address

@@ -525,9 +525,10 @@ Fixed list mode reranks after each list window. Each row shows `IDENT`,
 `ROUTE`, `NM` and `KFT` (thousands of feet). See [flight identity](#flight-identity)
 for airline prefixes.
 
-LED routes use whole airport labels. A single known endpoint reads `DCA→`
-or `→JFK`, a return reads `DCA↩`, and no endpoints leave a blank. For pairs
-wider than seven characters the list shows only the three-character endpoint
+LED routes use whole airport labels. Two three-character labels read
+`DCA→JFK`, with the arrow pointing from departure to destination. A single
+known endpoint reads `DCA→` or `→JFK`, a return reads `DCA↩`, and no endpoints
+leave a blank. For wider pairs, the list shows only the three-character endpoint
 with its direction, or a blank if neither fits. Single view has room for both
 four-character codes. List identifiers use the normal font through seven
 characters, compact text through ten, then fall back to registration or hex.

@@ -12,10 +12,11 @@ def led_route(origin, destination, overrides=None, *, list_mode=False):
     if origin and origin == destination:
         return origin + '↩'
     if origin and destination:
-        route = f'{origin}-{destination}'
-        if not list_mode or len(route) <= 7:
-            return route
-        # A complete pair of four-letter airports cannot fit at normal size.
+        if len(origin) == len(destination) == 3:
+            return f'{origin}→{destination}'
+        if not list_mode:
+            return f'{origin}-{destination}'
+        # A four-character endpoint makes the pair too wide for the list.
         origin = origin if len(origin) == 3 else None
         destination = destination if len(destination) == 3 else None
     if origin:
