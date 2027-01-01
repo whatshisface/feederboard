@@ -10,8 +10,8 @@ from urllib.error import HTTPError
 from .cache import CacheDatabase
 from .models import FlightMetadata
 from .airports import airport_code, airport_label, airport_override, reference_airports
-from .presentation import airline_ident, normalize_flight
-from .identity import MARKETING_CARRIERS
+from .presentation import airline_iata_codes, airline_ident, normalize_flight
+from .identity import REGIONAL_ICAOS
 
 log = logging.getLogger(__name__)
 
@@ -88,11 +88,6 @@ def _records(payload, key):
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
-# These operators fly marketed services for other airlines. Their AeroAPI
-# codeshares can therefore supply the passenger-facing carrier identity.
-REGIONAL_ICAOS = frozenset((*MARKETING_CARRIERS, 'RPA', 'SKW'))
-
-
 def _icao_prefix(value: object) -> str | None:
     value = str(value or "").strip().upper()
     prefix = value[:3]
@@ -167,7 +162,7 @@ def metadata_from_response(
             str(flight["registration"]).upper() if flight.get("registration") else None,
             str(flight["fa_flight_id"]) if flight.get("fa_flight_id") else None,
             str(flight["hex"]).upper() if flight.get("hex") else None,
-            "flightaware" if flight.get("fa_flight_id") else None,
+            "flightaware",
             marketed_ident=ident, identity_basis=basis, codeshares=codeshares,
         )
     return FlightMetadata(fallback)
@@ -179,10 +174,15 @@ def metadata_from_flightradar_response(
     """Extract display metadata from a Flight Summary Light response."""
     for flight in _records(payload, "data"):
         ident = _commercial_ident(flight.get('flight'))
+        painted = _icao_prefix(flight.get('painted_as'))
+        operating = _icao_prefix(flight.get('operating_as') or flight.get('operated_as'))
+        operating = operating or _icao_prefix(flight.get('callsign'))
+        if operating in REGIONAL_ICAOS and painted and painted != operating and ident:
+            operating_iata = airline_iata_codes().get(operating)
+            if _icao_prefix(ident) == operating or (ident[:2] == operating_iata and ident[2:3].isdigit()):
+                ident = None
         return FlightMetadata(
-            _icao_prefix(ident) or _icao_prefix(flight.get("painted_as"))
-            or _icao_prefix(flight.get("operating_as") or flight.get("operated_as"))
-            or fallback,
+            _icao_prefix(ident) or painted or operating or fallback,
             airport_code(flight.get("orig_icao")) or airport_code(flight.get("origin_icao")),
             airport_code(flight.get("dest_icao_actual")) or airport_code(flight.get("destination_icao_actual"))
             or airport_code(flight.get("dest_icao")) or airport_code(flight.get("destination_icao")),
@@ -191,7 +191,7 @@ def metadata_from_flightradar_response(
             if flight.get("reg") or flight.get("registration") else None,
             str(flight["fr24_id"]) if flight.get("fr24_id") else None,
             str(flight["hex"]).upper() if flight.get("hex") else None,
-            "flightradar24" if flight.get("fr24_id") else None,
+            "flightradar24",
             marketed_ident=ident,
             identity_basis='commercial_number' if ident else 'provider_carrier',
         )

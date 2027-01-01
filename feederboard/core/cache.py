@@ -2,23 +2,83 @@
 from __future__ import annotations
 from dataclasses import replace
 import json
+import re
 import sqlite3
 import time
 from typing import NamedTuple
 from .airports import airport_code, known_airport_code, route_quality
-from .identity import ON_DEMAND_OPERATORS, is_military_flight, is_registration_callsign
+from .identity import ON_DEMAND_OPERATORS, REGIONAL_ICAOS, is_military_flight, is_registration_callsign
 from .models import FlightMetadata
+from .presentation import airline_ident, normalize_flight
 
 CACHE_VERSION = 5
 DEFAULT_FLIGHT_CACHE_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_CACHE_DATABASE = "feederboard-cache.sqlite3"
 SHORT_FLIGHT_CACHE_SECONDS = 5 * 60 * 60
 ON_DEMAND_FLIGHT_CACHE_SECONDS = 24 * 60 * 60
+FLIGHT_SOURCE_QUALITY = {'airframes': 1, 'flightradar24': 2, 'flightaware': 3}
 
 
 class RouteGeneration(NamedTuple):
     expires_at: float
     updated_at: float
+
+
+def flight_carrier_missing(callsign: str, metadata: FlightMetadata | None) -> bool:
+    """Check whether an airline callsign has a usable passenger-facing carrier."""
+    if (metadata is None or not re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9]{0,5}', callsign)
+            or is_registration_callsign(callsign, metadata.registration)
+            or is_military_flight(callsign, metadata.marketing_icao)):
+        return False
+    operating = callsign[:3]
+    carrier = metadata.marketing_icao
+    ident = airline_ident(metadata.marketed_ident)
+    marketed = normalize_flight(ident)[:3] if ident else ''
+    valid = {code for code in (carrier, marketed) if re.fullmatch(r'[A-Z]{3}', code)}
+    if operating in REGIONAL_ICAOS:
+        valid.discard(operating)
+    return not valid
+
+
+def _merge_flight(callsign: str, cached: FlightMetadata, incoming: FlightMetadata) -> FlightMetadata:
+    old_rank = FLIGHT_SOURCE_QUALITY.get(cached.source, 0)
+    new_rank = FLIGHT_SOURCE_QUALITY.get(incoming.source, 0)
+    higher = new_rank > old_rank
+
+    old_route = cached.origin, cached.destination
+    new_route = incoming.origin, incoming.destination
+    old_quality, new_quality = route_quality(*old_route), route_quality(*new_route)
+    conflict = any(old and new and old != new for old, new in zip(old_route, new_route))
+    route = old_route
+    if (higher and new_quality >= 2) or (new_rank == old_rank and new_quality > old_quality):
+        route = new_route if conflict or old_quality == 1 else tuple(new or old for old, new in zip(old_route, new_route))
+    elif not conflict:
+        filled = tuple(old or new for old, new in zip(old_route, new_route))
+        if route_quality(*filled) > old_quality:
+            route = filled
+
+    # A regional operator code is useful provisionally. A confirmed carrier
+    # and its associated flight number and codeshares stay together.
+    identity_improves = bool(incoming.marketing_icao and not flight_carrier_missing(callsign, incoming) and (
+        higher or not cached.marketing_icao or flight_carrier_missing(callsign, cached)
+        or (new_rank == old_rank and incoming.marketed_ident and not cached.marketed_ident)
+    ))
+    identity = incoming if identity_improves else cached
+    if identity_improves and incoming.marketing_icao == cached.marketing_icao and not incoming.marketed_ident:
+        identity = replace(incoming, marketed_ident=cached.marketed_ident,
+                           identity_basis=cached.identity_basis if cached.marketed_ident else incoming.identity_basis,
+                           codeshares=incoming.codeshares or cached.codeshares)
+
+    promote = higher and (identity_improves or bool(incoming.aircraft_type)
+                          or any(value and value == chosen for value, chosen in zip(new_route, route)))
+    flight_id = cached.flight_id
+    if promote or (new_rank == old_rank and route != old_route and incoming.flight_id):
+        flight_id = incoming.flight_id
+    return replace(cached, origin=route[0], destination=route[1],
+                   marketing_icao=identity.marketing_icao, marketed_ident=identity.marketed_ident,
+                   identity_basis=identity.identity_basis, codeshares=identity.codeshares,
+                   aircraft_type=(incoming.aircraft_type if higher else None) or cached.aircraft_type or incoming.aircraft_type,
+                   source=incoming.source if promote else cached.source, flight_id=flight_id)
 
 
 def flight_cache_expiry(callsign: str, carrier: str, origin: str | None, destination: str | None,
@@ -123,18 +183,25 @@ class CacheDatabase:
                    *, only_if_missing: bool = False, only_if_better: bool = False) -> bool:
         now = time.time()
         normalize_airport = self.airframes_airport if metadata.source == 'airframes' else airport_code
+        registration = metadata.registration
         metadata = replace(metadata, origin=normalize_airport(metadata.origin),
                            destination=normalize_airport(metadata.destination))
-        expires_at = flight_cache_expiry(callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
-                                         now=now, expires_at=expires_at, registration=metadata.registration)
+        if only_if_better:
+            cached = self.get_flight(callsign)
+            if cached is not None and _merge_flight(callsign, cached, metadata) == cached:
+                return False
         with self._connection:
             if only_if_missing or only_if_better:
                 self._connection.execute('BEGIN IMMEDIATE')
-                route = self._connection.execute('''SELECT origin, destination FROM flight_metadata
-                    WHERE callsign = ? AND version = ? AND expires_at > ?''', (callsign, CACHE_VERSION, now)).fetchone()
-                if route is not None and (only_if_missing or
-                        route_quality(*route) >= route_quality(metadata.origin, metadata.destination)):
-                    return False
+                cached = self.get_flight(callsign)
+                if cached is not None:
+                    if only_if_missing:
+                        return False
+                    metadata = _merge_flight(callsign, cached, metadata)
+                    if metadata == cached:
+                        return False
+            expires_at = flight_cache_expiry(callsign, metadata.marketing_icao, metadata.origin, metadata.destination,
+                                             now=now, expires_at=expires_at, registration=registration)
             self._connection.execute("DELETE FROM peer_provenance WHERE kind='flights' AND key=?", (callsign,))
             self._connection.execute("DELETE FROM flight_metadata WHERE expires_at <= ?", (now,))
             self._connection.execute(
@@ -172,12 +239,17 @@ class CacheDatabase:
                 (metadata.origin, metadata.destination, now, callsign, *generation, now, CACHE_VERSION,
                  metadata.origin, metadata.destination))
 
-    def update_airports(self, callsign: str, metadata: FlightMetadata) -> None:
+    def update_airports(self, callsign: str, metadata: FlightMetadata, *, previous: FlightMetadata | None = None) -> None:
         # Normalizing airport labels must not extend a flight's original lifetime.
+        previous = previous if previous is not None else self.get_flight(callsign)
+        if previous is None:
+            return
         with self._connection:
             self._connection.execute(
-                "UPDATE flight_metadata SET origin = ?, destination = ? WHERE callsign = ?",
-                (metadata.origin, metadata.destination, callsign),
+                '''UPDATE flight_metadata SET origin=?, destination=?
+                   WHERE callsign=? AND origin IS ? AND destination IS ? AND version=? AND expires_at>?''',
+                (metadata.origin, metadata.destination, callsign, previous.origin, previous.destination,
+                 CACHE_VERSION, time.time()),
             )
 
     def airframes_airport(self, value) -> str | None:

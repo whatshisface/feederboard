@@ -114,10 +114,11 @@ No keys are needed for tracking. Add only the providers you want.
 | FlightAware | `FLIGHTAWARE_API_KEY` | `flightaware_api_key` |
 
 Airframes enriches tracked flights first and is outside the app's result budgets.
+Airframes data is provided by [Airframes.io](https://airframes.io) and its community of feeders.
 **FR24 and FlightAware can incur charges.** Single-flight mode can request
-paid fallback automatically. List and map require `list_api_lookups` or
-`map_api_lookups` for automatic paid lookups. On the touchscreen, tapping a
-flight can request FR24 separately. Without Airframes, explicit taps can bypass
+paid fallback for an incomplete route or unresolved carrier. List and map
+require `list_api_lookups` or `map_api_lookups` for automatic paid lookups. On the
+touchscreen, tapping a flight can request FR24 separately. Without Airframes, explicit taps can bypass
 local FR24 quotas. Disable a provider with its `*_enabled` setting.
 
 - `api_hourly_limit` and `api_daily_limit` count returned results. The daily

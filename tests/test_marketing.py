@@ -103,13 +103,18 @@ class MarketingTests(unittest.TestCase):
     def test_extracts_flight_summary_light_metadata(self):
         payload = {"data": [{
             "callsign": "RPA4583", "operating_as": "RPA", "painted_as": "AAL",
+            "flight": "RPA4583",
             "orig_icao": "KDCA", "dest_icao": "KLGA", "type": "E75L",
             "reg": "N12345",
         }]}
         self.assertEqual(
             metadata_from_flightradar_response(payload, "RPA"),
-            FlightMetadata("AAL", "KDCA", "KLGA", "E75L", "N12345", identity_basis='provider_carrier'),
+            FlightMetadata("AAL", "KDCA", "KLGA", "E75L", "N12345", source='flightradar24',
+                           identity_basis='provider_carrier'),
         )
+        payload['data'][0]['flight'] = 'YX4583'
+        result = metadata_from_flightradar_response(payload, 'RPA')
+        self.assertEqual((result.marketing_icao, result.marketed_ident), ('AAL', None))
 
     def test_uses_flightradar_flight_summary_light_as_primary(self):
         payload = {"data": [{
@@ -129,7 +134,8 @@ class MarketingTests(unittest.TestCase):
                 metadata = resolver.resolve("RPA4583", "RPA")
             resolver.close()
 
-        self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L", identity_basis='provider_carrier'))
+        self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L", source='flightradar24',
+                                                  identity_basis='provider_carrier'))
         self.assertEqual(open_url.call_count, 1)
         request = open_url.call_args_list[0].args[0]
         parsed = urlparse(request.full_url)
@@ -228,7 +234,8 @@ class MarketingTests(unittest.TestCase):
             resolver.close()
 
         self.assertEqual(metadata, FlightMetadata("AAL", "DCA", "LGA", "E75L",
-                                                  marketed_ident='AAL4583', identity_basis='provider_ident'))
+                                                  source='flightaware', marketed_ident='AAL4583',
+                                                  identity_basis='provider_ident'))
         self.assertEqual(open_url.call_count, 2)
         self.assertIn("fr24api.flightradar24.com", open_url.call_args_list[0].args[0].full_url)
         self.assertIn("aeroapi.flightaware.com", open_url.call_args_list[1].args[0].full_url)
@@ -306,4 +313,5 @@ class MarketingTests(unittest.TestCase):
             "aircraft_type": "B38M",
         }]}
         self.assertEqual(metadata_from_response(payload, "SKW"), FlightMetadata("UAL", "IAD", "KORD", "B38M",
-                                                                              marketed_ident='UAL1234', identity_basis='provider_ident'))
+                                                                          source='flightaware', marketed_ident='UAL1234',
+                                                                          identity_basis='provider_ident'))

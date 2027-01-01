@@ -94,6 +94,61 @@ class AirframesTests(unittest.TestCase):
             self.assertEqual((result.origin, result.destination, result.source), ('DCA', 'PHL', 'airframes'))
             paid.assert_not_called()
 
+    def test_complete_airframes_route_with_only_operating_carrier_refreshes_via_fr24(self):
+        self.respond(flight('ABC001', 'RPA1234', flightIata='RPA1234'))
+        resolver = self.resolver(flightradar_api_key='fr24', flightaware_api_key='fa')
+        aircraft = Aircraft('ABC001', utcnow(), callsign='RPA1234')
+        resolver.enrich_airframes([aircraft])
+        cached = resolver._database.get_flight('RPA1234')
+        self.assertEqual((cached.origin, cached.destination, cached.marketing_icao), ('DCA', 'PHL', 'RPA'))
+        self.assertFalse(resolver.metadata_current('RPA1234'))
+        replacement = FlightMetadata('AAL', 'DCA', 'LGA', 'E75L', hex_id='ABC001', source='flightradar24',
+                                     marketed_ident='AAL4567')
+        with patch.object(resolver._providers, 'flightradar', return_value=replacement) as fr24, \
+                patch.object(resolver._providers, 'flightaware') as fa:
+            result = resolver.resolve('RPA1234', 'RPA', 'ABC001')
+            self.assertEqual((result.destination, result.marketing_icao, result.marketed_ident),
+                             ('LGA', 'AAL', 'AAL4567'))
+            self.assertTrue(resolver.metadata_current('RPA1234'))
+            resolver.enrich_airframes([aircraft])
+            self.assertEqual(resolver._database.get_flight('RPA1234'), result)
+            self.assertEqual(resolver._database.get_aircraft('ABC001')[0], 'E75L')
+            fr24.assert_called_once()
+            fa.assert_not_called()
+
+    def test_partial_paid_record_is_saved_before_flightaware_replaces_it(self):
+        self.respond(flight('ABC001', 'RPA1234'))
+        resolver = self.resolver(flightradar_api_key='fr24', flightaware_api_key='fa')
+
+        def fr24_match(*_args, **_kwargs):
+            cached = resolver._database.get_flight('RPA1234')
+            self.assertEqual((cached.source, cached.destination), ('airframes', 'PHL'))
+            return FlightMetadata('RPA', 'DCA', 'JFK', 'E75L', hex_id='ABC001', source='flightradar24')
+
+        def flightaware_match(*_args):
+            cached = resolver._database.get_flight('RPA1234')
+            self.assertEqual((cached.source, cached.destination, cached.marketing_icao), ('flightradar24', 'JFK', 'RPA'))
+            return FlightMetadata('DAL', 'DCA', 'LGA', 'E75S', hex_id='ABC001', source='flightaware',
+                                  marketed_ident='DAL5678')
+
+        with patch.object(resolver._providers, 'flightradar', side_effect=fr24_match), \
+                patch.object(resolver._providers, 'flightaware', side_effect=flightaware_match):
+            result = resolver.resolve('RPA1234', 'RPA', 'ABC001')
+        self.assertEqual((result.source, result.marketed_ident, result.destination, result.aircraft_type),
+                         ('flightaware', 'DAL5678', 'LGA', 'E75S'))
+        self.assertEqual(resolver._database.get_flight('RPA1234'), result)
+
+    def test_higher_source_partial_result_preserves_cached_route(self):
+        self.respond(flight('ABC001', 'RPA1234'))
+        resolver = self.resolver(SelectedFlightResolver, flightradar_api_key='fr24', flightaware_api_key='fa')
+        result = FlightMetadata('AAL', 'DCA', source='flightradar24', marketed_ident='AAL4567')
+        with patch.object(resolver._providers, 'flightradar', return_value=result), \
+                patch.object(resolver._providers, 'flightaware') as fa:
+            result = resolver.resolve('RPA1234', 'RPA', 'ABC001')
+        self.assertEqual((result.source, result.marketed_ident, result.origin, result.destination),
+                         ('flightradar24', 'AAL4567', 'DCA', 'PHL'))
+        fa.assert_not_called()
+
     def test_selection_with_airframes_keeps_provider_budgets(self):
         self.respond(flight('ABC001', 'AAL123', destination=None))
         resolver = self.resolver(SelectedFlightResolver, flightradar_api_key='fr24', api_daily_limit=1)

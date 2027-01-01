@@ -5,8 +5,8 @@ from dataclasses import replace
 import time
 
 from .airframes import Airframes
-from .cache import (DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS,
-                    SHORT_FLIGHT_CACHE_SECONDS, CacheDatabase)
+from .cache import (DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS, FLIGHT_SOURCE_QUALITY,
+                    SHORT_FLIGHT_CACHE_SECONDS, CacheDatabase, flight_carrier_missing)
 from .identity import REGISTRATION_CALLSIGN, marketing_icao
 from .models import FlightMetadata
 from .airports import airport_override, route_quality
@@ -87,15 +87,19 @@ class MarketingCarrierResolver:
         return next((error for error in errors if error and error not in SPEND_LIMIT_REASONS), None)
 
     def with_aircraft_cache(self, icao: str, metadata: FlightMetadata,
-                            observed_registration: str | None = None) -> FlightMetadata:
+                            observed_registration: str | None = None, *, fill_only=False) -> FlightMetadata:
         """Only a matching Mode S response can update permanent type/registration."""
         icao = str(icao or '').strip().upper()
         observed = str(observed_registration or '').strip().upper() or None
         cached = self._database.get_aircraft(icao) if icao else None
         cached_type, cached_registration = cached or (None, None)
         verified = bool(icao and metadata.hex_id and metadata.hex_id.upper() == icao)
-        aircraft_type = (metadata.aircraft_type if verified else None) or cached_type
-        registration = observed or (metadata.registration if verified else None) or cached_registration
+        supplied_type, supplied_registration = (metadata.aircraft_type, metadata.registration) if verified else (None, None)
+        if fill_only:
+            supplied_type = cached_type or supplied_type
+            supplied_registration = cached_registration or supplied_registration
+        aircraft_type = supplied_type or cached_type
+        registration = observed or supplied_registration or cached_registration
         if icao and (aircraft_type or registration) and cached != (aircraft_type, registration):
             self._database.put_aircraft(icao, aircraft_type, registration)
         # A flight's cached type is a display fallback, never evidence for the
@@ -117,25 +121,29 @@ class MarketingCarrierResolver:
         return self._normalize_airports(cached, False) if cached else FlightMetadata(fallback)
 
     def metadata_current(self, callsign):
-        """A current route is complete and unexpired under the shared cache policy."""
-        cached = self._database.get_flight((callsign or '').strip().upper())
-        return _route_quality(cached) == 3 if self._airframes else complete_route(cached)
+        """Check both the cached route and airline identity for a selection."""
+        callsign = normalize_ident(callsign)
+        cached = self._database.get_flight(callsign)
+        route_complete = _route_quality(cached) == 3 if self._airframes else complete_route(cached)
+        return route_complete and not flight_carrier_missing(callsign, cached)
 
-    def _save_if_better(self, callsign, metadata, cached):
-        return _route_quality(metadata) > _route_quality(cached) and self._database.put_flight(
+    def _save_if_better(self, callsign, metadata):
+        return self._database.put_flight(
             callsign, metadata, time.time() + self.flight_cache_seconds, only_if_better=True)
 
-    def _cache_airframes(self, snapshot, callsign, fallback, icao, cached):
+    def _cache_airframes(self, snapshot, callsign, fallback, icao):
         result = Airframes.match(snapshot, callsign, fallback, icao, self._database.airframes_airport)
         if result is None:
             return False
         before = self._database.get_aircraft(icao)
         observed = callsign if REGISTRATION_CALLSIGN.fullmatch(callsign) else None
-        metadata = self.with_aircraft_cache(icao, result, observed)
+        cached = self._database.get_flight(callsign) if callsign else None
+        higher_source = cached and FLIGHT_SOURCE_QUALITY.get(cached.source, 0) > FLIGHT_SOURCE_QUALITY['airframes']
+        metadata = self.with_aircraft_cache(icao, result, observed, fill_only=bool(higher_source))
         changed = (metadata.aircraft_type, metadata.registration) != (before or (None, None))
         if callsign:
             result = self._normalize_airports(result, False)
-            changed = self._save_if_better(callsign, result, cached) or changed
+            changed = self._save_if_better(callsign, result) or changed
         return changed
 
     def enrich_airframes(self, aircraft):
@@ -148,8 +156,7 @@ class MarketingCarrierResolver:
         changed = False
         for flight in aircraft:
             callsign, icao = normalize_ident(flight.callsign), normalize_ident(flight.hex_id)
-            cached = self._database.get_flight(callsign) if callsign else None
-            changed = self._cache_airframes(snapshot, callsign, marketing_icao(callsign[:3]), icao, cached) or changed
+            changed = self._cache_airframes(snapshot, callsign, marketing_icao(callsign[:3]), icao) or changed
         return changed
 
     def _query_peers(self, callsign, icao):
@@ -180,7 +187,7 @@ class MarketingCarrierResolver:
         if additional:
             self._peer_cache.lookup(self._database, airports=additional)
 
-    def _lookup(self, callsign, fallback, icao, registration, *, complete_fallback=False):
+    def _paid_results(self, callsign, fallback, icao, registration, *, complete_fallback=False):
         aircraft = self._database.get_aircraft(icao) if icao else None
         registration = (registration or '').strip().upper()
         registration = registration or (callsign if REGISTRATION_CALLSIGN.fullmatch(callsign) else None)
@@ -188,39 +195,23 @@ class MarketingCarrierResolver:
         result = self._providers.flightradar(callsign, fallback, icao, registration=registration)
         if result and icao and result.hex_id and result.hex_id != icao:
             result = None
-        if self._has_fallback and (result is None or
+        if result:
+            yield result
+        if self._has_fallback and (result is None or flight_carrier_missing(callsign, result) or
                 complete_fallback and _route_quality(self._normalize_airports(result, False)) < 3):
             self.fallbacks += 1
             alternative = self._providers.flightaware(callsign, fallback)
             if alternative and (not icao or not alternative.hex_id or alternative.hex_id == icao):
-                alternative_quality = _route_quality(self._normalize_airports(alternative, False))
-                if result is None or alternative_quality > _route_quality(self._normalize_airports(result, False)):
-                    result = alternative
-        return result
+                yield alternative
 
     def _resolve_with_airframes(self, callsign, fallback, icao, registration, cached, *, explicit=False):
         if icao and (not self._transport.request_allowed or self._transport.request_allowed()):
-            self._cache_airframes(self._airframes.snapshot(), callsign, fallback, icao, cached)
+            self._cache_airframes(self._airframes.snapshot(), callsign, fallback, icao)
             cached = self._database.get_flight(callsign)
-        key = callsign, icao
-        now = time.monotonic()
-        needs_paid = _route_quality(cached) < 3 and (not cached or cached.source == 'airframes' or explicit)
-        if needs_paid and self._provider_available() and (explicit or self._negative.get(key, 0) <= now):
-            requests_before = self._transport.requests_made
-            result = self._lookup(callsign, fallback, icao, registration, complete_fallback=True)
-            if result:
-                result = self._normalize_airports(result, True)
-                self.with_aircraft_cache(icao, result)
-                self._save_if_better(callsign, result, cached)
-                cached = self._database.get_flight(callsign)
-            if not explicit and _route_quality(cached) < 3:
-                # Successful paid lookups that cannot complete an Airframes
-                # route may wait for the normal short cache lifetime.
-                delay = self._cache_seconds
-                if (cached and self._transport.requests_made > requests_before and
-                        not self._transport.last_error):
-                    delay = min(self.flight_cache_seconds, SHORT_FLIGHT_CACHE_SECONDS)
-                self._remember_miss(key, now, delay)
+        if (flight_carrier_missing(callsign, cached) or
+                _route_quality(cached) < 3 and (not cached or cached.source == 'airframes' or explicit)):
+            return self._refresh_paid(callsign, fallback, icao, registration, cached,
+                                      explicit=explicit, complete_fallback=True)
         self.last_lookup_success = cached is not None
         return self._normalize_airports(cached, False) if cached else FlightMetadata(fallback)
 
@@ -232,7 +223,7 @@ class MarketingCarrierResolver:
         generation = self._database.route_repair_generation(callsign, cached)
         if generation is None:
             return self.cached_or_fallback(callsign, fallback)
-        result = self._lookup(callsign, fallback, icao, registration)
+        result = next(self._paid_results(callsign, fallback, icao, registration), None)
         if result:
             result = self._normalize_airports(result, True)
             # Do not combine endpoints from a different route/leg. Retain all
@@ -245,24 +236,29 @@ class MarketingCarrierResolver:
         self.last_lookup_success = complete_route(metadata)
         return metadata
 
-    def _resolve_missing_flight(self, callsign, fallback, icao, registration, *, explicit=False):
+    def _refresh_paid(self, callsign, fallback, icao, registration, cached, *, explicit=False, complete_fallback=False):
         now = time.monotonic()
         key = callsign, icao
-        if not self._provider_available() or (not explicit and self._negative.get(key, 0) > now):
-            return FlightMetadata(fallback)
-        result = self._lookup(callsign, fallback, icao, registration)
-        if result is not None:
-            result = self._normalize_airports(result, True)
-            self.with_aircraft_cache(icao, result)
-            saved = self._database.put_flight(callsign, result, time.time() + self.flight_cache_seconds,
-                                              only_if_missing=True)
-            if not saved:
-                result = self._database.get_flight(callsign) or result
-            self.last_lookup_success = True
-            return result
-        if not explicit:
-            self._remember_miss(key, now, self._cache_seconds)
-        return FlightMetadata(fallback)
+        if self._provider_available() and (explicit or self._negative.get(key, 0) <= now):
+            requests_before = self._transport.requests_made
+            returned_metadata = False
+            for result in self._paid_results(callsign, fallback, icao, registration, complete_fallback=complete_fallback):
+                returned_metadata = True
+                result = self._normalize_airports(result, True)
+                previous = self._database.get_flight(callsign)
+                higher_source = previous and FLIGHT_SOURCE_QUALITY.get(previous.source, 0) > FLIGHT_SOURCE_QUALITY.get(result.source, 0)
+                self.with_aircraft_cache(icao, result, fill_only=bool(higher_source))
+                self._save_if_better(callsign, result)
+            cached = self._database.get_flight(callsign)
+            if not explicit and (cached is None or flight_carrier_missing(callsign, cached) or
+                                 complete_fallback and _route_quality(cached) < 3):
+                delay = self._cache_seconds
+                if cached and (returned_metadata or
+                               self._transport.requests_made > requests_before and not self._transport.last_error):
+                    delay = min(self.flight_cache_seconds, SHORT_FLIGHT_CACHE_SECONDS)
+                self._remember_miss(key, now, delay)
+        self.last_lookup_success = cached is not None and not flight_carrier_missing(callsign, cached)
+        return self._normalize_airports(cached, False) if cached else FlightMetadata(fallback)
 
     def _remember_miss(self, key, now, delay):
         self._negative = {key: expires for key, expires in self._negative.items() if expires > now}
@@ -281,16 +277,17 @@ class MarketingCarrierResolver:
             return FlightMetadata(fallback)
         self._query_peers(callsign, icao)
         cached = self._database.get_flight(callsign)
-        if self._airframes and _route_quality(cached) < 3:
+        carrier_missing = flight_carrier_missing(callsign, cached)
+        if self._airframes and (_route_quality(cached) < 3 or carrier_missing):
             return self._resolve_with_airframes(callsign, fallback, icao, registration, cached)
-        if cached:
-            self.cache_hits += 1
-            self.last_lookup_success = True
-            normalized = self._normalize_airports(cached, cached.source != 'airframes')
-            if normalized != cached:
-                self._database.update_airports(callsign, normalized)
-            return normalized
-        return self._resolve_missing_flight(callsign, fallback, icao, registration)
+        if not cached or carrier_missing:
+            return self._refresh_paid(callsign, fallback, icao, registration, cached)
+        self.cache_hits += 1
+        self.last_lookup_success = True
+        normalized = self._normalize_airports(cached, cached.source != 'airframes')
+        if normalized != cached:
+            self._database.update_airports(callsign, normalized, previous=cached)
+        return normalized
 
     def usage(self) -> list[dict]:
         return self._database.usage()
@@ -318,17 +315,18 @@ class SelectedFlightResolver(MarketingCarrierResolver):
             return FlightMetadata(fallback)
         self._query_peers(callsign, icao)
         cached = self._database.get_flight(callsign)
-        if self._airframes and _route_quality(cached) < 3:
+        carrier_missing = flight_carrier_missing(callsign, cached)
+        if self._airframes and (_route_quality(cached) < 3 or carrier_missing):
             return self._resolve_with_airframes(callsign, fallback, icao, registration, cached, explicit=True)
+        if not cached or carrier_missing:
+            return self._refresh_paid(callsign, fallback, icao, registration, cached, explicit=True)
         if complete_route(cached):
             self.cache_hits += 1
             self.last_lookup_success = True
             return self._normalize_airports(cached, False)
-        if cached:
-            if not self._provider_available():
-                return cached
-            normalized = self._normalize_airports(cached, False)
-            if normalized != cached:
-                self._database.update_airports(callsign, normalized)
-            return self._repair_selected_route(callsign, fallback, icao, registration, normalized)
-        return self._resolve_missing_flight(callsign, fallback, icao, registration, explicit=True)
+        if not self._provider_available():
+            return cached
+        normalized = self._normalize_airports(cached, False)
+        if normalized != cached:
+            self._database.update_airports(callsign, normalized, previous=cached)
+        return self._repair_selected_route(callsign, fallback, icao, registration, normalized)

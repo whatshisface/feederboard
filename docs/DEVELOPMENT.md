@@ -230,11 +230,15 @@ providers in this order.
 
 | Airframes | When to try FR24 | When to try FlightAware |
 | --- | --- | --- |
-| Configured | Missing, partial or same-airport route | FR24 cannot supply a complete route |
-| Disabled or unconfigured | First paid provider | FR24 miss |
+| Configured | Missing, partial or same-airport route, or missing carrier identity | FR24 leaves the route or carrier identity unresolved |
+| Disabled or unconfigured | First paid provider | FR24 miss or missing carrier identity |
 
-Prefer the best whole route from a single provider. See the separate rules
-for [explicit selections](#touch-selected-flight-details) and
+Cache usable metadata before advancing to the next provider. Prefer fields
+from FlightAware, then FR24, then Airframes. A missing field leaves compatible
+cached data available. When routes disagree, use the higher-priority route as
+a unit. Keep commercial identity fields together and retain a verified
+marketed carrier when a later response can identify only the operator. See the
+separate rules for [explicit selections](#touch-selected-flight-details) and
 [peer imports](#lookup-and-data-policy).
 
 ### Airframes
@@ -254,10 +258,10 @@ in the enrichment status when the worker no longer has a usable snapshot.
 Airframes route matches require the observed Mode S address and callsign.
 Without a callsign, a hex match can supply verified type and registration for
 the aircraft cache. Active records with a recent observation are eligible.
-Airframes saves incomplete routes for the normal short lifetime and can
-upgrade an incomplete cached route when it supplies a better one. A complete
-unexpired route stays in the cache. Airframes endpoints must match the bundled
-airport reference or the permanent airport cache. The same rule applies to
+Airframes caches incomplete routes for the normal short lifetime and can fill
+gaps in cached metadata. A matching commercial identity can trigger an update
+even when the route is already complete. Airframes endpoints must match the
+bundled airport reference or the permanent airport cache. The same rule applies to
 Airframes routes imported from peers. Unknown endpoints are treated as missing
 and can trigger paid fallback when eligible.
 
@@ -329,7 +333,10 @@ For example, operating flight `RPA1234` with codeshare `DAL4567` displays
 When several carriers are plausible, keep the operating identity unless
 a single-parent rule selects a matching codeshare. If several numbers remain
 for one parent, select the carrier alone. An explicit commercial identity
-takes precedence over a parent rule.
+takes precedence over a parent rule. A numbered airline callsign with a missing
+carrier is partial metadata. For Republic, SkyWest and other regional operators,
+the operating code alone also leaves the marketed carrier unresolved. Eligible
+lookups can try a fallback provider even with a complete cached route.
 
 `core.presentation.list_flight_ident()` uses the [offline airline reference](../feederboard/core/assets/airline_iata_codes.json)
 and [local aliases](../feederboard/core/assets/airline_list_codes.json) for the
@@ -899,21 +906,21 @@ Check loopback Host, same origin, ephemeral page token, bounded JSON and a
 fresh displayed target. Refresh the token from `/api/board` response headers.
 Deduplicate in a 32-entry queue drained by the owner into `refresh_selected()`.
 
-The core reuses complete, unexpired local routes. For missing or expired entries
-and incomplete routes, the dedicated selection worker checks enabled LAN peers
-first, then configured Airframes. Peer lookup works without a provider key. If
-the route still needs a refresh, FR24 is the only paid fallback and requires both
-the enable flag and an API key. FR24 uses the same observed-hex and registration
-matching and provider error handling as ordinary lookups. The worker respects
+The core reuses complete, unexpired local metadata. For missing or expired entries,
+incomplete routes or unresolved carriers, the dedicated selection worker checks
+enabled LAN peers first, then configured Airframes. Peer lookup works without a
+provider key. If the metadata still needs a refresh, FR24 is the only paid
+fallback and requires both the enable flag and an API key. FR24 uses the same
+observed-hex and registration matching and provider error handling as ordinary lookups. The worker respects
 gathering and screen controls, shutdown, and replay suppression. Periodic usage
 checks run through the ordinary enrichment worker.
 
 **Without configured Airframes, explicit selections can bypass FR24 result
 limits and the rolling credit gate.** With Airframes configured, both limits
 apply. Count all paid requests, results and errors in SQLite. The bounded
-selection queue deduplicates work and backs off on failure. Filling missing
-endpoints preserves known route fields and expiry. Replacement routes use
-the [category caps](#cache-lifetimes). Deliver updates through normal polling.
+selection queue deduplicates work and backs off on failure. A route-only repair
+without Airframes preserves the known route fields and expiry. Provider
+replacements use the [category caps](#cache-lifetimes). Deliver updates through normal polling.
 
 ### Browser map
 

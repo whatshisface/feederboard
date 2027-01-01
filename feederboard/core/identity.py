@@ -81,6 +81,7 @@ MARKETING_CARRIERS = {
     "ASH": "UAL",  # Mesa Airlines -> United Express
     "JZA": "ACA",  # Jazz Aviation -> Air Canada Express (not Jazz charters)
 }
+REGIONAL_ICAOS = frozenset((*MARKETING_CARRIERS, 'RPA', 'SKW'))
 
 
 @dataclass(frozen=True)
