@@ -21,3 +21,4 @@ class DisplayFrame:
     friend_logo: Path | None = None
     airline_name: str = ''
     airline_name_offset: int = 0
+    route_offset: int = 0

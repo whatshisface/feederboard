@@ -26,7 +26,10 @@ MAP_OUTLINE: RGB = (1, 3, 4)
 AIRPORT_RUNWAY: RGB = (55, 72, 80)
 AIRPORT_MARKER: RGB = (255, 255, 255)
 AIRPORT_RUNWAY_SCALE = 1.6
-AIRLINE_NAME_GAP = 12
+SCROLL_GAP = 12
+IDENTITY_LEFT = 2
+IDENTITY_WITH_ARTWORK_LEFT = 46
+IDENTITY_RIGHT = 99
 
 
 from .canvas import Matrix
@@ -41,7 +44,7 @@ from ..core.identity import (
     airline_display_color, friends_logo, FRIEND_COLOR, PRIORITY_COLOR,
 )
 from ..core.presentation import aircraft_type_label, display_carrier
-from .presentation import flight_list_identifier, led_route, single_flight_ident
+from .presentation import flight_list_identifier, led_route, single_flight_ident, single_flight_route
 
 
 log = logging.getLogger(__name__)
@@ -124,9 +127,9 @@ def build_frame(
 
 
 def _draw_identity(matrix, flight, frame, route, *, has_mark, y_offset):
-    """Reserve the right edge for the track compass."""
-    left = 46 if has_mark else 2
-    width = 99 - left
+    """Keep the identifier and type beside the compass and the route below it."""
+    left = IDENTITY_WITH_ARTWORK_LEFT if has_mark else IDENTITY_LEFT
+    width = IDENTITY_RIGHT - left
     # A compact glyph takes four pixels including spacing.
     if len(flight) * 4 - 1 > width:
         flight = frame.registration or frame.aircraft.hex_id
@@ -145,12 +148,6 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, y_offset):
             draw(x, center + y_offset - height * scale // 2, flight, WHITE, scale)
             break
 
-    if route:
-        size = 6 * len(route) - 1
-        x = left if has_mark else left + (width - size) // 2
-        if x + size <= 99:
-            matrix.text(x, 22 + y_offset, route, WHITE)
-
     # A nine-character label uses three pixels of the logo gutter.
     for label in (aircraft_type, frame.aircraft_type):
         if not label:
@@ -161,8 +158,12 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, y_offset):
         x = left if has_mark else left + (width - size) // 2
         if has_mark and len(label) == 9:
             x -= 3
-        matrix.text(x, 31 + y_offset, label, WHITE)
+        matrix.text(x, 22 + y_offset, label, WHITE)
         break
+
+    if route:
+        _draw_scrolling_text(matrix, left, matrix.width, 31 + y_offset, route, WHITE,
+                             frame.route_offset, center=not has_mark)
 
 
 def _draw_metric(matrix, x, y, label, reading, spec):
@@ -202,38 +203,64 @@ def _brighten_accent(color: RGB) -> RGB:
     return color
 
 
-def airline_name_scroll(name: str, elapsed: float) -> tuple[int, float | None]:
+def _scroll_state(text: str, elapsed: float, width: int) -> tuple[int, float | None]:
     """Return the leftward pixel offset and time until it next changes."""
-    width = len(name) * 6 - 1
-    if width <= Matrix.width:
+    text_width = len(text) * 6 - 1
+    if text_width <= width:
         return 0, None
     pixels_per_second = 16
     tick = int(elapsed * pixels_per_second)
-    offset = tick % (width + AIRLINE_NAME_GAP)
+    offset = tick % (text_width + SCROLL_GAP)
     return offset, (tick + 1) / pixels_per_second - elapsed
+
+
+def airline_name_scroll(name: str, elapsed: float) -> tuple[int, float | None]:
+    return _scroll_state(name, elapsed, Matrix.width)
+
+
+def _draw_scrolling_text(matrix, left, right, y, text, color, offset, *, center):
+    text_width = len(text) * 6 - 1
+    width = right - left
+    if text_width <= width:
+        x = left + (width - text_width) // 2 if center else left
+        matrix.text(x, y, text, color)
+        return
+    x = left - offset
+    matrix.text(x, y, text, color, clip=(left, right))
+    next_x = x + text_width + SCROLL_GAP
+    if next_x < right:
+        matrix.text(next_x, y, text, color, clip=(left, right))
+
+
+def _single_flight_artwork(frame):
+    metadata = FlightMetadata(frame.marketing_icao or '', registration=frame.registration,
+                              marketed_ident=frame.marketed_ident)
+    carrier = display_carrier(frame.aircraft, metadata)
+    service = military_service_for_flight(frame.aircraft.callsign, carrier)
+    logo = None if service else operator_logo(carrier)
+    manufacturer = manufacturer_for_aircraft_type(frame.aircraft_type) if not service and not logo else None
+    return metadata, carrier, service, logo, manufacturer, friends_logo(frame.friend_logo)
+
+
+def flight_route_scroll(frame: DisplayFrame, route: str, elapsed: float) -> tuple[int, float | None]:
+    narrow = Matrix.width - IDENTITY_WITH_ARTWORK_LEFT
+    wide = Matrix.width - IDENTITY_LEFT
+    if narrow < len(route) * 6 - 1 <= wide:
+        _, _, *artwork = _single_flight_artwork(frame)
+        if not any(artwork):
+            return 0, None
+    return _scroll_state(route, elapsed, narrow)
 
 
 def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=None) -> Matrix:
     matrix = Matrix()
     aircraft = frame.aircraft
-    metadata = FlightMetadata(frame.marketing_icao or '', registration=frame.registration,
-                              marketed_ident=frame.marketed_ident)
-    display_icao = display_carrier(aircraft, metadata)
-    service = military_service_for_flight(aircraft.callsign, display_icao)
-    if service:
-        brand = AirlineBrand(service.name, service.wordmark, service.primary, service.accent)
-        logo = None
-    else:
-        brand = airline_for_callsign(display_icao)
-        logo = operator_logo(display_icao)
-    manufacturer = (
-        manufacturer_for_aircraft_type(frame.aircraft_type)
-        if not service and not logo else None
-    )
-    friend_image = friends_logo(frame.friend_logo)
+    metadata, display_icao, service, logo, manufacturer, friend_image = _single_flight_artwork(frame)
+    brand = (AirlineBrand(service.name, service.wordmark, service.primary, service.accent)
+             if service else airline_for_callsign(display_icao))
     flight = single_flight_ident(aircraft, metadata, display_icao if logo and friend_image is None else None)
     has_mark = bool(friend_image or service or logo or manufacturer)
-    route = led_route(frame.origin, frame.destination, airport_overrides)
+    route = single_flight_route(frame.origin, frame.destination, airport_overrides)
     color = _brighten_accent(service.accent if service else airline_display_color(display_icao, color_overrides))
     compass_x = matrix.width - 15
 
@@ -246,13 +273,8 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     mark_y = 3 + y_offset
     matrix.rect(0, 1 if named else 0, matrix.width, 2, color)
     if named:
-        name_width = len(frame.airline_name) * 6 - 1
-        name_color = (230, 230, 230)
-        name_x = (matrix.width - name_width) // 2 if name_width <= matrix.width else -frame.airline_name_offset
-        matrix.text(name_x, 4, frame.airline_name, name_color)
-        next_name_x = name_x + name_width + AIRLINE_NAME_GAP
-        if name_width > matrix.width and next_name_x < matrix.width:
-            matrix.text(next_name_x, 4, frame.airline_name, name_color)
+        _draw_scrolling_text(matrix, 0, matrix.width, 4, frame.airline_name, (230, 230, 230),
+                             frame.airline_name_offset, center=True)
     if friend_image:
         matrix.logo_contain(friend_image, mark_x, mark_y, mark_size, mark_size)
     elif service:

@@ -1,0 +1,29 @@
+{
+  "airport_name_cities": [
+    "BUENOS AIRES",
+    "CHICAGO",
+    "DALLAS",
+    "DALLAS-FORT WORTH",
+    "ISTANBUL",
+    "LONDON",
+    "MILAN",
+    "NEW YORK",
+    "PARIS",
+    "SHANGHAI",
+    "TOKYO",
+    "WASHINGTON"
+  ],
+  "iata_aliases": {
+    "AEP": "AEROPARQUE",
+    "BGY": "BERGAMO",
+    "DAL": "LOVE FIELD",
+    "DFW": "DALLAS-FORT WORTH",
+    "EZE": "EZEIZA",
+    "IST": "ISTANBUL",
+    "LIN": "LINATE",
+    "MXP": "MALPENSA",
+    "PVG": "PUDONG",
+    "SAW": "SABIHA GOKCEN",
+    "SHA": "HONGQIAO"
+  }
+}

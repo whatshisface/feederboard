@@ -551,6 +551,24 @@ at row 48 and the two telemetry rows at 49 and 57 regardless of which upper
 details are present. Right-align readings and hide missing values with their
 labels.
 
+Choose each route endpoint from the bundled airport reference. Use the city
+for its sole airport or sole large airport with scheduled airline service.
+Use airport names for the other airports in a shared city and for the metros
+listed in [`airport_route_labels.json`](../feederboard/core/assets/airport_route_labels.json).
+Match these metro names against the municipality and the start of the airport
+name. The same file provides short IATA aliases such as `MALPENSA` and
+`LOVE FIELD` for routes where the reference uses a suburb or a formal airport
+name.
+Drop generic airport suffixes and omit a leading namesake when the city and a
+qualifier follow it, as in `WASHINGTON NATIONAL`. Retain longer names or add
+a code when shorter names collide. Use the code if no usable name is available,
+and honor explicit airport label overrides. Keep the direction
+arrow and the return symbol for a same-airport route. Draw the aircraft type
+beside the compass and put the route below both, just above the telemetry
+divider. The route scrolls from the artwork gutter to the right edge at 16
+pixels per second with a 12-pixel gap. Start at the departure when the flight
+or route changes.
+
 The right-hand compass is north up. It has ticks every 45°, with longer
 cardinal ticks and a brighter north tick. The airplane turns to show its
 reported ground track. Hide the compass if track is missing. The lower-left
@@ -592,13 +610,13 @@ Fixed list mode reranks after each list window. Each row shows `IDENT`,
 `ROUTE`, `NM` and `KFT` (thousands of feet). See [flight identity](#flight-identity)
 for airline prefixes.
 
-LED routes use whole airport labels. Two three-character labels read
+LED list routes use whole airport codes. Two three-character labels read
 `DCA→JFK`, with the arrow pointing from departure to destination. A single
 known endpoint reads `DCA→` or `→JFK`, a return reads `DCA↩`, and no endpoints
 leave a blank. For wider pairs, the list shows only the three-character endpoint
-with its direction, or a blank if neither fits. Single view has room for both
-four-character codes. List identifiers use the normal font through seven
-characters, compact text through ten, then fall back to registration or hex.
+with its direction, or a blank if neither fits. List identifiers use the normal
+font through seven characters, compact text through ten, then fall back to
+registration or hex.
 Right-aligned NM and KFT readings sit beneath cool white headers. Before
 scheduled dimming, primary text peaks at 255, telemetry at 204 and list
 headers at 230. Single-flight accents and ordinary list rows with a nonzero

@@ -8,7 +8,7 @@ from feederboard.led.display import (
     AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, DIM, MAP_CENTER, MAP_OUTLINE,
     Matrix, WHITE,
     airline_name_scroll, build_frame, draw_flight_list, draw_major_airports,
-    draw_matrix, draw_overview, flight_list_color, flight_list_values,
+    draw_matrix, draw_overview, flight_list_color, flight_list_values, flight_route_scroll,
     intense_map_color,
     state_boundary_polylines,
 )
@@ -19,6 +19,7 @@ from feederboard.core.identity import (
 )
 from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.presentation import aircraft_type_label, aircraft_type_labels
+from feederboard.led.presentation import single_flight_route
 
 
 DCA = (38.8512, -77.0402)
@@ -71,8 +72,8 @@ class DisplayTests(unittest.TestCase):
         matrix = draw_matrix(build_frame(aircraft, 0, aircraft_type='C25A'))
         expected = Matrix()
         expected.text(46, 8, 'N414DH', WHITE)
-        self.assertEqual([row[46:99] for row in matrix.pixels[3:31]],
-                         [row[46:99] for row in expected.pixels[3:31]])
+        self.assertEqual([row[46:99] for row in matrix.pixels[3:22]],
+                         [row[46:99] for row in expected.pixels[3:22]])
         for y in (49, 57):
             for x in (4, 68):
                 self.assertTrue(any(pixel != BLACK for row in matrix.pixels[y:y+7]
@@ -86,8 +87,8 @@ class DisplayTests(unittest.TestCase):
                 frame = build_frame(aircraft, 4, registration=registration, aircraft_type=aircraft_type)
                 expected = Matrix()
                 expected.text(x, y, registration, WHITE, scale=2)
-                self.assertEqual([row[x:99] for row in draw_matrix(frame).pixels[3:30]],
-                                 [row[x:99] for row in expected.pixels[3:30]])
+                self.assertEqual([row[x:99] for row in draw_matrix(frame).pixels[y:y+14]],
+                                 [row[x:99] for row in expected.pixels[y:y+14]])
 
     def test_long_callsigns_and_flight_numbers_use_regular_single_pixel_strokes(self):
         for callsign, model, label, y in [('SKQ53', 'PC12', 'SKQ53', 8), ('AAL1234A', 'B738', '1234A', 17)]:
@@ -175,6 +176,88 @@ class DisplayTests(unittest.TestCase):
         before_wrap = draw_matrix(replace(frame, airline_name_offset=cycle - 1))
         self.assertEqual([row[1:] for row in before_wrap.pixels[4:11]],
                          [row[:-1] for row in start.pixels[4:11]])
+
+    def test_single_flight_route_uses_offline_place_names_and_code_fallbacks(self):
+        for origin, destination, expected in (
+            ('KMCO', 'DCA', 'ORLANDO → WASHINGTON NATIONAL'),
+            ('YUL', None, 'MONTREAL →'),
+            (None, 'KFIT', '→ FITCHBURG'),
+            ('KDCA', 'DCA', 'WASHINGTON NATIONAL↩'),
+            ('KJFK', 'LGA', 'JOHN F. KENNEDY → LAGUARDIA'),
+            ('KJRB', None, 'KJRB →'),
+            (None, None, ''),
+        ):
+            with self.subTest(origin=origin, destination=destination):
+                self.assertEqual(single_flight_route(origin, destination), expected)
+        self.assertEqual(single_flight_route('DCA', 'JFK', {'KDCA': 'WAS'}), 'WAS → JOHN F. KENNEDY')
+
+    def test_shared_city_airports_use_distinct_names_on_any_route(self):
+        for origin, destination, expected in (
+            ('ORD', 'BOS', 'CHICAGO OHARE → BOSTON'),
+            ('BOS', 'KMDW', 'BOSTON → CHICAGO MIDWAY'),
+            ('MDW', None, 'CHICAGO MIDWAY →'),
+            ('ORD', 'KORD', 'CHICAGO OHARE↩'),
+            ('IAD', 'DCA', 'WASHINGTON DULLES → WASHINGTON NATIONAL'),
+            ('LAX', 'BOS', 'LOS ANGELES → BOSTON'),
+            ('SCGE', 'LAX', 'MARIA DOLORES → LOS ANGELES'),
+            ('MIA', 'MIO', 'MIAMI → MIAMI MUNICIPAL'),
+            ('MOP', 'MPZ', 'MOUNT PLEASANT MUNICIPAL MOP → MOUNT PLEASANT MUNICIPAL MPZ'),
+        ):
+            with self.subTest(origin=origin, destination=destination):
+                self.assertEqual(single_flight_route(origin, destination), expected)
+
+    def test_only_large_scheduled_airport_can_use_the_shared_city_label(self):
+        for code, label in (
+            ('ATL', 'ATLANTA'), ('KATL', 'ATLANTA'),
+            ('PDK', 'DEKALB PEACHTREE'), ('FTY', 'FULTON COUNTY AIRPORT BROWN FIELD'),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(single_flight_route(code, 'BOS'), f'{label} → BOSTON')
+
+    def test_named_metros_keep_airport_names(self):
+        for origin, destination, expected in (
+            ('JFK', 'LGA', 'JOHN F. KENNEDY → LAGUARDIA'),
+            ('LHR', 'LGW', 'LONDON HEATHROW → LONDON GATWICK'),
+            ('LTN', 'STN', 'LONDON LUTON → LONDON STANSTED'),
+            ('CDG', 'ORY', 'CHARLES DE GAULLE → PARIS-ORLY'),
+            ('HND', 'NRT', 'TOKYO HANEDA → NARITA'),
+            ('LIMC', 'LIN', 'MALPENSA → LINATE'),
+            ('BGY', None, 'BERGAMO →'),
+            ('ZSPD', 'SHA', 'PUDONG → HONGQIAO'),
+            ('EZE', 'SABE', 'EZEIZA → AEROPARQUE'),
+            ('LTFM', 'SAW', 'ISTANBUL → SABIHA GOKCEN'),
+            ('KDFW', 'KDAL', 'DALLAS-FORT WORTH → LOVE FIELD'),
+        ):
+            with self.subTest(origin=origin, destination=destination):
+                self.assertEqual(single_flight_route(origin, destination), expected)
+        self.assertEqual(single_flight_route('LIN', 'MXP', {'LIML': 'MLN'}), 'MLN → MALPENSA')
+
+    def test_route_scroll_extends_under_the_compass(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL100', track_deg=215)
+        frame = build_frame(aircraft, 42, origin='BOS', destination='EDDM')
+        route = 'BOSTON → MUNICH'
+        offset = 51
+        self.assertEqual(flight_route_scroll(frame, 'BOSTON → OSLO', 2), (0, None))
+        self.assertEqual(flight_route_scroll(frame, route, offset / 16), (offset, 1 / 16))
+        narrow = draw_matrix(replace(frame, route_offset=offset))
+        expected = Matrix()
+        expected.text(46 - offset, 40, route, WHITE)
+        expected.text(96, 40, route, WHITE)
+        self.assertEqual([row[46:] for row in narrow.pixels[40:47]],
+                         [row[46:] for row in expected.pixels[40:47]])
+        self.assertTrue(any(WHITE in row[100:] for row in narrow.pixels[40:47]))
+        initial = draw_matrix(frame)
+        for y, (before, after) in enumerate(zip(initial.pixels, narrow.pixels)):
+            if 40 <= y < 47:
+                self.assertEqual(before[:46], after[:46])
+            else:
+                self.assertEqual(before, after)
+        with patch('feederboard.led.display.operator_logo', return_value=None):
+            self.assertEqual(flight_route_scroll(frame, route, 2), (0, None))
+            wide = draw_matrix(frame)
+        expected = Matrix()
+        expected.text(20, 40, route, WHITE)
+        self.assertEqual(wide.pixels[40:47], expected.pixels[40:47])
 
     def test_unknown_airline_uses_manufacturer_logo_and_keeps_compass_on_right(self):
         aircraft = Aircraft("ABC123", utcnow(), callsign="N414DH", track_deg=90)
@@ -287,19 +370,19 @@ class DisplayTests(unittest.TestCase):
                 matrix = draw_matrix(frame)
                 self.assertEqual(frame.aircraft_type, code)
                 expected = Matrix()
-                expected.text(43 if len(label) == 9 else 46, 40, label, WHITE)
-                self.assertEqual([row[40:] for row in matrix.pixels[40:47]],
-                                 [row[40:] for row in expected.pixels[40:47]])
+                expected.text(43 if len(label) == 9 else 46, 31, label, WHITE)
+                self.assertEqual([row[40:] for row in matrix.pixels[31:38]],
+                                 [row[40:] for row in expected.pixels[31:38]])
 
     def test_wide_distance_preserves_full_aircraft_type_label(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='AAL123')
         matrix = draw_matrix(build_frame(aircraft, 1000, aircraft_type='A35K'))
         expected = Matrix()
-        expected.text(43, 40, 'A350-1000', WHITE)
+        expected.text(43, 31, 'A350-1000', WHITE)
         expected.text(4, 57, 'DIST', DIM)
         expected.compact_text(40, 58, '1000NM', DIM)
-        self.assertEqual([row[40:] for row in matrix.pixels[40:47]],
-                         [row[40:] for row in expected.pixels[40:47]])
+        self.assertEqual([row[40:] for row in matrix.pixels[31:38]],
+                         [row[40:] for row in expected.pixels[31:38]])
         self.assertEqual(matrix.pixels[57:], expected.pixels[57:])
 
     def test_formats_flight_list_columns_and_identifier_preference(self):

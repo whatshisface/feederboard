@@ -79,9 +79,42 @@ def airport_name(code):
 
 
 @lru_cache(maxsize=1)
-def _airport_cities():
+def _airport_route_labels():
+    path = Path(__file__).with_name('assets') / 'airport_route_labels.json'
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+@lru_cache(maxsize=1)
+def airport_name_cities():
+    """Return the cities that use airport-specific route labels."""
+    return frozenset(_airport_route_labels()['airport_name_cities'])
+
+
+def airport_name_aliases():
+    """Return short airport names keyed by IATA code."""
+    return _airport_route_labels()['iata_aliases']
+
+
+@lru_cache(maxsize=1)
+def _airport_city_reference():
     path = Path(__file__).with_name('assets') / 'airport_cities.json'
-    cities = json.loads(path.read_text(encoding='utf-8'))['cities']
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def reference_airport_cities():
+    """Read the bundled municipality labels keyed by airport reference code."""
+    return _airport_city_reference()['cities']
+
+
+@lru_cache(maxsize=1)
+def reference_large_scheduled_airports():
+    """Return the airports classified as large with scheduled airline service."""
+    return frozenset(_airport_city_reference().get('large_scheduled_airports', ()))
+
+
+@lru_cache(maxsize=1)
+def _airport_cities():
+    cities = reference_airport_cities()
     labels = dict(cities)
     for code, city in cities.items():
         iata = reference_airports()[code][0]

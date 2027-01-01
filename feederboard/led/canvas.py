@@ -123,12 +123,20 @@ class Matrix:
                 error += delta_x
                 y0 += step_y
 
-    def text(self, x: int, y: int, value: str, color: RGB, scale: int = 1) -> None:
+    def text(self, x: int, y: int, value: str, color: RGB, scale: int = 1, *,
+             clip: tuple[int, int] | None = None) -> None:
         for character in value.upper():
             for gy, row in enumerate(FONT.get(character, FONT[" "])):
                 for gx, bit in enumerate(row):
                     if bit == "1":
-                        self.rect(x + gx * scale, y + gy * scale, scale, scale, color)
+                        pixel_x = x + gx * scale
+                        if clip is None:
+                            self.rect(pixel_x, y + gy * scale, scale, scale, color)
+                        else:
+                            left = max(pixel_x, clip[0])
+                            right = min(pixel_x + scale, clip[1])
+                            if left < right:
+                                self.rect(left, y + gy * scale, right - left, scale, color)
             x += 6 * scale
 
     def compact_text(self, x: int, y: int, value: str, color: RGB, scale: int = 1) -> None:

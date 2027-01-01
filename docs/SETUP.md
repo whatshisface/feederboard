@@ -95,7 +95,10 @@ Lists use two-character airline codes and [local aliases](../feederboard/core/as
 Single view uses [familiar aircraft names](../feederboard/core/assets/aircraft_type_labels.json).
 On the LED board, the airplane on the north-up compass shows the flight's
 track. The small arrow beside `DIST` points from the board to the aircraft.
-Missing readings stay blank. LED routes use `DCA→JFK` for two three-character
+The route below the compass usually shows the city for its main airport.
+Major metro areas with several airports use airport-specific labels. Long
+routes scroll.
+Missing readings stay blank. LED list routes use `DCA→JFK` for two three-character
 airport labels, `DCA→` or `→JFK` for one known endpoint, and `DCA↩` for a return.
 
 The optional [Flighty Mac companion](https://github.com/whatshisface/feederboard-remotes)

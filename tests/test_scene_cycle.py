@@ -8,7 +8,7 @@ from unittest.mock import patch
 from feederboard.led.app import _render_session, _run_session
 from feederboard.core.config import AppConfig, build_parser
 from feederboard.core.control import ControlState
-from feederboard.core.models import Aircraft, utcnow
+from feederboard.core.models import Aircraft, FlightMetadata, utcnow
 from feederboard.core.runtime import FlightTrackingSession
 from test_features import CaptureDisplay
 
@@ -68,32 +68,37 @@ class SceneCycleTests(unittest.TestCase):
                 self.assertEqual(snapshots, [(rows, seconds)])
 
     def test_single_flight_scroll_advances_without_feed_updates(self):
-        with TemporaryDirectory() as folder:
-            config = AppConfig(gathering_enabled=False, scene='single',
-                               cache_database_file=str(Path(folder) / 'cache.db'), status_file='')
-            control = ControlState(config)
-            shutdown = threading.Event()
-            display = CaptureDisplay()
-            now = 100.0
+        cases = [('RCH100', FlightMetadata('RCH'), 4),
+                 ('AAL100', FlightMetadata('AAL', 'MCO', 'DCA'), 40)]
+        for callsign, metadata, y in cases:
+            with self.subTest(callsign=callsign), TemporaryDirectory() as folder:
+                config = AppConfig(gathering_enabled=False, scene='single',
+                                   cache_database_file=str(Path(folder) / 'cache.db'), status_file='')
+                control = ControlState(config)
+                shutdown = threading.Event()
+                display = CaptureDisplay()
+                now = 100.0
 
-            def advance(generation, timeout):
-                nonlocal now
-                now += timeout
-                if now > 102 or len(display.frames) == 3:
-                    shutdown.set()
-                return generation
+                def advance(generation, timeout):
+                    nonlocal now
+                    now += timeout
+                    if now > 102 or len(display.frames) == 3:
+                        shutdown.set()
+                    return generation
 
-            clock = SimpleNamespace(monotonic=lambda: now)
-            with FlightTrackingSession(config, control, shutdown=shutdown) as session, \
-                    patch('feederboard.led.app.time', clock), \
-                    patch.object(session, 'wait_for_change', side_effect=advance):
-                session.tracker.update(Aircraft('ABC123', utcnow(), callsign='RCH100',
-                                                latitude=0.1, longitude=0))
-                self.assertEqual(_render_session(session, control, 0, shutdown, display), 0)
-            self.assertEqual(display.flight_ids, ['ABC123'] * 3)
-            for previous, following in zip(display.frames, display.frames[1:]):
-                self.assertNotEqual(previous.pixels[4:11], following.pixels[4:11])
-                self.assertEqual(previous.pixels[12:], following.pixels[12:])
+                clock = SimpleNamespace(monotonic=lambda: now)
+                with FlightTrackingSession(config, control, shutdown=shutdown) as session, \
+                        patch('feederboard.led.app.time', clock), \
+                        patch.object(session, 'metadata', return_value=metadata), \
+                        patch.object(session, 'wait_for_change', side_effect=advance):
+                    session.tracker.update(Aircraft('ABC123', utcnow(), callsign=callsign,
+                                                    latitude=0.1, longitude=0))
+                    self.assertEqual(_render_session(session, control, 0, shutdown, display), 0)
+                self.assertEqual(display.flight_ids, ['ABC123'] * 3)
+                for previous, following in zip(display.frames, display.frames[1:]):
+                    self.assertNotEqual(previous.pixels[y:y+7], following.pixels[y:y+7])
+                    self.assertEqual(previous.pixels[:y], following.pixels[:y])
+                    self.assertEqual(previous.pixels[y+7:], following.pixels[y+7:])
 
     def test_page_count_validation_and_cli(self):
         self.assertEqual(build_parser().parse_args(['--list-page-count', '3']).list_page_count, 3)

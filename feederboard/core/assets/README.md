@@ -33,6 +33,15 @@ codes. These are custom display labels, not replacements for official IATA
 identities. Changes take effect after restarting the app. No API calls or cache
 rewrites are required.
 
+## Airport route labels
+
+[`airport_route_labels.json`](airport_route_labels.json) controls single-flight
+route names on the LED and terminal displays. List metro names in
+`airport_name_cities` to use airport-specific labels. Use `iata_aliases` for
+short names keyed by three-letter IATA code. Use uppercase names with letters,
+digits, spaces or hyphens. Configured `airport_overrides` take precedence.
+Restart the board to reload edits to the bundled file.
+
 `airport_codes.json` is an offline ICAO-to-IATA/name reference derived from
 [OurAirports data](https://ourairports.com/data/), which is public domain.
 It includes airports with a four-letter ICAO and three-letter IATA code, plus
@@ -84,10 +93,11 @@ the overview map and does not cause any runtime network requests.
 [1:50m states and provinces lines](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-1-states-provinces/).
 It has been filtered to US features and is used to draw state boundaries.
 
-`airport_cities.json` adds primary municipality labels for the existing bundled
-ICAO airport keys, from the same public-domain OurAirports source. It includes
-source URL and CSV SHA-256 and is used for city headings on the full-screen
-board. ICAO and IATA lookups use the original airport reference; missing cities
-remain unknown rather than being inferred. Refresh independently with
+`airport_cities.json` adds primary municipality labels and identifies large
+airports with scheduled airline service for the bundled ICAO airport keys.
+The file records the public-domain OurAirports source URL and CSV SHA-256.
+The browser uses the city labels. The LED uses the labels and classifications
+to distinguish a city's main airport from smaller airports. ICAO and IATA
+lookups use the original airport reference. Refresh with
 `python3 scripts/build_airport_cities.py /path/to/airports.csv >
 feederboard/core/assets/airport_cities.json`. Review the resulting data diff.

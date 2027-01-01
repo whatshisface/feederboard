@@ -17,9 +17,11 @@ from .web import ControlServer
 from ..core.config import AppConfig, PANEL_CONFIG_KEYS, parse_config_args
 from ..core.identity import friends_logo_path
 from ..core.diagnostics import diagnose, write_status
-from .display import PanelDisplay, TerminalDisplay, airline_name_scroll, api_error_size, build_frame, flight_list_color
+from .display import (PanelDisplay, TerminalDisplay, airline_name_scroll, api_error_size,
+                      build_frame, flight_list_color, flight_route_scroll)
 from ..core.runtime import FlightTrackingSession, cached_flight_metadata
 from .preferences import brightness_at
+from .presentation import single_flight_route
 from ..core.presentation import flight_summary
 from .scenes import FlightRotation, FlightListSnapshot, OverviewZoomRotation, SceneRotation, ranked_list_rows
 from ..core.tracker import bearing_deg, distance_nm
@@ -179,6 +181,8 @@ def _render_session(session, control, revision, shutdown, display):
     last_key = None
     name_key = None
     name_started = 0.0
+    route_key = None
+    route_started = 0.0
     next_status = 0
     status_path = args.status_file
     generation = tracker.generation()
@@ -203,6 +207,7 @@ def _render_session(session, control, revision, shutdown, display):
         if phase != previous_phase:
             snapshot = None
             name_key = None
+            route_key = None
             if scene == 'single':
                 rotation.current = None
                 rotation.deadline = 0
@@ -219,7 +224,7 @@ def _render_session(session, control, revision, shutdown, display):
         display.api_error_width = api_error_size(worker['last_error'])
         decoration = (display.brightness, display.status_color, display.api_error_width)
         rendered = None
-        name_deadline = None
+        scroll_deadline = None
         if scene == 'off':
             key = (scene, decoration)
             if key != last_key:
@@ -293,19 +298,28 @@ def _render_session(session, control, revision, shutdown, display):
                 current_name = (aircraft.hex_id, aircraft.callsign, frame.airline_name)
                 if name_key != current_name:
                     name_key, name_started = current_name, now
-                offset, next_step = airline_name_scroll(frame.airline_name, now - name_started)
-                if next_step is not None and effective['screen']:
-                    name_deadline = now + next_step
+                route = single_flight_route(frame.origin, frame.destination, args.airport_overrides)
+                current_route = (aircraft.hex_id, aircraft.callsign, route)
+                if route_key != current_route:
+                    route_key, route_started = current_route, now
+                airline_offset = route_offset = 0
+                if effective['screen']:
+                    airline_offset, name_step = airline_name_scroll(frame.airline_name, now - name_started)
+                    route_offset, route_step = flight_route_scroll(frame, route, now - route_started)
+                    next_step = min((step for step in (name_step, route_step) if step is not None), default=None)
+                    if next_step is not None:
+                        scroll_deadline = now + next_step
                 key = (scene, decoration, aircraft.hex_id, aircraft.callsign, aircraft.latitude, aircraft.longitude,
                        aircraft.altitude_ft, aircraft.groundspeed_kts, aircraft.track_deg, aircraft.vertical_rate_fpm,
-                       metadata, friend_logo, frame.airline_name, offset if effective['screen'] else 0)
+                       metadata, friend_logo, frame.airline_name, airline_offset, route_offset)
                 if key != last_key:
-                    display.render(replace(frame, airline_name_offset=offset) if offset else frame)
+                    display.render(replace(frame, airline_name_offset=airline_offset, route_offset=route_offset))
                     last_key = key
                     rendered = f'flight {aircraft.hex_id} ({aircraft.callsign or "no callsign"})'
                 rendered_flight = True
             else:
                 name_key = None
+                route_key = None
                 title = 'GATHERING OFF' if not gathering else 'REPLAY COMPLETE' if feed['finished'] else 'NO AIRCRAFT' if feed['connected'] else 'FEED OFFLINE'
                 detail = 'FILTERED OUT' if tracker.closest(args.latitude, args.longitude, 1) else 'WAITING FOR DATA'
                 key = (title, detail, decoration)
@@ -362,8 +376,8 @@ def _render_session(session, control, revision, shutdown, display):
             deadlines.append(scenes.deadline)
         if scene == 'single' and rotation.deadline > now:
             deadlines.append(rotation.deadline)
-        if name_deadline is not None:
-            deadlines.append(name_deadline)
+        if scroll_deadline is not None:
+            deadlines.append(scroll_deadline)
         if scene == 'list' and snapshot.next_page_at(now) is not None:
             deadlines.append(snapshot.next_page_at(now))
         if deadlines:
