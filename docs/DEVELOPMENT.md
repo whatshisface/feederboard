@@ -492,18 +492,27 @@ and below it. Center names that fit. Longer names scroll continuously to the lef
 at 16 pixels per second, with a 12-pixel gap before the name reenters from the
 right. For a new flight or operator name, start with the leading edge of the
 name at the left. Only scrolling names need timed redraws.
-Keep the logo, identifier, route, aircraft type, bearing arrow, distance and
-four telemetry slots visible when their data is available. Aircraft without a known airline
+Keep the logo, identifier, route, aircraft type, compass and four telemetry
+slots visible when their data is available. Aircraft without a known airline
 or service name use the layout without the header.
 
 Hide the number’s airline prefix only when the matching logo identifies the
 carrier. Manufacturer and service marks leave the prefix visible. Start with
 2× 5×7 text, then use single-pixel 5×7 or 3×5 if needed to fit the entire
-identifier. Without artwork, use all space left of the arrow. Center the
+identifier. Without artwork, use all space left of the compass. Center the
 identifier vertically when type and route are both absent. Keep the divider
 at row 48 and the two telemetry rows at 49 and 57 regardless of which upper
 details are present. Right-align readings and hide missing values with their
 labels.
+
+The right-hand compass is north up. It has ticks every 45°, with longer
+cardinal ticks and a brighter north tick. The airplane turns to show its
+reported ground track. Hide the compass if track is missing. The lower-left
+slot shows distance in nautical miles. A 5×5 arrow in the character position
+immediately before the digits rounds the bearing from the board to the
+aircraft to the nearest 45°. If bearing is missing, keep the distance and
+leave the arrow position blank. Use compact digits for long distances that
+would otherwise overflow the slot.
 
 The single-flight aircraft type line uses
 [`aircraft_type_labels.json`](../feederboard/core/assets/aircraft_type_labels.json).
@@ -513,9 +522,8 @@ such as `C172` and `A321` pass through, and `B738`, `CRJ9` and `GA7C` display as
 `737-800`, `CRJ-900` and `G700`. These are model or family labels. A designator
 can include several variants. Keep the raw code in frames, metadata, diagnostics
 and manufacturer selection. Only the LED and terminal single-flight renderer
-substitutes the label. Nine-character names start at x=43 to leave two dark
-columns before a three-digit NM reading. If a wider reading leaves too little
-space, try the original designator without clipping. Exact manufacturer
+substitutes the label. Nine-character labels beside a logo start at x=43,
+using three pixels of the logo gutter to fit. Exact manufacturer
 matches precede family prefixes so the Boeing `C17` and Cessna `C172`
 remain distinct, as do Gulfstream `GA7C` and Bombardier `GL7T`.
 
@@ -604,8 +612,7 @@ before building. The renderer can use any ICAO-named PNG in
 
 When a flight has no airline logo, the renderer derives the aircraft
 manufacturer from its ICAO type designator and shows a bundled corporate logo
-or compact manufacturer wordmark in the same area. The bearing arrow remains
-on the right, with the distance centered beneath it on the aircraft-type row.
+or compact manufacturer wordmark in the same area.
 Flights identified by distinctive U.S. military operator codes or callsigns
 show the Air Force, Army, Navy, Marine Corps, Coast Guard, or Space Force mark
 in that area before the manufacturer fallback is considered. The operator-code

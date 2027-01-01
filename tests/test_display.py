@@ -3,10 +3,11 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
+from feederboard.led.compass import draw_bearing_glyph, draw_track_compass
 from feederboard.led.display import (
-    AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_CENTER, MAP_OUTLINE,
+    AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, DIM, MAP_CENTER, MAP_OUTLINE,
     Matrix, WHITE,
-    airline_name_scroll, build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
+    airline_name_scroll, build_frame, draw_flight_list, draw_major_airports,
     draw_matrix, draw_overview, flight_list_color, flight_list_values,
     intense_map_color,
     state_boundary_polylines,
@@ -61,7 +62,8 @@ class DisplayTests(unittest.TestCase):
         expected.text(27, 15, 'N1DS', WHITE, scale=2)
         self.assertEqual([row[:99] for row in matrix.pixels[3:41]],
                          [row[:99] for row in expected.pixels[3:41]])
-        self.assertFalse(any(pixel != BLACK for row in matrix.pixels[49:] for pixel in row))
+        self.assertFalse(any(pixel != BLACK for row in matrix.pixels[49:57] for pixel in row))
+        self.assertFalse(any(pixel != BLACK for row in matrix.pixels[57:] for pixel in row[64:]))
 
     def test_manufacturer_registration_and_zero_telemetry(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='N414DH', altitude_ft=0,
@@ -129,7 +131,7 @@ class DisplayTests(unittest.TestCase):
         self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[14][46:]))
         self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[31][46:100]))
         self.assertNotEqual(matrix.pixels[25][113], BLACK)
-        # The lower row is populated for heading and vertical rate.
+        # The lower row is populated for distance and vertical rate.
         self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[57]))
 
     def test_named_flight_preserves_details_and_telemetry_below_header(self):
@@ -141,7 +143,7 @@ class DisplayTests(unittest.TestCase):
         expected.text(19, 4, 'DELTA AIR LINES', (230, 230, 230))
         self.assertEqual(matrix.pixels[3:12], expected.pixels[3:12])
         original = draw_matrix(replace(frame, airline_name=''))
-        # The flight data and bearing arrow shift together. The artwork fits the
+        # The flight data and compass shift together. The artwork fits the
         # slightly shorter box, and the telemetry glyphs are the same size.
         self.assertEqual([row[42:] for row in matrix.pixels[12:47]],
                          [row[42:] for row in original.pixels[3:38]])
@@ -174,8 +176,8 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual([row[1:] for row in before_wrap.pixels[4:11]],
                          [row[:-1] for row in start.pixels[4:11]])
 
-    def test_unknown_airline_uses_manufacturer_logo_and_keeps_arrow_on_right(self):
-        aircraft = Aircraft("ABC123", utcnow(), callsign="N414DH")
+    def test_unknown_airline_uses_manufacturer_logo_and_keeps_compass_on_right(self):
+        aircraft = Aircraft("ABC123", utcnow(), callsign="N414DH", track_deg=90)
         matrix = draw_matrix(build_frame(aircraft, 12.5, 90, aircraft_type="C25A"))
         self.assertTrue(any(
             pixel != BLACK for row in matrix.pixels[3:41] for pixel in row[2:40]
@@ -233,7 +235,7 @@ class DisplayTests(unittest.TestCase):
         self.assertIsNotNone(military_logo(MILITARY_SERVICES["AIR_FORCE"]))
 
     def test_military_service_mark_takes_precedence_over_manufacturer(self):
-        aircraft = Aircraft("ABC123", utcnow(), callsign="PAT07")
+        aircraft = Aircraft("ABC123", utcnow(), callsign="PAT07", track_deg=90)
         matrix = draw_matrix(build_frame(
             aircraft, 12.5, 90, marketing_carrier="PAT", aircraft_type="H60",
         ))
@@ -245,15 +247,23 @@ class DisplayTests(unittest.TestCase):
         ))
         self.assertNotEqual(matrix.pixels[25][113], BLACK)
 
-    def test_centers_distance_below_arrow_on_aircraft_type_row(self):
-        aircraft = Aircraft("ABC123", utcnow(), callsign="AAL100")
-        matrix = draw_matrix(build_frame(aircraft, 12.5, None, aircraft_type="B38M"))
-        distance_pixels = [
-            x for y in range(40, 47) for x in range(90, 128)
-            if matrix.pixels[y][x] == matrix.pixels[1][0]
-        ]
-        self.assertTrue(distance_pixels)
-        self.assertAlmostEqual((min(distance_pixels) + max(distance_pixels)) / 2, 113, delta=2)
+    def test_distance_bearing_occupies_the_character_before_the_digits(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL100', track_deg=215)
+        frame = build_frame(aircraft, 42, 62)
+        matrix = draw_matrix(frame)
+        expected = Matrix()
+        expected.text(4, 57, 'DIST  42NM', DIM)
+        without_bearing = draw_matrix(replace(frame, bearing_deg=None))
+        self.assertEqual(without_bearing.pixels[57:], expected.pixels[57:])
+        self.assertEqual(matrix.pixels[:57], without_bearing.pixels[:57])
+        glyph = ('..###', '...##', '..#.#', '.#...', '#....')
+        for row, line in enumerate(glyph, 58):
+            expected.pixels[row][34:39] = [DIM if pixel == '#' else BLACK for pixel in line]
+        self.assertEqual(matrix.pixels[57:], expected.pixels[57:])
+
+        no_track = draw_matrix(replace(frame, aircraft=replace(aircraft, track_deg=None)))
+        self.assertEqual(no_track.pixels[48:], matrix.pixels[48:])
+        self.assertFalse(any(pixel != BLACK for row in no_track.pixels[12:39] for pixel in row[100:]))
 
     def test_type_labels_keep_recognizable_codes_and_distinguish_models(self):
         for code, label in [
@@ -267,7 +277,7 @@ class DisplayTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(aircraft_type_label(code), label)
 
-    def test_every_local_type_label_fits_beside_three_digit_distance(self):
+    def test_every_local_type_label_fits_above_three_digit_distance(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='AAL123')
         for code, label in aircraft_type_labels().items():
             with self.subTest(code=code, label=label):
@@ -278,18 +288,19 @@ class DisplayTests(unittest.TestCase):
                 self.assertEqual(frame.aircraft_type, code)
                 expected = Matrix()
                 expected.text(43 if len(label) == 9 else 46, 40, label, WHITE)
-                expected.text(98, 40, '999NM', matrix.pixels[1][0])
                 self.assertEqual([row[40:] for row in matrix.pixels[40:47]],
                                  [row[40:] for row in expected.pixels[40:47]])
 
-    def test_long_type_label_falls_back_to_whole_code_for_wide_distance(self):
+    def test_wide_distance_preserves_full_aircraft_type_label(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='AAL123')
         matrix = draw_matrix(build_frame(aircraft, 1000, aircraft_type='A35K'))
         expected = Matrix()
-        expected.text(46, 40, 'A35K', WHITE)
-        expected.text(93, 40, '1000NM', matrix.pixels[1][0])
+        expected.text(43, 40, 'A350-1000', WHITE)
+        expected.text(4, 57, 'DIST', DIM)
+        expected.compact_text(40, 58, '1000NM', DIM)
         self.assertEqual([row[40:] for row in matrix.pixels[40:47]],
                          [row[40:] for row in expected.pixels[40:47]])
+        self.assertEqual(matrix.pixels[57:], expected.pixels[57:])
 
     def test_formats_flight_list_columns_and_identifier_preference(self):
         aircraft = Aircraft(
@@ -403,28 +414,46 @@ class DisplayTests(unittest.TestCase):
             (min(route_pixels) + max(route_pixels)) / 2, 63, delta=1,
         )
 
-    def test_bearing_arrow_antialiases_diagonal_edges(self):
+    def test_track_compass_rotates_plane_and_keeps_a_fixed_north_marker(self):
+        north = Matrix()
+        east = Matrix()
+        color = (255, 0, 0)
+        draw_track_compass(north, 20, 20, 0, color)
+        draw_track_compass(east, 20, 20, 90, color)
+        self.assertGreater(north.pixels[12][20][0], east.pixels[12][20][0])
+        self.assertGreater(east.pixels[20][28][0], north.pixels[20][28][0])
+        self.assertEqual(north.pixels[8][20], east.pixels[8][20])
+        self.assertGreater(north.pixels[8][20][0], north.pixels[32][20][0])
+        for x, y in ((11, 11), (29, 11), (29, 29), (11, 29)):
+            self.assertNotEqual(north.pixels[y][x], BLACK)
+            self.assertEqual(north.pixels[y][x], east.pixels[y][x])
+
+    def test_track_compass_antialiases_diagonal_plane_edges(self):
         matrix = Matrix()
         color = (200, 120, 40)
-        draw_bearing_arrow(matrix, 20, 20, 45, color, radius=14)
-        arrow_pixels = [
-            pixel for row in matrix.pixels for pixel in row if pixel != BLACK
+        draw_track_compass(matrix, 20, 20, 45, color)
+        interior_pixels = [
+            matrix.pixels[y][x] for y in range(12, 29) for x in range(12, 29)
+            if (x - 20)**2 + (y - 20)**2 < 81 and matrix.pixels[y][x] != BLACK
         ]
-        self.assertIn(color, arrow_pixels)
-        self.assertTrue(any(pixel != color for pixel in arrow_pixels))
+        self.assertIn(color, interior_pixels)
+        self.assertTrue(any(pixel != color for pixel in interior_pixels))
         self.assertTrue(all(
             0 <= pixel[channel] <= color[channel]
-            for pixel in arrow_pixels for channel in range(3)
+            for pixel in interior_pixels for channel in range(3)
         ))
 
-    def test_bearing_arrow_has_a_filled_head_and_thicker_shaft(self):
-        matrix = Matrix()
-        draw_bearing_arrow(matrix, 20, 20, 0, WHITE, radius=14)
-        self.assertEqual(matrix.pixels[20][20], WHITE)
-        self.assertEqual(matrix.pixels[19][20], WHITE)
-        self.assertGreaterEqual(sum(
-            pixel != BLACK for pixel in matrix.pixels[9]
-        ), 5)
+    def test_bearing_arrow_quantizes_to_eight_one_character_glyphs(self):
+        glyphs = []
+        for bearing in (0, 45, 90, 135, 180, 225, 270, 315, 359):
+            matrix = Matrix()
+            draw_bearing_glyph(matrix, 4, 5, bearing, WHITE)
+            lit_pixels = tuple((x, y) for y, row in enumerate(matrix.pixels)
+                               for x, pixel in enumerate(row) if pixel != BLACK)
+            self.assertTrue(all(4 <= x < 9 and 5 <= y < 10 for x, y in lit_pixels))
+            glyphs.append(lit_pixels)
+        self.assertEqual(len(set(glyphs)), 8)
+        self.assertEqual(glyphs[-1], glyphs[0])
 
     def test_overview_draws_aircraft_dot_inside_radius(self):
         aircraft = Aircraft("ABC123", utcnow(), latitude=DCA[0], longitude=DCA[1])

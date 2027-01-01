@@ -30,6 +30,7 @@ AIRLINE_NAME_GAP = 12
 
 
 from .canvas import Matrix
+from .compass import draw_bearing_glyph, draw_track_compass
 from ..core.identity import (
     AIRLINES,
     COASTLINE_PATH, STATE_BOUNDARIES_PATH, MAJOR_AIRPORT_RUNWAYS_PATH,
@@ -108,7 +109,7 @@ def build_frame(
 ) -> DisplayFrame:
     altitude = f"{aircraft.altitude_ft:,} FT" if aircraft.altitude_ft is not None else ""
     speed = f"{aircraft.groundspeed_kts:.0f} KT" if aircraft.groundspeed_kts is not None else ""
-    heading = f"HDG {aircraft.track_deg:03.0f}" if aircraft.track_deg is not None else ""
+    distance_text = f"DIST {distance:.0f} NM" if math.isfinite(distance) and distance >= 0 else ""
     state = "GROUND" if aircraft.on_ground else "AIRBORNE" if aircraft.on_ground is False else ""
     carrier = display_carrier(aircraft, FlightMetadata(marketing_carrier or '', marketed_ident=marketed_ident))
     operator = military_service_for_flight(aircraft.callsign, carrier) or AIRLINES.get(carrier)
@@ -116,92 +117,14 @@ def build_frame(
     # The LED bitmap font uses Latin letters without diacritics.
     name = unicodedata.normalize('NFKD', name.upper()).encode('ascii', errors='ignore').decode().strip()
     return DisplayFrame(
-        aircraft, distance, (altitude, speed, heading, state), bearing,
+        aircraft, distance, (altitude, speed, distance_text, state), bearing,
         marketing_carrier, origin, destination, aircraft_type, registration, marketed_ident, friend_logo,
         airline_name=name,
     )
 
 
-def draw_bearing_arrow(
-    matrix: Matrix, center_x: int, center_y: int, bearing: float | None,
-    color: RGB, radius: int = 8,
-) -> None:
-    """Draw an antialiased true-north-referenced arrow toward the aircraft."""
-    if bearing is None:
-        return
-    radians = math.radians(bearing)
-    direction_x, direction_y = math.sin(radians), -math.cos(radians)
-    perpendicular_x, perpendicular_y = -direction_y, direction_x
-    tip = (
-        center_x + direction_x * (radius - 1),
-        center_y + direction_y * (radius - 1),
-    )
-    head_length = max(4.0, radius * 0.45)
-    head_half_width = max(3.0, radius * 0.32)
-    head_base = (
-        tip[0] - direction_x * head_length,
-        tip[1] - direction_y * head_length,
-    )
-    left = (
-        head_base[0] + perpendicular_x * head_half_width,
-        head_base[1] + perpendicular_y * head_half_width,
-    )
-    right = (
-        head_base[0] - perpendicular_x * head_half_width,
-        head_base[1] - perpendicular_y * head_half_width,
-    )
-    shaft_start = (float(center_x), float(center_y))
-    shaft_end = (
-        head_base[0] + direction_x,
-        head_base[1] + direction_y,
-    )
-    shaft_radius = 1.15
-
-    def distance_to_shaft_squared(x: float, y: float) -> float:
-        segment_x = shaft_end[0] - shaft_start[0]
-        segment_y = shaft_end[1] - shaft_start[1]
-        length_squared = segment_x * segment_x + segment_y * segment_y
-        if length_squared == 0:
-            return (x - shaft_start[0]) ** 2 + (y - shaft_start[1]) ** 2
-        position = max(0.0, min(1.0, (
-            (x - shaft_start[0]) * segment_x + (y - shaft_start[1]) * segment_y
-        ) / length_squared))
-        closest_x = shaft_start[0] + position * segment_x
-        closest_y = shaft_start[1] + position * segment_y
-        return (x - closest_x) ** 2 + (y - closest_y) ** 2
-
-    def inside_head(x: float, y: float) -> bool:
-        def edge(
-            start: tuple[float, float], end: tuple[float, float],
-        ) -> float:
-            return (x - end[0]) * (start[1] - end[1]) - (start[0] - end[0]) * (y - end[1])
-
-        sides = (edge(tip, left), edge(left, right), edge(right, tip))
-        return not (any(side < 0 for side in sides) and any(side > 0 for side in sides))
-
-    samples_per_axis = 4
-    points = (shaft_start, shaft_end, tip, left, right)
-    min_x = math.floor(min(point[0] for point in points) - shaft_radius - 1)
-    max_x = math.ceil(max(point[0] for point in points) + shaft_radius + 1)
-    min_y = math.floor(min(point[1] for point in points) - shaft_radius - 1)
-    max_y = math.ceil(max(point[1] for point in points) + shaft_radius + 1)
-    sample_count = samples_per_axis * samples_per_axis
-    for y in range(min_y, max_y + 1):
-        for x in range(min_x, max_x + 1):
-            covered = 0
-            for sample_y in range(samples_per_axis):
-                for sample_x in range(samples_per_axis):
-                    test_x = x + (sample_x + 0.5) / samples_per_axis - 0.5
-                    test_y = y + (sample_y + 0.5) / samples_per_axis - 0.5
-                    if (inside_head(test_x, test_y)
-                            or distance_to_shaft_squared(test_x, test_y) <= shaft_radius ** 2):
-                        covered += 1
-            if covered:
-                matrix.blend(x, y, color, covered / sample_count)
-
-
-def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x, y_offset):
-    """Reserve the right edge for the bearing arrow and its distance."""
+def _draw_identity(matrix, flight, frame, route, *, has_mark, y_offset):
+    """Reserve the right edge for the track compass."""
     left = 46 if has_mark else 2
     width = 99 - left
     # A compact glyph takes four pixels including spacing.
@@ -228,9 +151,7 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x, y_offs
         if x + size <= 99:
             matrix.text(x, 22 + y_offset, route, WHITE)
 
-    # Nine glyphs fit beside 999NM by using three pixels of the logo gutter.
-    # Keep that anchor stable as the distance changes. Fall back to the code
-    # for unusually wide distances rather than losing any part of the label.
+    # A nine-character label uses three pixels of the logo gutter.
     for label in (aircraft_type, frame.aircraft_type):
         if not label:
             continue
@@ -240,9 +161,8 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x, y_offs
         x = left if has_mark else left + (width - size) // 2
         if has_mark and len(label) == 9:
             x -= 3
-        if x + size <= distance_x - 2:
-            matrix.text(x, 31 + y_offset, label, WHITE)
-            break
+        matrix.text(x, 31 + y_offset, label, WHITE)
+        break
 
 
 def _draw_metric(matrix, x, y, label, reading, spec):
@@ -254,6 +174,24 @@ def _draw_metric(matrix, x, y, label, reading, spec):
         value = value.replace(',', '')
     if len(value) <= digits:
         matrix.text(x, y, f'{label} {value:>{digits}}', DIM)
+
+
+def _draw_distance(matrix: Matrix, x: int, y: int, distance: float, bearing: float | None) -> None:
+    if not math.isfinite(distance) or distance < 0:
+        return
+    value = f'{distance:.0f}NM'
+    # Reserve four characters for DIST and one for the arrow. Long readings
+    # use the compact font to keep the full value and unit in the same slot.
+    if len(value) <= 5:
+        value_x = x + (10 - len(value)) * 6
+        matrix.text(value_x, y, value, DIM)
+    else:
+        value_x = x + 60 - len(value) * 4
+        if value_x < x + 30:
+            return
+        matrix.compact_text(value_x, y + 1, value, DIM)
+    matrix.text(x, y, 'DIST', DIM)
+    draw_bearing_glyph(matrix, value_x - 6, y + 1, bearing, DIM)
 
 
 def _brighten_accent(color: RGB) -> RGB:
@@ -297,11 +235,7 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     has_mark = bool(friend_image or service or logo or manufacturer)
     route = led_route(frame.origin, frame.destination, airport_overrides)
     color = _brighten_accent(service.accent if service else airline_display_color(display_icao, color_overrides))
-    arrow_radius = 14
-    arrow_x = 127 - arrow_radius
-    distance = f"{frame.distance_nm:.0f}NM"
-    distance_width = len(distance) * 6 - 1
-    distance_x = min(round(arrow_x - distance_width / 2), matrix.width - distance_width)
+    compass_x = matrix.width - 15
 
     # Branded frames reserve rows 4–10 for the name, with a dark row on either
     # side. Fit artwork inside the remaining box above the telemetry divider.
@@ -327,13 +261,12 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
         matrix.logo(logo, mark_x, mark_y, mark_size, mark_size)
     elif manufacturer:
         draw_manufacturer_mark(matrix, manufacturer, mark_x, mark_y, mark_size, mark_size)
-    draw_bearing_arrow(matrix, arrow_x, 16 + y_offset, frame.bearing_deg, color, radius=arrow_radius)
-    _draw_identity(matrix, flight, frame, route, has_mark=has_mark, distance_x=distance_x, y_offset=y_offset)
-    matrix.text(distance_x, 31 + y_offset, distance, color)
+    draw_track_compass(matrix, compass_x, 16 + y_offset, aircraft.track_deg, color)
+    _draw_identity(matrix, flight, frame, route, has_mark=has_mark, y_offset=y_offset)
     matrix.rect(0, 48, matrix.width, 1, brand.primary)
     _draw_metric(matrix, 4, 49, 'ALT', aircraft.altitude_ft, ',')
     _draw_metric(matrix, 68, 49, 'SPD', aircraft.groundspeed_kts, '.0f')
-    _draw_metric(matrix, 4, 57, 'HDG', aircraft.track_deg, '03.0f')
+    _draw_distance(matrix, 4, 57, frame.distance_nm, frame.bearing_deg)
     _draw_metric(matrix, 68, 57, 'VR', aircraft.vertical_rate_fpm, '+,')
     return matrix
 

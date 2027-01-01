@@ -93,6 +93,8 @@ and `single_dwell_seconds` for the rotation size and time per aircraft.
 
 Lists use two-character airline codes and [local aliases](../feederboard/core/assets/airline_list_codes.json).
 Single view uses [familiar aircraft names](../feederboard/core/assets/aircraft_type_labels.json).
+On the LED board, the airplane on the north-up compass shows the flight's
+track. The small arrow beside `DIST` points from the board to the aircraft.
 Missing readings stay blank. LED routes use `DCA→JFK` for two three-character
 airport labels, `DCA→` or `→JFK` for one known endpoint, and `DCA↩` for a return.
 
