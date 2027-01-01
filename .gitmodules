@@ -1,3 +1,6 @@
 [submodule "feederboard/assets/airline-logos"]
 	path = feederboard/core/assets/airline-logos
 	url = https://github.com/Jxck-S/airline-logos.git
+[submodule "feederboard/assets/mictronics-aircraft"]
+	path = feederboard/core/assets/mictronics-aircraft
+	url = https://github.com/Mictronics/aircraft-database.git

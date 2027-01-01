@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 import time
 
+from .aircraft_reference import reference_aircraft
 from .airframes import Airframes
 from .cache import (DEFAULT_CACHE_DATABASE, DEFAULT_FLIGHT_CACHE_SECONDS, FLIGHT_SOURCE_QUALITY,
                     SHORT_FLIGHT_CACHE_SECONDS, CacheDatabase, flight_carrier_missing)
@@ -128,8 +129,13 @@ class MarketingCarrierResolver:
         registration = observed or supplied_registration or cached_registration
         if icao and (aircraft_type or registration) and cached != (aircraft_type, registration):
             self._database.put_aircraft(icao, aircraft_type, registration)
-        # A flight's cached type is a display fallback, never evidence for the
-        # permanent aircraft cache. Its registration always comes from this plane.
+        # The reference fills display gaps after verified aircraft data. A
+        # callsign-level type is the last fallback and never seeds this lookup.
+        if icao and not metadata.hex_id and not (aircraft_type and registration):
+            reference = reference_aircraft(icao, registration=registration, aircraft_type=aircraft_type)
+            if reference:
+                aircraft_type = aircraft_type or reference[0]
+                registration = registration or reference[1]
         display_type = aircraft_type or (metadata.aircraft_type if not metadata.hex_id else None)
         return replace(metadata, aircraft_type=display_type, registration=registration)
 

@@ -16,7 +16,7 @@ Run commands below from the repository root.
 
 ## Development and tests
 
-Use Python 3.11 or newer. Initialize the logo submodule before running tests
+Use Python 3.11 or newer. Initialize the asset submodules before running tests
 or building a wheel.
 
 ```sh
@@ -340,10 +340,14 @@ saved and guards against overwriting a newer row during a route refresh. Expired
 routes use the same provider and retry policy as other cache misses.
 
 A complete route can follow the callsign to another aircraft. Prefer the
-current aircraft’s verified type. A cached flight type may be stale and must
-never populate the permanent aircraft cache. Only a matching provider hex
-can verify aircraft details. A transmitted N-number can also supply the
-registration directly. Keep registrations and hex IDs out of flight records.
+current aircraft’s verified type and registration. A transmitted N-number can
+also supply the registration directly. When an aircraft field is missing,
+use the bundled [Mictronics reference](../feederboard/core/assets/README.md#aircraft-registration-and-type)
+by exact Mode S address. Any existing type or registration must agree with
+the reference. Both front ends use this offline fallback when building their
+display metadata. The fallback itself does not write to SQLite. Use a cached
+flight type only as the last display fallback. Keep registrations and hex IDs
+out of flight records.
 
 ### Airport codes
 

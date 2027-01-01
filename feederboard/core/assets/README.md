@@ -13,6 +13,17 @@ Labels describe families where a designator covers several models. For example,
 `C56X` displays as `560XL` because the code alone cannot distinguish an Excel,
 XLS or Ascend. Avoid collapsing unrelated Citation models into a single name.
 
+## Aircraft registration and type
+
+Aircraft reference data is provided by [Mictronics](https://github.com/Mictronics/aircraft-database)
+under the [Open Data Commons Attribution License](https://opendatacommons.org/licenses/by/1-0/).
+The `mictronics-aircraft` submodule supplies the pinned `aircraft_db.zip` export.
+The board reads its Mode S address, registration and ICAO type fields locally.
+To refresh it, update the submodule pin, rebuild installed packages, and restart
+the board. `git submodule update --init --recursive` installs the pinned data.
+
+## Airline list labels
+
 `airline_list_codes.json` is a local IATA-to-display abbreviation table for the
 LED flight list and touchscreen flight labels. It replaces less intuitive codes with recognizable two-letter
 labels, for example Southwest `WN` → `SW` and JetBlue `B6` → `JB`. Unlisted

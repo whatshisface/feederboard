@@ -80,7 +80,7 @@ Keep credentials in your environment or local, Git-ignored `feederboard.yaml`.
   Stop the panel service before running another panel process.
 - **Corner indicator** — Red means disconnected, amber means a quiet feed and
   magenta means an API error or exhausted budget.
-- **Missing logos** — Run `git submodule update --init --recursive`.
+- **Missing logos or offline aircraft details** — Run `git submodule update --init --recursive`.
 
 Run `.venv/bin/feederboard --diagnose` to read local LED status without starting
 the display. For service logs, see [start on boot](docs/SETUP.md#start-on-boot).
