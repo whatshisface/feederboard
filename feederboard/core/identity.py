@@ -123,14 +123,14 @@ MANUFACTURERS = {
 
 MILITARY_SERVICES = {
     "AIR_FORCE": MilitaryService(
-        "U.S. Air Force", "USAF", (0, 85, 135), (150, 190, 220),
+        "United States Air Force", "USAF", (0, 85, 135), (150, 190, 220),
         LOGO_ROOT / "radarbox_logos" / "RCH.png",
     ),
-    "ARMY": MilitaryService("U.S. Army", "ARMY", (255, 204, 1), (245, 248, 250)),
-    "NAVY": MilitaryService("U.S. Navy", "NAVY", (246, 180, 14), (10, 55, 130)),
-    "MARINES": MilitaryService("U.S. Marine Corps", "USMC", (196, 18, 48), (255, 204, 0)),
-    "COAST_GUARD": MilitaryService("U.S. Coast Guard", "USCG", (0, 83, 138), (227, 24, 55)),
-    "SPACE_FORCE": MilitaryService("U.S. Space Force", "USSF", (150, 190, 220), (85, 160, 220)),
+    "ARMY": MilitaryService("United States Army", "ARMY", (255, 204, 1), (245, 248, 250)),
+    "NAVY": MilitaryService("United States Navy", "NAVY", (246, 180, 14), (10, 55, 130)),
+    "MARINES": MilitaryService("United States Marine Corps", "USMC", (196, 18, 48), (255, 204, 0)),
+    "COAST_GUARD": MilitaryService("United States Coast Guard", "USCG", (0, 83, 138), (227, 24, 55)),
+    "SPACE_FORCE": MilitaryService("United States Space Force", "USSF", (150, 190, 220), (85, 160, 220)),
 }
 
 # Military operator designators from FAA Order JO 7340.2, chapter 3.

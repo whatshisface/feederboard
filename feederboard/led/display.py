@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import time
 from typing import Protocol
+import unicodedata
 
 from ..core.config import AppConfig
 from ..core.models import Aircraft, FlightMetadata, utcnow
@@ -25,10 +26,12 @@ MAP_OUTLINE: RGB = (1, 3, 4)
 AIRPORT_RUNWAY: RGB = (55, 72, 80)
 AIRPORT_MARKER: RGB = (255, 255, 255)
 AIRPORT_RUNWAY_SCALE = 1.6
+AIRLINE_NAME_GAP = 12
 
 
 from .canvas import Matrix
 from ..core.identity import (
+    AIRLINES,
     COASTLINE_PATH, STATE_BOUNDARIES_PATH, MAJOR_AIRPORT_RUNWAYS_PATH,
     AirlineBrand, ManufacturerBrand, MilitaryService,
     airline_for_callsign, military_service_for_flight,
@@ -101,15 +104,21 @@ def build_frame(
     marketing_carrier: str | None = None, origin: str | None = None,
     destination: str | None = None, aircraft_type: str | None = None,
     registration: str | None = None,
-    marketed_ident: str | None = None, *, friend_logo: Path | None = None,
+    marketed_ident: str | None = None, *, friend_logo: Path | None = None, operator_name: str | None = None,
 ) -> DisplayFrame:
     altitude = f"{aircraft.altitude_ft:,} FT" if aircraft.altitude_ft is not None else ""
     speed = f"{aircraft.groundspeed_kts:.0f} KT" if aircraft.groundspeed_kts is not None else ""
     heading = f"HDG {aircraft.track_deg:03.0f}" if aircraft.track_deg is not None else ""
     state = "GROUND" if aircraft.on_ground else "AIRBORNE" if aircraft.on_ground is False else ""
+    carrier = display_carrier(aircraft, FlightMetadata(marketing_carrier or '', marketed_ident=marketed_ident))
+    operator = military_service_for_flight(aircraft.callsign, carrier) or AIRLINES.get(carrier)
+    name = operator.name if operator else operator_name or ''
+    # The LED bitmap font uses Latin letters without diacritics.
+    name = unicodedata.normalize('NFKD', name.upper()).encode('ascii', errors='ignore').decode().strip()
     return DisplayFrame(
         aircraft, distance, (altitude, speed, heading, state), bearing,
         marketing_carrier, origin, destination, aircraft_type, registration, marketed_ident, friend_logo,
+        airline_name=name,
     )
 
 
@@ -191,7 +200,7 @@ def draw_bearing_arrow(
                 matrix.blend(x, y, color, covered / sample_count)
 
 
-def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
+def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x, y_offset):
     """Reserve the right edge for the bearing arrow and its distance."""
     left = 46 if has_mark else 2
     width = 99 - left
@@ -210,14 +219,14 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
         if size <= width:
             x = left if has_mark else left + (width - size) // 2
             center = 11 if has_mark or route or aircraft_type else 22
-            draw(x, center - height * scale // 2, flight, WHITE, scale)
+            draw(x, center + y_offset - height * scale // 2, flight, WHITE, scale)
             break
 
     if route:
         size = 6 * len(route) - 1
         x = left if has_mark else left + (width - size) // 2
         if x + size <= 99:
-            matrix.text(x, 22, route, WHITE)
+            matrix.text(x, 22 + y_offset, route, WHITE)
 
     # Nine glyphs fit beside 999NM by using three pixels of the logo gutter.
     # Keep that anchor stable as the distance changes. Fall back to the code
@@ -232,7 +241,7 @@ def _draw_identity(matrix, flight, frame, route, *, has_mark, distance_x):
         if has_mark and len(label) == 9:
             x -= 3
         if x + size <= distance_x - 2:
-            matrix.text(x, 31, label, WHITE)
+            matrix.text(x, 31 + y_offset, label, WHITE)
             break
 
 
@@ -253,6 +262,17 @@ def _brighten_accent(color: RGB) -> RGB:
     if 0 < peak < MIN_ACCENT:
         return tuple(round(channel * MIN_ACCENT / peak) for channel in color)
     return color
+
+
+def airline_name_scroll(name: str, elapsed: float) -> tuple[int, float | None]:
+    """Return the leftward pixel offset and time until it next changes."""
+    width = len(name) * 6 - 1
+    if width <= Matrix.width:
+        return 0, None
+    pixels_per_second = 16
+    tick = int(elapsed * pixels_per_second)
+    offset = tick % (width + AIRLINE_NAME_GAP)
+    return offset, (tick + 1) / pixels_per_second - elapsed
 
 
 def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=None) -> Matrix:
@@ -283,25 +303,38 @@ def draw_matrix(frame: DisplayFrame, color_overrides=None, airport_overrides=Non
     distance_width = len(distance) * 6 - 1
     distance_x = min(round(arrow_x - distance_width / 2), matrix.width - distance_width)
 
-    matrix.rect(0, 0, matrix.width, 2, color)
+    # Branded frames reserve rows 4–10 for the name, with a dark row on either
+    # side. Fit artwork inside the remaining box above the telemetry divider.
+    named = bool(frame.airline_name)
+    y_offset = 9 if named else 0
+    mark_size = 36 if named else 38
+    mark_x = 3 if named else 2
+    mark_y = 3 + y_offset
+    matrix.rect(0, 1 if named else 0, matrix.width, 2, color)
+    if named:
+        name_width = len(frame.airline_name) * 6 - 1
+        name_color = (230, 230, 230)
+        name_x = (matrix.width - name_width) // 2 if name_width <= matrix.width else -frame.airline_name_offset
+        matrix.text(name_x, 4, frame.airline_name, name_color)
+        next_name_x = name_x + name_width + AIRLINE_NAME_GAP
+        if name_width > matrix.width and next_name_x < matrix.width:
+            matrix.text(next_name_x, 4, frame.airline_name, name_color)
     if friend_image:
-        matrix.logo_contain(friend_image, 2, 3, 38, 38)
+        matrix.logo_contain(friend_image, mark_x, mark_y, mark_size, mark_size)
     elif service:
-        draw_military_mark(matrix, service, 2, 3, 38, 38)
+        draw_military_mark(matrix, service, mark_x, mark_y, mark_size, mark_size)
     elif logo:
-        matrix.logo(logo, 2, 3, 38, 38)
+        matrix.logo(logo, mark_x, mark_y, mark_size, mark_size)
     elif manufacturer:
-        draw_manufacturer_mark(matrix, manufacturer, 2, 3, 38, 38)
-    draw_bearing_arrow(
-        matrix, arrow_x, 16, frame.bearing_deg, color, radius=arrow_radius,
-    )
-    _draw_identity(matrix, flight, frame, route, has_mark=has_mark, distance_x=distance_x)
-    matrix.text(distance_x, 31, distance, color)
-    matrix.rect(0, 42, matrix.width, 1, brand.primary)
-    _draw_metric(matrix, 4, 46, 'ALT', aircraft.altitude_ft, ',')
-    _draw_metric(matrix, 68, 46, 'SPD', aircraft.groundspeed_kts, '.0f')
-    _draw_metric(matrix, 4, 55, 'HDG', aircraft.track_deg, '03.0f')
-    _draw_metric(matrix, 68, 55, 'VR', aircraft.vertical_rate_fpm, '+,')
+        draw_manufacturer_mark(matrix, manufacturer, mark_x, mark_y, mark_size, mark_size)
+    draw_bearing_arrow(matrix, arrow_x, 16 + y_offset, frame.bearing_deg, color, radius=arrow_radius)
+    _draw_identity(matrix, flight, frame, route, has_mark=has_mark, distance_x=distance_x, y_offset=y_offset)
+    matrix.text(distance_x, 31 + y_offset, distance, color)
+    matrix.rect(0, 48, matrix.width, 1, brand.primary)
+    _draw_metric(matrix, 4, 49, 'ALT', aircraft.altitude_ft, ',')
+    _draw_metric(matrix, 68, 49, 'SPD', aircraft.groundspeed_kts, '.0f')
+    _draw_metric(matrix, 4, 57, 'HDG', aircraft.track_deg, '03.0f')
+    _draw_metric(matrix, 68, 57, 'VR', aircraft.vertical_rate_fpm, '+,')
     return matrix
 
 

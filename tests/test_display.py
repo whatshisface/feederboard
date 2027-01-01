@@ -1,11 +1,12 @@
 import math
+from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
 from feederboard.led.display import (
     AIRPORT_MARKER, AIRPORT_RUNWAY, BLACK, MAP_CENTER, MAP_OUTLINE,
     Matrix, WHITE,
-    build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
+    airline_name_scroll, build_frame, draw_bearing_arrow, draw_flight_list, draw_major_airports,
     draw_matrix, draw_overview, flight_list_color, flight_list_values,
     intense_map_color,
     state_boundary_polylines,
@@ -40,18 +41,18 @@ class DisplayTests(unittest.TestCase):
                 aircraft = Aircraft('ABC123', utcnow(), callsign=callsign)
                 matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier=carrier, marketed_ident=marketed))
                 number = Matrix()
-                number.text(46, 4, expected, WHITE, scale=2)
-                self.assertEqual([row[46:100] for row in matrix.pixels[4:18]],
-                                 [row[46:100] for row in number.pixels[4:18]])
+                number.text(46, 13, expected, WHITE, scale=2)
+                self.assertEqual([row[46:100] for row in matrix.pixels[13:27]],
+                                 [row[46:100] for row in number.pixels[13:27]])
 
     def test_single_view_retains_prefix_without_an_airline_logo(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='JZA539')
         with patch('feederboard.led.display.operator_logo', return_value=None):
             matrix = draw_matrix(build_frame(aircraft, 1, marketing_carrier='ACA', marketed_ident='ACA8539'))
         number = Matrix()
-        number.text(15, 15, 'AC8539', WHITE, scale=2)
-        self.assertEqual([row[:99] for row in matrix.pixels[3:41]],
-                         [row[:99] for row in number.pixels[3:41]])
+        number.text(15, 24, 'AC8539', WHITE, scale=2)
+        self.assertEqual([row[:99] for row in matrix.pixels[12:48]],
+                         [row[:99] for row in number.pixels[12:48]])
 
     def test_sparse_registration_is_centered_without_placeholders(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='N1DS')
@@ -60,7 +61,7 @@ class DisplayTests(unittest.TestCase):
         expected.text(27, 15, 'N1DS', WHITE, scale=2)
         self.assertEqual([row[:99] for row in matrix.pixels[3:41]],
                          [row[:99] for row in expected.pixels[3:41]])
-        self.assertFalse(any(pixel != BLACK for row in matrix.pixels[43:] for pixel in row))
+        self.assertFalse(any(pixel != BLACK for row in matrix.pixels[49:] for pixel in row))
 
     def test_manufacturer_registration_and_zero_telemetry(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='N414DH', altitude_ft=0,
@@ -70,7 +71,7 @@ class DisplayTests(unittest.TestCase):
         expected.text(46, 8, 'N414DH', WHITE)
         self.assertEqual([row[46:99] for row in matrix.pixels[3:31]],
                          [row[46:99] for row in expected.pixels[3:31]])
-        for y in (46, 55):
+        for y in (49, 57):
             for x in (4, 68):
                 self.assertTrue(any(pixel != BLACK for row in matrix.pixels[y:y+7]
                                     for pixel in row[x+54:x+59]))
@@ -87,14 +88,14 @@ class DisplayTests(unittest.TestCase):
                                  [row[x:99] for row in expected.pixels[3:30]])
 
     def test_long_callsigns_and_flight_numbers_use_regular_single_pixel_strokes(self):
-        for callsign, model, label in [('SKQ53', 'PC12', 'SKQ53'), ('AAL1234A', 'B738', '1234A')]:
+        for callsign, model, label, y in [('SKQ53', 'PC12', 'SKQ53', 8), ('AAL1234A', 'B738', '1234A', 17)]:
             with self.subTest(callsign=callsign):
                 aircraft = Aircraft('ABC123', utcnow(), callsign=callsign)
                 matrix = draw_matrix(build_frame(aircraft, 4, registration='N414DH', aircraft_type=model))
                 expected = Matrix()
-                expected.text(46, 8, label, WHITE)
-                self.assertEqual([row[46:99] for row in matrix.pixels[3:20]],
-                                 [row[46:99] for row in expected.pixels[3:20]])
+                expected.text(46, y, label, WHITE)
+                self.assertEqual([row[46:99] for row in matrix.pixels[y:y+7]],
+                                 [row[46:99] for row in expected.pixels[y:y+7]])
 
     def test_single_flight_frame_keeps_cached_registration_as_identifier(self):
         aircraft = Aircraft("ABC123", utcnow())
@@ -123,13 +124,55 @@ class DisplayTests(unittest.TestCase):
         )
         matrix = draw_matrix(build_frame(aircraft, 12.5, 90, origin="IAD", destination="ORD", aircraft_type="B38M"))
         self.assertEqual((matrix.width, matrix.height), (128, 64))
-        self.assertEqual(matrix.pixels[0][0], (217, 40, 52))
+        self.assertEqual(matrix.pixels[1][0], (217, 40, 52))
         # The flight number is rendered to the right of the left-side logo.
-        self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[5][46:]))
-        self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[22][46:100]))
-        self.assertNotEqual(matrix.pixels[16][113], (0, 0, 0))
+        self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[14][46:]))
+        self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[31][46:100]))
+        self.assertNotEqual(matrix.pixels[25][113], BLACK)
         # The lower row is populated for heading and vertical rate.
-        self.assertTrue(any(pixel != (0, 0, 0) for pixel in matrix.pixels[55]))
+        self.assertTrue(any(pixel != BLACK for pixel in matrix.pixels[57]))
+
+    def test_named_flight_preserves_details_and_telemetry_below_header(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='RPA5705', altitude_ft=11250,
+                            groundspeed_kts=255, track_deg=215, vertical_rate_fpm=-1250)
+        frame = build_frame(aircraft, 42, 62, 'DAL', 'MCO', 'DCA', 'E75L', marketed_ident='DAL5705')
+        matrix = draw_matrix(frame)
+        expected = Matrix()
+        expected.text(19, 4, 'DELTA AIR LINES', (230, 230, 230))
+        self.assertEqual(matrix.pixels[3:12], expected.pixels[3:12])
+        original = draw_matrix(replace(frame, airline_name=''))
+        # The flight data and bearing arrow shift together. The artwork fits the
+        # slightly shorter box, and the telemetry glyphs are the same size.
+        self.assertEqual([row[42:] for row in matrix.pixels[12:47]],
+                         [row[42:] for row in original.pixels[3:38]])
+        self.assertTrue(any(pixel != BLACK for row in matrix.pixels[12:48] for pixel in row[3:39]))
+        self.assertEqual(matrix.pixels[48:], original.pixels[48:])
+        sparse = draw_matrix(build_frame(replace(aircraft, callsign='N123AA'), 42, 62))
+        self.assertTrue(all(pixel != BLACK for pixel in sparse.pixels[48]))
+        self.assertEqual(matrix.pixels[49:], sparse.pixels[49:])
+        fallback = build_frame(aircraft, 42)
+        self.assertEqual(fallback.airline_name, 'REPUBLIC AIRWAYS')
+
+    def test_long_airline_name_scrolls_continuously_on_its_own_row(self):
+        aircraft = Aircraft('ABC123', utcnow(), callsign='AAL100')
+        name = 'EXAMPLE INTERNATIONAL AIRLINES'
+        frame = replace(build_frame(aircraft, 42, 62), airline_name=name)
+        cycle = len(name) * 6 - 1 + 12
+        self.assertEqual(airline_name_scroll('AMERICAN AIRLINES', 2), (0, None))
+        self.assertEqual(airline_name_scroll(name, 0), (0, 1 / 16))
+        self.assertEqual(airline_name_scroll(name, 3 / 32), (1, 1 / 32))
+        self.assertEqual(airline_name_scroll(name, (cycle - 1) / 16), (cycle - 1, 1 / 16))
+        self.assertEqual(airline_name_scroll(name, cycle / 16), (0, 1 / 16))
+        start = draw_matrix(frame)
+        middle = draw_matrix(replace(frame, airline_name_offset=cycle - 64))
+        expected = Matrix()
+        expected.text(64 - cycle, 4, name, (230, 230, 230))
+        expected.text(64, 4, name, (230, 230, 230))
+        self.assertEqual(middle.pixels[3:12], expected.pixels[3:12])
+        self.assertEqual(middle.pixels[12:], start.pixels[12:])
+        before_wrap = draw_matrix(replace(frame, airline_name_offset=cycle - 1))
+        self.assertEqual([row[1:] for row in before_wrap.pixels[4:11]],
+                         [row[:-1] for row in start.pixels[4:11]])
 
     def test_unknown_airline_uses_manufacturer_logo_and_keeps_arrow_on_right(self):
         aircraft = Aircraft("ABC123", utcnow(), callsign="N414DH")
@@ -167,12 +210,12 @@ class DisplayTests(unittest.TestCase):
 
     def test_identifies_military_service_from_distinctive_identifiers(self):
         expected = {
-            ("BANNR58", "RCH"): "U.S. Air Force",
-            ("PAT07", "PAT"): "U.S. Army",
-            ("CNV123", "CNV"): "U.S. Navy",
-            ("MARINE1", None): "U.S. Marine Corps",
-            ("C2009", None): "U.S. Coast Guard",
-            ("USSF1", None): "U.S. Space Force",
+            ("BANNR58", "RCH"): "United States Air Force",
+            ("PAT07", "PAT"): "United States Army",
+            ("CNV123", "CNV"): "United States Navy",
+            ("MARINE1", None): "United States Marine Corps",
+            ("C2009", None): "United States Coast Guard",
+            ("USSF1", None): "United States Space Force",
         }
         for identifiers, service_name in expected.items():
             with self.subTest(identifiers=identifiers):
@@ -180,6 +223,10 @@ class DisplayTests(unittest.TestCase):
                 self.assertIsNotNone(service)
                 assert service is not None
                 self.assertEqual(service.name, service_name)
+                callsign, carrier = identifiers
+                aircraft = Aircraft('ABC123', utcnow(), callsign=callsign)
+                self.assertEqual(build_frame(aircraft, 42, marketing_carrier=carrier).airline_name,
+                                 service_name.upper())
         self.assertIsNone(military_service_for_flight("AAL100", "AAL"))
 
     def test_loads_bundled_air_force_logo(self):
@@ -191,19 +238,19 @@ class DisplayTests(unittest.TestCase):
             aircraft, 12.5, 90, marketing_carrier="PAT", aircraft_type="H60",
         ))
         army = MILITARY_SERVICES["ARMY"]
-        self.assertEqual(matrix.pixels[0][0], army.accent)
+        self.assertEqual(matrix.pixels[1][0], army.accent)
         self.assertTrue(any(
             pixel == army.primary
-            for row in matrix.pixels[3:41] for pixel in row[2:40]
+            for row in matrix.pixels[12:48] for pixel in row[3:39]
         ))
-        self.assertNotEqual(matrix.pixels[16][113], BLACK)
+        self.assertNotEqual(matrix.pixels[25][113], BLACK)
 
     def test_centers_distance_below_arrow_on_aircraft_type_row(self):
         aircraft = Aircraft("ABC123", utcnow(), callsign="AAL100")
         matrix = draw_matrix(build_frame(aircraft, 12.5, None, aircraft_type="B38M"))
         distance_pixels = [
-            x for y in range(31, 38) for x in range(90, 128)
-            if matrix.pixels[y][x] == matrix.pixels[0][0]
+            x for y in range(40, 47) for x in range(90, 128)
+            if matrix.pixels[y][x] == matrix.pixels[1][0]
         ]
         self.assertTrue(distance_pixels)
         self.assertAlmostEqual((min(distance_pixels) + max(distance_pixels)) / 2, 113, delta=2)
@@ -230,19 +277,19 @@ class DisplayTests(unittest.TestCase):
                 matrix = draw_matrix(frame)
                 self.assertEqual(frame.aircraft_type, code)
                 expected = Matrix()
-                expected.text(43 if len(label) == 9 else 46, 31, label, WHITE)
-                expected.text(98, 31, '999NM', matrix.pixels[0][0])
-                self.assertEqual([row[40:] for row in matrix.pixels[31:38]],
-                                 [row[40:] for row in expected.pixels[31:38]])
+                expected.text(43 if len(label) == 9 else 46, 40, label, WHITE)
+                expected.text(98, 40, '999NM', matrix.pixels[1][0])
+                self.assertEqual([row[40:] for row in matrix.pixels[40:47]],
+                                 [row[40:] for row in expected.pixels[40:47]])
 
     def test_long_type_label_falls_back_to_whole_code_for_wide_distance(self):
         aircraft = Aircraft('ABC123', utcnow(), callsign='AAL123')
         matrix = draw_matrix(build_frame(aircraft, 1000, aircraft_type='A35K'))
         expected = Matrix()
-        expected.text(46, 31, 'A35K', WHITE)
-        expected.text(93, 31, '1000NM', matrix.pixels[0][0])
-        self.assertEqual([row[40:] for row in matrix.pixels[31:38]],
-                         [row[40:] for row in expected.pixels[31:38]])
+        expected.text(46, 40, 'A35K', WHITE)
+        expected.text(93, 40, '1000NM', matrix.pixels[1][0])
+        self.assertEqual([row[40:] for row in matrix.pixels[40:47]],
+                         [row[40:] for row in expected.pixels[40:47]])
 
     def test_formats_flight_list_columns_and_identifier_preference(self):
         aircraft = Aircraft(
@@ -313,10 +360,10 @@ class DisplayTests(unittest.TestCase):
                 overrides = {"AAL": source}
                 single = draw_matrix(build_frame(aircraft, 4), overrides)
                 table = draw_flight_list([(aircraft, 4, FlightMetadata("AAL"))], overrides)
-                self.assertEqual(single.pixels[0][0], expected)
+                self.assertEqual(single.pixels[1][0], expected)
                 self.assertEqual(set(table.pixels[12]), {BLACK, expected})
-                self.assertIn((255, 255, 255), single.pixels[4])
-                self.assertIn((150, 180, 204), single.pixels[46])
+                self.assertIn(WHITE, single.pixels[13])
+                self.assertIn((150, 180, 204), single.pixels[49])
                 self.assertIn((201, 216, 230), table.pixels[1])
 
     def test_colors_list_rows_by_cached_marketed_airline(self):
@@ -531,10 +578,10 @@ class FriendsArtworkTests(unittest.TestCase):
             self.assertEqual(draw_matrix(build_frame(aircraft, 1, friend_logo=missing)).pixels, ordinary.pixels)
             Image.new('RGBA', (2, 2), (*FRIEND_COLOR, 255)).save(logo)
             friend = draw_matrix(build_frame(aircraft, 1, friend_logo=logo))
-        self.assertNotEqual([row[2:40] for row in ordinary.pixels[3:41]],
-                            [row[2:40] for row in friend.pixels[3:41]])
+        self.assertNotEqual([row[3:39] for row in ordinary.pixels[12:48]],
+                            [row[3:39] for row in friend.pixels[12:48]])
         self.assertTrue(any(all(abs(a - b) <= 2 for a, b in zip(pixel, FRIEND_COLOR))
-                            for row in friend.pixels[3:41] for pixel in row[2:40]))
+                            for row in friend.pixels[12:48] for pixel in row[3:39]))
         rows = [(aircraft, 1, FlightMetadata('DAL'))]
         self.assertEqual(draw_flight_list(rows, highlights={'ABC123': 'priority'}).pixels[20][0], PRIORITY_COLOR)
 

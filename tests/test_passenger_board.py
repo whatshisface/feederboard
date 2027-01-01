@@ -293,7 +293,7 @@ class PassengerBoardTests(unittest.TestCase):
         overrides = {'DAL': (1, 230, 120)}
         self.assertEqual(flight_list_color(self.aircraft, FlightMetadata('DAL'), overrides), (1, 230, 120))
         matrix = draw_matrix(build_frame(self.aircraft, 1, marketing_carrier='DAL'), overrides)
-        self.assertEqual(matrix.pixels[0][0], (1, 230, 120))
+        self.assertEqual(matrix.pixels[1][0], (1, 230, 120))
 
     def test_marketed_priority_and_pin_use_cached_aliases(self):
         tracker = AircraftTracker()

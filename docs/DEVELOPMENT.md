@@ -485,12 +485,25 @@ shows real distance. Stop reading the cache when more distant flights cannot
 make the top `closest_count`. Prefetch uses the next candidate from that
 ranking while it remains eligible. Ranking itself makes no provider calls.
 
+The single-flight header shows the airline used for branding, including a
+known marketed carrier. A recognized military flight shows the full service
+name, such as United States Air Force. The white 5×7 name has one dark row above
+and below it. Center names that fit. Longer names scroll continuously to the left
+at 16 pixels per second, with a 12-pixel gap before the name reenters from the
+right. For a new flight or operator name, start with the leading edge of the
+name at the left. Only scrolling names need timed redraws.
+Keep the logo, identifier, route, aircraft type, bearing arrow, distance and
+four telemetry slots visible when their data is available. Aircraft without a known airline
+or service name use the layout without the header.
+
 Hide the number’s airline prefix only when the matching logo identifies the
 carrier. Manufacturer and service marks leave the prefix visible. Start with
 2× 5×7 text, then use single-pixel 5×7 or 3×5 if needed to fit the entire
 identifier. Without artwork, use all space left of the arrow. Center the
-identifier vertically when type and route are both absent. Keep telemetry
-right-aligned in four fixed slots and hide missing readings with their labels.
+identifier vertically when type and route are both absent. Keep the divider
+at row 48 and the two telemetry rows at 49 and 57 regardless of which upper
+details are present. Right-align readings and hide missing values with their
+labels.
 
 The single-flight aircraft type line uses
 [`aircraft_type_labels.json`](../feederboard/core/assets/aircraft_type_labels.json).

@@ -19,3 +19,5 @@ class DisplayFrame:
     registration: Optional[str] = None
     marketed_ident: Optional[str] = None
     friend_logo: Path | None = None
+    airline_name: str = ''
+    airline_name_offset: int = 0
